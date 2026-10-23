@@ -1,0 +1,11 @@
+node_modules/
+.next/
+*.db
+*.log
+.env
+.env.local
+backend/inventrack-api
+backend/inventrack-migrate
+backend/inventrack-seed
+.DS_Store
+uploads/

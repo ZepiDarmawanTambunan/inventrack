@@ -1,0 +1,185 @@
+# InvenTrack — Panduan Menjalankan (Development)
+
+Aplikasi manajemen inventaris (nyata) dari prototipe UI/UX "InvenTrack".
+Stack: **Go + Gin + GORM** (backend), **MySQL 8** (database utama),
+**Next.js + zustand** (frontend).
+
+**Milestone 1 (fondasi)**: auth JWT + 6 peran & cakupan unit, inventaris
+(tambah barang lama berkode otomatis, edit beralasan + log aktivitas),
+dashboard agregat, log aktivitas.
+**Milestone 2 (siklus aset inti)**: unggahan bukti foto/dokumen nyata,
+penerimaan barang masuk (GR) sebagian/bertahap + draf registrasi,
+pelabelan & verifikasi (+ label sementara), serah terima/BAST, dan
+peminjaman–pengembalian.
+**Milestone 3 (persetujuan & siklus lanjut)**: persetujuan berjenjang
+penuh dengan pemisahan tugas (mesin pengajuan generik), migrasi/mutasi
+massal ber-BA, penghapusan aset ber-BA, serta perawatan/servis dengan
+pengingat garansi. Skema dikelola **migrasi .sql berversi**
+(modern style); data contoh diisi **seeder terpisah**.
+**Milestone 4 (audit, laporan, notifikasi, penyelesaian menu)**: stock
+opname ber-BA dengan tindak lanjut selisih lewat mesin persetujuan,
+laporan resmi KIB/DBR/Semesteran/Penyusutan (dihitung dari data +
+cetak HTML), notifikasi model **outbox tercatat** (pengiriman WA/Email
+nyata belum tersambung — belum ada kredensial Fonnte/SMTP; status
+"Menunggu Pengiriman" berarti antre di outbox, BUKAN terkirim), scan
+QR dari HP (kamera bila tersedia + fallback ketik kode), denah &
+ruangan, registry dokumen, CRUD data master berpengaman, dan
+manajemen pengguna khusus Super Admin (termasuk peran tambahan &
+akun Super Admin kedua). **Seluruh menu sidebar kini modul nyata —
+tidak ada placeholder.**
+**Milestone 5 (penutup)**: skrip regresi gabungan `scripts/e2e.sh`
+(146 pemeriksaan atas seluruh alur M1–M4 terhadap database uji,
+termasuk perbaikan diff log "status → (kosong)", audit keamanan
+dasar & konsistensi kode status), validasi paket Docker Compose
+tanpa Docker (sintaks YAML + simulasi interpolasi `.env` + cek
+konsistensi env; Compose kini membaca `.env` di akar repo), serta
+dokumentasi final — **PANDUAN.md** untuk menjalankan aplikasi &
+dokumen ini diselaraskan.
+
+Penjelasan arsitektur & kode: baca **PENJELASAN_KODE.md** di folder ini.
+Panduan menjalankan untuk pengguna/pemilik: baca **PANDUAN.md**.
+
+## Struktur
+
+```
+inventrack/
+├── backend/     # Go REST API Gin+GORM (Handler → Service → Repository), port 8080
+│   ├── cmd/         # server | migrate | seed
+│   └── migrations/  # berkas migrasi .sql berversi (satu-satunya sumber skema)
+├── web/         # Next.js + zustand, port 3000
+├── scripts/
+│   └── e2e.sh   # regresi gabungan M1–M4 terhadap inventrack_test (146 cek)
+├── docker-compose.yml
+├── Makefile     # make migrate | seed | run-api | run-web | test
+├── PANDUAN.md       # panduan menjalankan (lokal, Docker, HP, backup, migrasi baru)
+├── README_DEV.md
+└── PENJELASAN_KODE.md
+```
+
+## Cara 1 — Lokal tanpa Docker (dipakai di VM pengembangan)
+
+Prasyarat: Go ≥ 1.25 (di VM ini: `~/go-dist/bin`), Node ≥ 20, MySQL 8 berjalan
+(database `inventrack_db` + user `inventrack` — samakan dengan DB_DSN).
+
+Terminal 1 — backend (MySQL):
+
+```bash
+cd backend
+export PATH=$HOME/go-dist/bin:$PATH
+go run ./cmd/migrate up   # terapkan migrasi skema (juga otomatis saat server start)
+go run ./cmd/seed         # isi data contoh (idempoten; hanya bila DB kosong)
+go run ./cmd/server       # API: http://localhost:8080
+```
+
+Terminal 2 — frontend:
+
+```bash
+cd web
+npm install
+npm run dev
+# Web: http://localhost:3000  (API default http://localhost:8080,
+# ganti lewat web/.env.local: NEXT_PUBLIC_API_URL=...)
+```
+
+## Cara 2 — Docker Compose (laptop/VPS)
+
+```bash
+cp .env.example .env   # lalu ganti JWT_SECRET & kata sandi MySQL di .env
+docker compose up -d --build
+# Web http://localhost:3000 · API http://localhost:8080 · MySQL localhost:3306
+```
+
+Nilai env Compose dibaca dari `.env` di akar repo lewat interpolasi
+`${VAR:-default}` di `docker-compose.yml` — jangan lagi mengedit nilai
+inline di berkas compose. Urutan start API: migrasi otomatis → seed
+idempoten (flag `-seed`) → server. Langkah lengkap & catatan VPS/HP:
+**PANDUAN.md §3–§4**. Kejujuran status: paket ini divalidasi statis
+(YAML + simulasi interpolasi + konsistensi env) — VM pengembangan
+tidak memiliki Docker sehingga `docker compose up` belum dijalankan
+di sini (lihat PENJELASAN_KODE.md §14.3).
+
+## Akun Contoh (Seed)
+
+Semua akun contoh memakai kata sandi default yang sama:
+
+> **inventrack123** — DEFAULT, **wajib diganti** sebelum production
+> (hash bcrypt disimpan di tabel `users`; sejak M4 kata sandi & akun
+> dikelola Super Admin lewat menu Organisasi & Unit / `PUT /users/{id}`).
+
+| Email | Peran | Cakupan |
+|---|---|---|
+| superadmin@inventrack.local | Super Admin | Semua unit, semua aksi |
+| bagas@inventrack.local | Admin Inventaris | Semua unit (Bagas Saputra) |
+| dewi@inventrack.local | Pimpinan / Kepala Unit | Semua unit, persetujuan |
+| andi@inventrack.local | Auditor | Semua unit, **read-only** |
+| sari@inventrack.local | Admin Unit | Hanya unit Keuangan & Umum |
+| rizky@inventrack.local | Pegawai | Hanya unit Operasional, baca + ajukan |
+
+Data contoh: 16 aset kanonik prototipe (total nilai perolehan Rp258.950.000,
+nilai buku Rp115.343.750), 7 jenis stok habis pakai, 5 unit kerja,
+7 ruangan + 2 gudang (dengan zona/rak), 5 kategori, 5 vendor.
+
+## Konfigurasi Backend (environment)
+
+| Variabel | Default | Keterangan |
+|---|---|---|
+| `PORT` | 8080 | Port HTTP API |
+| `DB_DRIVER` | mysql | `mysql` (utama) atau `sqlite` (hanya tes cepat) |
+| `DB_DSN` | inventrack@tcp(localhost:3306)/inventrack_db | DSN MySQL / path SQLite |
+| `JWT_SECRET` | (dev) | Kunci tanda tangan JWT — ganti di production |
+| `JWT_TTL_HOURS` | 12 | Masa berlaku token |
+| `SEED` | false | `true` → jalankan seeder setelah migrasi (cara utama: `cmd/seed`) |
+| `UPLOAD_DIR` | uploads | Folder berkas bukti unggahan (di luar DB) |
+| `CORS_ORIGIN` | http://localhost:3000 | Origin frontend yang diizinkan |
+
+## Verifikasi Cepat
+
+```bash
+curl http://localhost:8080/api/v1/health
+curl -X POST http://localhost:8080/api/v1/auth/login \
+  -d '{"email":"bagas@inventrack.local","kata_sandi":"inventrack123"}'
+cd backend && go test ./...   # termasuk tes nilai buku kanonik
+go run ./cmd/migrate version  # versi skema saat ini (terakhir: 4)
+
+# Regresi gabungan penuh M1–M4 (database uji inventrack_test,
+# dikembalikan ke seed murni sesudahnya — 146 pemeriksaan):
+bash scripts/e2e.sh
+```
+
+Endpoint M2 (semua di bawah `/api/v1`, wajib JWT): `POST /evidence`
+(multipart, field `berkas`), `GET /evidence?kode_aset=…`,
+`GET /evidence/{id}/file`, `POST|GET /goods-receipts`,
+`POST /goods-receipts/{id}/register`, `GET /stocks`,
+`GET /labels/pending`, `GET /items/{id}/label`,
+`POST /items/{id}/label/verify`, `POST /items/{id}/label/temp`,
+`POST|GET /basts`, `GET /basts/{id}/print`,
+`POST|GET /loans`, `GET /loans/{id}`, `POST /loans/{id}/approve`
+(Pimpinan), `POST /loans/{id}/checkout`, `POST /loans/{id}/return`.
+
+Endpoint M3: `GET /approvals?status=&jenis=`, `GET /approvals/{id}`,
+`POST /approvals/{id}/decide` (Pimpinan/Super Admin; pengusul sendiri
+→ 403 pemisahan tugas), `POST|GET /mutations`, `GET /mutations/{id}`,
+`POST /mutations/{id}/execute`, `GET /mutations/{id}/print` (BA Mutasi),
+`POST|GET /disposals`, `GET /disposals/{id}/print` (BA Penghapusan),
+`GET /vendors`, `POST|GET /maintenance`,
+`POST /maintenance/{id}/close`, `GET /maintenance/warranty`
+(garansi habis/90/30/7 hari), `GET /maintenance/costs`.
+Aturan jenjang: penghapusan selalu 2 jenjang (Pimpinan → Super Admin);
+mutasi 2 jenjang bila total nilai buku ≥ Rp25.000.000; peminjaman
+1 jenjang — kini juga berjalan lewat mesin pengajuan generik yang sama
+(peminjaman yang dibuat punya `pengajuan_id`).
+
+Endpoint M4: `POST|GET /opname`, `GET /opname/{id}`,
+`POST /opname/{id}/mark`, `POST /opname/{id}/finalize`,
+`GET /opname/{id}/print` (BA Opname; opname dipimpin Auditor — satu-
+satunya modul tulis Auditor, termasuk unggah bukti `ref_tipe=opname`),
+`GET /reports/kib|dbr|semester|penyusutan` + `/print` masing-masing,
+`GET /notifications`, `POST /notifications/{id}/read`,
+`POST /notifications/check`, `GET|PUT /notifications/settings`,
+`GET /scan?kode=`, `POST /scan/lapor-rusak`, `GET /floorplan`,
+`GET /documents`, `GET /master`,
+`POST|PUT|DELETE /master/{categories|units|vendors|stocks|buildings|floors|rooms|warehouses|zones}`
+(hapus berpengaman → 403/422 beralasan bila masih dipakai),
+`GET|POST /users`, `PUT /users/{id}` (khusus Super Admin).
+Catatan migrasi: komentar di berkas `.sql` migrasi **tidak boleh
+mengandung titik koma** — runner memisah pernyataan pada `;`.

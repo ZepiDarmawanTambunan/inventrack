@@ -1,0 +1,65 @@
+# InvenTrack — deployment satu perintah untuk laptop/VPS Zepi.
+#   cp .env.example .env   # lalu GANTI JWT_SECRET & kata sandi di .env
+#   docker compose up -d --build
+# Nilai di bawah memakai interpolasi ${VAR:-default}: variabel dibaca
+# dari berkas .env di folder ini (dibuat dari .env.example); bila .env
+# tidak ada, default pengembangan lokal yang dipakai.
+# Layanan:
+#   mysql  : database MySQL 8 (port 3306, hanya untuk debug — boleh ditutup)
+#   api    : backend Go (port 8080) — saat start: migrasi otomatis → seed
+#            (flag -seed, idempoten) → server. Urutan ini dijamin kode
+#            cmd/server, bukan skrip tambahan.
+#   web    : frontend Next.js (port 3000) → buka http://localhost:3000
+# Catatan: NEXT_PUBLIC_API_URL dipakai browser, jadi untuk VPS ganti
+# localhost dengan domain/IP publik API sebelum build web.
+services:
+  mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_DATABASE: "${MYSQL_DATABASE:-inventrack_db}"
+      MYSQL_USER: "${MYSQL_USER:-inventrack}"
+      MYSQL_PASSWORD: "${MYSQL_PASSWORD:-inventrack}"
+      MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:-root-inventrack-ganti}"
+    command: --default-authentication-plugin=mysql_native_password
+    volumes:
+      - mysql_data:/var/lib/mysql
+    ports:
+      - "3306:3306"
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build: ./backend
+    depends_on:
+      mysql:
+        condition: service_healthy
+    # -seed: jalankan seeder idempoten setelah migrasi otomatis saat start.
+    command: ["./inventrack-api", "-seed"]
+    environment:
+      PORT: "8080"
+      DB_DRIVER: mysql
+      DB_DSN: "${MYSQL_USER:-inventrack}:${MYSQL_PASSWORD:-inventrack}@tcp(mysql:3306)/${MYSQL_DATABASE:-inventrack_db}?parseTime=true"
+      JWT_SECRET: "${JWT_SECRET:-ganti-dengan-rahasia-acak-panjang}"
+      UPLOAD_DIR: "/app/uploads"
+      CORS_ORIGIN: "${CORS_ORIGIN:-http://localhost:3000}"
+    volumes:
+      - uploads_data:/app/uploads
+    ports:
+      - "8080:8080"
+
+  web:
+    build:
+      context: ./web
+      args:
+        NEXT_PUBLIC_API_URL: "${NEXT_PUBLIC_API_URL:-http://localhost:8080}"
+    depends_on:
+      - api
+    ports:
+      - "3000:3000"
+
+volumes:
+  mysql_data:
+  uploads_data:

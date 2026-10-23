@@ -1,0 +1,212 @@
+# Panduan InvenTrack — Menjalankan Aplikasi
+
+Panduan praktis memakai & menjalankan **InvenTrack** (aplikasi manajemen
+inventaris nyata dari prototipe UI/UX): backend **Go + Gin + GORM**,
+database **MySQL 8**, frontend **Next.js + zustand**.
+
+Dokumen pendamping:
+
+- **PENJELASAN_KODE.md** — arsitektur & penjelasan kode per milestone.
+- **README_DEV.md** — ringkasan teknis + daftar endpoint untuk pengembang.
+
+---
+
+## 1. Akun contoh (seed) — WAJIB diganti sandinya
+
+Setelah seed, ada 6 akun contoh. Semua memakai kata sandi default yang
+sama: **`inventrack123`** — ini contoh publik di repo, **ganti sebelum
+aplikasi dipakai sungguhan** (lihat §5).
+
+| Email | Peran | Cakupan |
+|---|---|---|
+| `superadmin@inventrack.local` | Super Admin | Semua unit, semua aksi, kelola pengguna |
+| `bagas@inventrack.local` | Admin Inventaris | Semua unit (petugas pencatat pusat) |
+| `dewi@inventrack.local` | Pimpinan / Kepala Unit | Persetujuan berjenjang |
+| `andi@inventrack.local` | Auditor | Semua unit, read-only (+ memimpin opname) |
+| `sari@inventrack.local` | Admin Unit | Hanya unit Keuangan & Umum |
+| `rizky@inventrack.local` | Pegawai | Hanya unit Operasional, baca + ajukan pinjam |
+
+Data contoh: 16 aset prototipe (nilai perolehan total Rp258.950.000,
+nilai buku Rp115.343.750), 7 stok habis pakai, 5 unit kerja, 7 ruangan
++ 2 gudang, 5 kategori, 5 vendor. Untuk mulai dari kosong, cukup
+jangan jalankan seeder pada database production Anda sendiri — seed
+memang hanya untuk contoh/demo.
+
+## 2. Cara A — Menjalankan lokal (tanpa Docker)
+
+Prasyarat: Go ≥ 1.25, Node ≥ 20, MySQL 8 berjalan.
+
+**Langkah 1 — siapkan database & user** (sekali saja, sebagai root MySQL):
+
+```sql
+CREATE DATABASE inventrack_db CHARACTER SET utf8mb4;
+CREATE USER 'inventrack'@'localhost' IDENTIFIED BY 'inventrack';
+GRANT ALL PRIVILEGES ON inventrack_db.* TO 'inventrack'@'localhost';
+-- untuk skrip uji regresi (opsional):
+CREATE DATABASE inventrack_test CHARACTER SET utf8mb4;
+GRANT ALL PRIVILEGES ON inventrack_test.* TO 'inventrack'@'localhost';
+FLUSH PRIVILEGES;
+```
+
+**Langkah 2 — backend** (terminal 1):
+
+```bash
+cd backend
+go run ./cmd/migrate up   # terapkan migrasi skema berversi (saat ini v4)
+go run ./cmd/seed         # isi data contoh (idempoten — aman diulang)
+go run ./cmd/server       # API di http://localhost:8080
+```
+
+Konfigurasi backend lewat environment (lihat `.env.example`):
+`DB_DSN` (default `inventrack:inventrack@tcp(localhost:3306)/inventrack_db`),
+`JWT_SECRET` (**ganti di production**), `PORT`, `UPLOAD_DIR`, `CORS_ORIGIN`.
+
+**Langkah 3 — frontend** (terminal 2):
+
+```bash
+cd web
+npm install
+npm run dev               # http://localhost:3000
+```
+
+Untuk mode production lokal: `npm run build && npm start`.
+Alamat API yang dipakai browser diatur lewat `web/.env.local`:
+`NEXT_PUBLIC_API_URL=http://localhost:8080`.
+
+Makefile di akar repo menyediakan pintasan: `make migrate`, `make seed`,
+`make run-api`, `make run-web`, `make test`, `make build`.
+
+## 3. Cara B — Docker Compose (laptop / VPS)
+
+Prasyarat: Docker + Docker Compose terpasang.
+
+```bash
+cp .env.example .env
+# EDIT .env: ganti JWT_SECRET (acak & panjang), MYSQL_PASSWORD,
+# MYSQL_ROOT_PASSWORD. Untuk VPS, sesuaikan juga NEXT_PUBLIC_API_URL
+# dan CORS_ORIGIN dengan domain/IP publik (lihat catatan di bawah).
+docker compose up -d --build
+```
+
+Yang terjadi saat `up`: MySQL menyala → API menunggu MySQL sehat →
+**migrasi berjalan otomatis → seeder idempoten → server** → web menyala.
+Buka **http://localhost:3000**, API di **http://localhost:8080**,
+MySQL di port 3306 (untuk debug; boleh ditutup dari publik).
+
+Data persisten di volume Docker: `mysql_data` (database) dan
+`uploads_data` (berkas bukti unggahan). Menghentikan: `docker compose
+down` (data tetap); `docker compose down -v` menghapus data juga —
+hati-hati.
+
+**Catatan VPS/domain:** `NEXT_PUBLIC_API_URL` dibaca browser pengguna,
+jadi nilainya harus alamat API yang bisa dijangkau browser (mis.
+`https://api.domainanda.com`), dan `CORS_ORIGIN` harus origin web
+(mis. `https://domainanda.com`). Karena nilai itu tertanam saat build
+web, ubah `.env` **sebelum** `docker compose up --build` pertama.
+
+> Status pengujian: paket Compose ini **belum pernah dijalankan dengan
+> Docker di mesin pengembangan** (VM pengembangan tidak memiliki
+> Docker). Yang sudah dilakukan: validasi sintaks YAML, simulasi
+> interpolasi `.env`, dan pemeriksaan konsistensi env antar
+> `docker-compose.yml`, `.env.example`, dan kedua Dockerfile
+> (multi-stage; API menjalankan migrate → seed → server dengan urutan
+> benar). Jalankan `docker compose up --build` pertama kali sambil
+> memantau `docker compose logs -f api` untuk memastikan.
+
+## 4. Mengakses dari HP (satu jaringan / Tailscale)
+
+Aplikasi web responsif dan menu Scan QR memang dirancang untuk HP.
+
+- **Satu jaringan Wi-Fi yang sama:** jalankan stack di laptop, lalu di
+  HP buka `http://<IP-LAN-laptop>:3000`. Agar API ikut terjangkau,
+  build web dengan `NEXT_PUBLIC_API_URL=http://<IP-LAN-laptop>:8080`
+  dan set `CORS_ORIGIN=http://<IP-LAN-laptop>:3000` di backend.
+- **Lewat Tailscale** (pola yang sama seperti proyek-proyek sebelumnya):
+  laptop & HP masuk tailnet yang sama; pakai IP Tailscale laptop
+  menggantikan IP LAN pada langkah di atas. Kamera untuk Scan QR
+  membutuhkan konteks aman — akses lewat `localhost` di perangkat itu
+  sendiri atau HTTPS; bila kamera tidak tersedia, halaman Scan tetap
+  menyediakan jalur ketik/tempel kode aset.
+
+## 5. Mengganti kata sandi & membuat Super Admin kedua
+
+1. Login sebagai Super Admin → menu **Organisasi & Unit** (manajemen
+   pengguna hanya untuk Super Admin).
+2. Ganti kata sandi semua akun contoh (edit pengguna → isi kata sandi
+   baru), terutama Super Admin.
+3. **Buat akun Super Admin kedua.** Ini penting secara desain: aturan
+   pemisahan tugas melarang pengusul menyetujui usulannya sendiri —
+   usulan milik satu-satunya Super Admin (mis. penghapusan jenjang
+   akhir) hanya bisa difinalkan Super Admin **lain**.
+4. Di Docker, ganti juga `JWT_SECRET` di `.env` lalu
+   `docker compose up -d --build` — semua token lama otomatis gugur.
+
+## 6. Menjalankan uji regresi gabungan (E2E)
+
+Satu skrip menjalankan ±146 pemeriksaan atas seluruh alur M1–M4
+terhadap database **uji** (`inventrack_test`) — database utama tidak
+disentuh, dan DB uji dikembalikan ke seed murni sesudahnya:
+
+```bash
+bash scripts/e2e.sh
+# opsi: TEST_PORT=18099  TEST_DSN="..."  KEEP=1 (debug, tanpa reset)
+```
+
+Prasyarat: Go, curl, jq, python3, MySQL berjalan dengan database
+`inventrack_test` (lihat §2 langkah 1). Skrip membangun biner sendiri,
+mereset skema DB uji ke versi terakhir, mengisi seed, menyalakan
+server uji di port sendiri, dan melaporkan ringkasan lulus/gagal.
+
+## 7. Menambah migrasi skema baru
+
+Skema dikelola berkas `.sql` berversi di `backend/migrations/`
+(gaya golang-migrate, versi tercatat di tabel `schema_migrations`):
+
+1. Buat pasangan berkas bernomor berikutnya, mis.
+   `000005_tambah_kolom_x.up.sql` dan `000005_tambah_kolom_x.down.sql`
+   (down = pembatalan persis dari up).
+2. **Jangan pernah mengedit berkas migrasi yang sudah diterapkan** di
+   database mana pun — buat migrasi baru.
+3. **Aturan berkas:** komentar di dalam berkas migrasi **tidak boleh
+   mengandung titik koma (`;`)** — runner memisah pernyataan pada `;`,
+   komentar bertitik-koma akan memotong pernyataan di tengah.
+4. Terapkan & periksa: `go run ./cmd/migrate up`,
+   `go run ./cmd/migrate version`; turun satu langkah:
+   `go run ./cmd/migrate down`.
+5. Perubahan data contoh adalah urusan **seeder** (`cmd/seed`),
+   bukan migrasi.
+
+## 8. Backup sederhana
+
+Dua hal yang perlu dibackup: **database** dan **folder uploads**
+(berkas bukti foto/dokumen hidup di luar database).
+
+```bash
+# Database (lokal maupun di dalam container MySQL):
+mysqldump -u root -p inventrack_db > backup-inventrack-$(date +%F).sql
+
+# Uploads lokal:
+tar czf backup-uploads-$(date +%F).tgz backend/uploads
+
+# Docker: salin isi volume uploads_data, atau bind-mount-kan folder
+# host ke /app/uploads pada service api di docker-compose.yml.
+```
+
+Restore database: `mysql -u root -p inventrack_db < backup-....sql`,
+lalu jalankan `go run ./cmd/migrate version` untuk memastikan versi
+skema sesuai kode.
+
+## 9. Batas jujur aplikasi saat ini
+
+- **Notifikasi WhatsApp/Email BELUM terkirim nyata.** Mesin notifikasi
+  bekerja sebagai *outbox tercatat*: kanal internal langsung tampil di
+  aplikasi; kanal WhatsApp/Email berstatus "Menunggu Pengiriman" —
+  antrean yang siap diambil pengirim sungguhan begitu kredensial
+  Fonnte/SMTP tersedia. Jangan membaca status itu sebagai "terkirim".
+- **Belum ada mode offline/sinkronisasi** — pekerjaan lapangan
+  membutuhkan koneksi ke server (draf opname tersimpan di server,
+  bukan di perangkat).
+- Watermark bukti foto berupa **label metadata** (kode aset, petugas,
+  waktu), belum digambar visual ke piksel foto.
+- Kata sandi & JWT contoh di repo adalah nilai pengembangan — ikuti §5
+  sebelum pemakaian nyata.

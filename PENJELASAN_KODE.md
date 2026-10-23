@@ -1,0 +1,1106 @@
+# Penjelasan Kode InvenTrack (Milestone 1–5)
+
+Dokumen ini menjelaskan **bagaimana kode InvenTrack tersusun dan kenapa** —
+peta folder, tanggung jawab tiap lapisan, dua alur data ujung-ke-ujung,
+daftar endpoint, dan keputusan desain penting. Ditulis agar siapa pun
+(termasuk Zepi sebagai pemilik produk) bisa menelusuri kode tanpa menebak.
+
+---
+
+## 1. Gambaran Besar
+
+```
+Browser (Next.js + zustand)          Backend Go (Gin + GORM)             Database
+─────────────────────────            ──────────────────────              ────────
+Halaman ──► Store (zustand) ──► lib/api.ts ──HTTP/JSON+JWT──► Handler ──► Service ──► Repository ──► GORM ──► MySQL 8 (utama)
+(Gin)                                                                                                    SQLite (tes saja)
+```
+
+Dua keputusan bentuk yang memengaruhi semuanya:
+
+1. **Backend berlapis Handler → Service → Repository.** Setiap permintaan
+   berjalan satu arah ke bawah; tidak ada lapisan yang melompati tetangganya.
+2. **Frontend berpola Halaman → Store → API client.** Halaman tidak pernah
+   memanggil `fetch` sendiri; semua lewat `lib/api.ts` dan state global
+   dikelola zustand.
+
+---
+
+## 2. Peta Folder Backend (`backend/`)
+
+```
+backend/
+├── cmd/
+│   ├── server/main.go          Titik masuk API: migrasi → (seed bila -seed) → rakit lapisan → Gin
+│   ├── migrate/main.go         Perintah migrasi terpisah: up | down | version
+│   └── seed/main.go            Perintah seeder terpisah (idempoten)
+├── migrations/                 Berkas migrasi .sql berversi (gaya golang-migrate) + embed.FS
+│   ├── 000001_init_schema.up/down.sql      Skema fondasi M1
+│   ├── 000002_m2_siklus_aset.up/down.sql   Bukti, GR, BAST, peminjaman
+│   ├── 000003_m3_persetujuan.up/down.sql   Persetujuan, mutasi, penghapusan, perawatan, garansi
+│   └── 000004_m4_audit_laporan.up/down.sql Opname, notifikasi, peran tambahan, penanggung jawab lokasi
+├── internal/
+│   ├── config/config.go        Konfigurasi environment + Validate() (gagal cepat)
+│   ├── database/
+│   │   ├── database.go         Buka koneksi GORM (MySQL utama, SQLite tes)
+│   │   ├── migrate.go          Runner migrasi berversi (schema_migrations)
+│   │   └── seed.go             Seeder data contoh kanonik (16 aset, 6 pengguna, dst.)
+│   ├── models/                 Struct bersama + tag GORM + konstanta 6 peran
+│   │   ├── models.go           Inti M1–M3 (barang, bukti, GR, BAST, pinjaman, pengajuan, mutasi, penghapusan, tiket)
+│   │   └── m4.go               Opname, notifikasi, laporan, data master lokasi, scan
+│   ├── repository/             SATU-SATUNYA lapisan yang berbicara ke DB (GORM)
+│   │   ├── user_repo.go        users & units
+│   │   ├── item_repo.go        items, kategori, lokasi (ruangan+gudang), stok
+│   │   ├── log_repo.go         activity_logs (append-only)
+│   │   ├── m2_repo.go          evidence, goods_receipts, basts, loans
+│   │   ├── m3_repo.go          approvals (+actions), mutations, disposals, maintenance, vendors
+│   │   └── m4_repo.go          opname, notifications, master lokasi (gedung/lantai/ruangan/gudang/zona)
+│   ├── service/                Aturan bisnis (tanpa HTTP, tanpa query)
+│   │   ├── auth_service.go     Login (bcrypt) & penerbitan JWT
+│   │   ├── item_service.go     Kode otomatis, gerbang bukti, koreksi beralasan
+│   │   ├── dashboard_service.go Agregat dashboard dihitung dari data
+│   │   ├── evidence_service.go Unggahan berkas bukti + validasi tipe/ukuran
+│   │   ├── cycle_service.go    GR, pelabelan, BAST, peminjaman (gerbang bukti)
+│   │   ├── approval_service.go Mesin persetujuan berjenjang generik + pemisahan tugas (M3)
+│   │   ├── m3_service.go       Keputusan terpusat, mutasi, penghapusan, perawatan (M3)
+│   │   ├── m4_service.go       Opname, laporan, denah, dokumen, scan (M4)
+│   │   ├── master_service.go   Data master berpengaman + manajemen pengguna (M4)
+│   │   └── notif_service.go    Mesin notifikasi outbox + pemicu berkala (M4)
+│   ├── handler/                Terjemahan HTTP Gin ⇄ service
+│   │   ├── handler.go          Auth, inventaris, dashboard, log (M1)
+│   │   ├── m2_handler.go       Bukti, GR, label, BAST (+cetak), peminjaman (M2)
+│   │   ├── m3_handler.go       Persetujuan, mutasi (+cetak BA), penghapusan (+cetak BA), perawatan (M3)
+│   │   └── m4_handler.go       Opname (+cetak BA), laporan (+cetak), notifikasi, scan, denah, dokumen, master, pengguna (M4)
+│   ├── middleware/middleware.go Middleware Gin: Auth JWT, peran, read-only Auditor, CORS
+│   ├── router/router.go        Engine Gin: grup /api/v1 + penjagaan route
+│   └── util/                   JWT HS256, format respons JSON, rumus nilai buku
+│       ├── jwt.go  response.go  finance.go  util_test.go
+├── Dockerfile
+└── go.mod                      gin v1.12.0 · gorm v1.31.2 · driver mysql/sqlite v1.6.0
+```
+
+### Tanggung jawab tiap lapisan
+
+| Lapisan | Boleh | Tidak boleh |
+|---|---|---|
+| **Handler** | Baca body/path/query, panggil service, tentukan status HTTP | Aturan bisnis, SQL |
+| **Service** | Validasi & aturan bisnis, orkestrasi repo, tulis log aktivitas | Tahu HTTP (header/status), menulis SQL |
+| **Repository** | Menjalankan query GORM, memetakan hasil → struct | Keputusan bisnis (mis. "boleh/tidak") |
+| **Middleware** | Menjaga gerbang: token sah? peran boleh? Auditor menulis? | Mengubah data |
+| **Util** | Fungsi murni bersama (JWT, Rupiah di frontend, nilai buku) | Mengakses DB/HTTP |
+
+Kenapa dipisah begini? Karena aturan seperti *"foto nameplate wajib hanya
+bila barang bernomor seri"* cukup ditulis **satu kali** di service — dan
+otomatis berlaku untuk semua pemanggil API (web, nanti mobile), bukan
+disebar di tombol-tombol UI.
+
+---
+
+## 3. Peta Folder Frontend (`web/`)
+
+```
+web/
+├── app/
+│   ├── layout.tsx              Kerangka HTML + metadata
+│   ├── globals.css             Design system ringkas (putih bersih, aksen oranye)
+│   ├── page.tsx                Akar situs → redirect ke /dashboard
+│   ├── login/page.tsx          Halaman login (tersambung API)
+│   ├── dashboard/page.tsx      Dashboard: angka dari GET /dashboard
+│   ├── inventaris/page.tsx     Tabel + filter + form Tambah Barang Lama + Detail & galeri bukti
+│   ├── gudang/page.tsx         Stok habis pakai + form Penerimaan (GR) + lanjutkan draf registrasi
+│   ├── label/page.tsx          Antrean Menunggu Pelabelan, label/QR, verifikasi & label sementara
+│   ├── bast/page.tsx           Daftar BAST + form (gerbang foto) + tautan halaman cetak
+│   ├── peminjaman/page.tsx     Pengajuan, persetujuan, keluar/kembali + banding foto
+│   ├── persetujuan/page.tsx    Antrean pengajuan generik + keputusan jenjang (M3)
+│   ├── migrasi/page.tsx        Batch mutasi + foto verifikasi + eksekusi + cetak BA (M3)
+│   ├── penghapusan/page.tsx    Usulan penghapusan + foto pemusnahan + cetak BA (M3)
+│   ├── perawatan/page.tsx      Tiket servis + pengingat garansi + ringkasan biaya (M3)
+│   ├── opname/page.tsx         Sesi opname, daftar periksa, finalisasi & cetak BA (M4)
+│   ├── laporan/page.tsx        KIB, DBR, semesteran, penyusutan + cetak (M4)
+│   ├── notifikasi/page.tsx     Kotak notifikasi per peran + pengaturan pemicu (M4)
+│   ├── scan/page.tsx           Scan QR kamera + fallback ketik kode + lapor rusak (M4)
+│   ├── denah/page.tsx          Denah gedung/lantai/ruangan & gudang dari data nyata (M4)
+│   ├── dokumen/page.tsx        Registry dokumen terbit + tautan cetak (M4)
+│   ├── master/page.tsx         CRUD data master berpengaman (M4)
+│   └── organisasi/page.tsx     Struktur unit + manajemen pengguna Super Admin (M4)
+├── components/AppShell.tsx     Sidebar 18 menu sesuai prototipe + penjaga login sisi klien
+├── components/EvidenceUpload.tsx Komponen unggah bukti (dipakai semua modul M2+)
+├── lib/api.ts                  Klien API: satu pintu semua panggilan backend
+│                               (api M1–M2, apiM3 untuk M3, apiM4 untuk M4), tipe TypeScript, format Rupiah
+├── store/auth.ts               Store zustand: token + profil pengguna (persist)
+├── Dockerfile  package.json  tsconfig.json  next.config.js
+```
+
+Sejak M4 seluruh 18 menu sidebar adalah modul nyata — tidak ada
+placeholder di mana pun (riwayat: di M2–M3 menu yang belum dibangun
+sempat tampil sebagai placeholder berlabel jujur, kini semuanya aktif).
+
+---
+
+## 4. Alur Data #1 — Login
+
+1. **Halaman login** (`app/login/page.tsx`) mengumpulkan email + kata sandi,
+   memanggil `login()` di **store auth** (`store/auth.ts`).
+2. Store memanggil `api.login()` di **lib/api.ts** →
+   `POST /api/v1/auth/login`.
+3. **Router** meneruskan ke `Handler.Login` (route publik, tanpa JWT).
+4. Handler menerjemahkan JSON menjadi panggilan
+   `AuthService.Login(email, sandi)`.
+5. Service meminta `UserRepo.FindByEmail` (SQL `SELECT ... FROM users`),
+   lalu membandingkan sandi dengan **bcrypt**
+   (`bcrypt.CompareHashAndPassword`) — sandi asli tidak pernah disimpan.
+6. Cocok → service menandatangani **JWT** (`util.SignJWT`, HMAC-SHA256)
+   berisi `sub` (id), nama, peran, dan `unit_id`. Baris log `LOGIN` ditulis
+   lewat `LogRepo`.
+7. Token kembali ke browser; store menyimpannya (persist di localStorage)
+   dan melampirkannya sebagai `Authorization: Bearer …` pada semua
+   panggilan berikutnya. Router mengganti halaman ke `/dashboard`.
+8. Pada setiap route terproteksi, **middleware Auth** memverifikasi tanda
+   tangan & masa berlaku token dan menempelkan klaim pengguna ke context —
+   handler/service tinggal membaca "siapa yang meminta".
+
+Kegagalan di langkah 5 (email tak dikenal/sandi salah/akun nonaktif)
+menghasilkan error yang sama ("email atau kata sandi salah", HTTP 401) —
+disengaja, agar tidak membocorkan email mana yang terdaftar.
+
+## 5. Alur Data #2 — Tambah Barang Lama
+
+1. Di **halaman inventaris**, pengguna ber-peran pencatat mengisi form
+   (nama, kategori, lokasi, nilai, keadaan nomor seri, dua centang bukti
+   foto) lalu `api.createItem()` mengirim `POST /api/v1/items` + JWT.
+2. **Middleware** memeriksa berurutan: token sah (`Auth`) → bukan Auditor
+   yang menulis (`WriteGuard`) → peran termasuk pencatat
+   (`RequireRoles`: Super Admin / Admin Inventaris / Admin Unit).
+   Pegawai & Pimpinan berhenti di sini dengan 403.
+3. **Handler** mem-parse JSON menjadi `CreateItemInput`.
+4. **Service** (`ItemService.Create`) menerapkan aturan bisnis:
+   - **Gerbang bukti**: foto keseluruhan wajib; foto nameplate wajib hanya
+     bila `keadaan_seri = "ya"` (wajib-bersyarat). Foto label aset *tidak*
+     diminta — label baru lahir setelah barang ada (menghindari paradoks
+     label dari tahap desain). *(M1: bukti dicatat sebagai flag boolean
+     penanda petugas; unggahan berkas aslinya dibangun di M2.)*
+   - Kategori & lokasi harus dikenal; **Admin Unit** hanya boleh mencatat
+     untuk unitnya sendiri (lokasi menentukan unit barang).
+   - **Kode otomatis**: `ItemRepo.MaxCodeSuffix("ELK")` membaca nomor urut
+     terbesar kode `INV-ELK-%`, lalu kode baru = `INV-ELK-0017`, dst.
+   - Status awal selalu **"Menunggu Pelabelan"** — tahap ke-3 siklus hidup
+     aset prototipe (Penerimaan → Registrasi → **Pelabelan** → Verifikasi →
+     Penempatan).
+5. `ItemRepo.Insert` menjalankan `INSERT INTO items …`; service menulis
+   log `CREATE` ke `activity_logs`.
+6. Respons 201 berisi barang lengkap — sudah diperkaya service dengan
+   **nilai buku** (`util.NilaiBuku`: garis lurus, umur ekonomis per
+   kategori, identik dengan rumus prototipe), nama lokasi & nama unit.
+7. Halaman menampilkan pemberitahuan hijau "Barang tersimpan: INV-ELK-…"
+   dan memuat ulang tabel dari API.
+
+**Edit barang** berjalan serupa, plus dua aturan: field `alasan` **wajib**
+(422 bila kosong), dan service menyusun daftar perubahan
+*"field: sebelum → sesudah"* dari data lama vs baru untuk disimpan di log —
+inilah fondasi audit trail koreksi data.
+
+**Dashboard** tidak menyimpan angka apa pun: `DashboardService` membaca
+seluruh item (yang lolos cakupan unit pengguna), menjumlahkan nilai
+perolehan & nilai buku per kategori/kondisi/status, memilih daftar "perlu
+perhatian" (kondisi bukan Baik / status Perbaikan / Menunggu Pelabelan),
+dan stok yang di bawah minimum. Angka prototipe yang dulu tidak konsisten
+tidak akan terulang karena tidak ada angka yang diketik tangan.
+
+---
+
+## 6. Daftar Endpoint Milestone 1
+
+| Method & Path | Akses | Keterangan |
+|---|---|---|
+| `GET /api/v1/health` | Publik | Cek server hidup |
+| `POST /api/v1/auth/login` | Publik | `{email, kata_sandi}` → `{token, user}` |
+| `GET /api/v1/auth/me` | Login | Profil pengguna berjalan |
+| `GET /api/v1/items` | Login | Daftar barang; filter `?q=&kategori=&status=&lokasi=&unit_id=`; otomatis dibatasi cakupan unit |
+| `GET /api/v1/items/{id}` | Login | Detail barang (+nilai buku); 403 bila di luar cakupan unit |
+| `POST /api/v1/items` | Pencatat | Tambah barang lama (kode otomatis, gerbang bukti) |
+| `PUT /api/v1/items/{id}` | Pencatat | Edit; `alasan` wajib; perubahan tercatat di log |
+| `GET /api/v1/dashboard` | Login | Agregat terhitung dari data |
+| `GET /api/v1/logs` | Login | Log aktivitas terbaru (`?limit=`) |
+| `GET /api/v1/locations` | Login | Ruangan + gudang untuk dropdown |
+| `GET /api/v1/categories` | Login | Kategori + prefiks kode |
+| `GET /api/v1/units` | Login | Unit kerja |
+
+Format respons seragam: sukses `{"data": …}`, gagal `{"error": "…"}`.
+Kode status yang dipakai: 200/201 sukses, 400 JSON rusak, 401 belum/invalid
+login, 403 peran/cakupan melarang, 404 tidak ditemukan, 422 aturan bisnis
+tidak terpenuhi (gerbang bukti / alasan kosong).
+
+---
+
+## 7. Peran, Cakupan Unit & Pemisahan Tugas (fondasi M1)
+
+Enam peran dari prototipe ditegakkan di tiga titik:
+
+1. **Middleware peran** (`RequireRoles`) — siapa boleh *menulis* inventaris.
+2. **WriteGuard** — Auditor benar-benar read-only di semua route.
+3. **Cakupan unit di service/repository** — klaim `unit_id` dari token
+   diteruskan sebagai filter wajib (`ScopeUnitID`) untuk Admin Unit &
+   Pegawai; ia *tidak* bisa dilewati dari query string karena scope
+   diterapkan terpisah dari filter yang dipilih pengguna. Super Admin, Admin
+   Inventaris, Pimpinan, dan Auditor ber-`unit_id` kosong = semua unit.
+
+Aturan ini menyiapkan fondasi milestone berikutnya tanpa perubahan skema:
+persetujuan berjenjang & pemisahan tugas (pengusul ≠ penyetuju) akan
+menambah tabel pengajuan + pemeriksaan peran di service, memakai pola
+log & middleware yang sama.
+
+## 8. Keputusan Desain Penting
+
+- **Kenapa berlapis?** Agar aturan bisnis terpusat & dapat diuji (service
+  bisa dites tanpa HTTP), SQL tidak bocor ke mana-mana, dan mengganti mesin
+  DB tidak menyentuh logika.
+- **Kenapa JWT?** Stateless: server tidak menyimpan sesi, cocok untuk web
+  sekarang dan aplikasi mobile nanti; peran & unit ikut di dalam token
+  sehingga middleware murah. Konsekuensinya: token tidak bisa dicabut
+  sebelum kedaluwarsa — dimitigasi masa berlaku pendek (12 jam).
+- **Kenapa SQLite + MySQL?** MySQL adalah target utama & deployment.
+  Di M1 VM pengembangan belum memiliki MySQL sehingga fondasi diverifikasi
+  lewat SQLite; sejak M2 MySQL 8 lokal VM dipakai untuk SEMUA verifikasi
+  (jalur dev & uji resmi adalah MySQL). SQLite dipertahankan hanya
+  sebagai penolong tes cepat lewat `DB_DRIVER=sqlite` — bukan jalur
+  deployment, dan datanya tidak pernah dipakai di deployment.
+- **Kenapa kode barang dibuat di service, bukan DB auto-increment biasa?**
+  Kode inventaris punya makna (prefiks kategori + urut 4 digit) dan harus
+  unik per kategori — logika itu aturan bisnis, bukan urusan penyimpanan.
+- **Kenapa seed terpisah & idempoten?** `database.Seed` hanya berjalan bila
+  tabel pengguna kosong, berisi data kanonik prototipe agar angka dashboard
+  bisa diverifikasi persis (16 aset; Rp258.950.000; Rp115.343.750).
+- **Batas M1 yang disengaja:** bukti foto berupa flag (bukan unggahan
+  berkas), belum ada modul GR/BAST/peminjaman/persetujuan/opname, dan
+  belum ada manajemen pengguna dari UI (akun dikelola Super Admin via data).
+  Semua itu milestone berikutnya di atas fondasi ini.
+
+## 9. Cara Memverifikasi (yang sudah dijalankan untuk M1)
+
+```bash
+cd backend && go build ./... && go vet ./... && go test ./...
+# go test memeriksa: total nilai buku 16 aset = Rp115.343.750 & JWT round-trip
+
+# Jalankan server (SQLite) lalu:
+curl -X POST localhost:8080/api/v1/auth/login \
+  -d '{"email":"sari@inventrack.local","kata_sandi":"inventrack123"}'
+# Sari (Admin Unit) hanya melihat 5 barang unit Keuangan & Umum;
+# Andi (Auditor) mendapat 403 saat POST /items.
+cd ../web && npm install && npm run build   # route /, /login, /dashboard, /inventaris
+```
+
+---
+
+## 10. Milestone 2 — Siklus Aset Inti
+
+Empat modul baru, semuanya mengikuti pola lama: Handler Gin →
+Service (semua aturan) → Repository GORM. Yang berubah dari M1 hanyalah
+mesinnya (Gin untuk HTTP, GORM untuk data — lihat Bab 11); kontrak API
+(format `{"data": …}` / `{"error": …}` dan kode status) tidak berubah.
+
+### 10.1 Unggahan bukti nyata (`evidence_service.go`)
+
+M1 mencatat bukti sebagai flag boolean. M2 menggantinya dengan berkas
+asli untuk semua alur baru:
+
+- `POST /api/v1/evidence` menerima multipart (field `berkas`) + konteks
+  `ref_tipe` (items/goods_receipts/basts/loans), `ref_id` (kode aset /
+  nomor PO / nomor GR), `jenis` bukti, dan `kode_aset`.
+- **Berkas disimpan di folder `UPLOAD_DIR` (default `uploads/`) di luar
+  database.** Database (`evidence_files`) hanya menyimpan metadata:
+  jenis bukti, nama & path berkas, tipe konten, ukuran, petugas, waktu,
+  kode aset. Alasan: foto/dokumen besar dan cepat membengkak sebagai
+  BLOB; metadata cukup untuk gerbang bukti, galeri, dan audit.
+- Validasi di service: foto (JPG/PNG/WebP) maks **10 MB**, dokumen PDF
+  maks **20 MB**; tipe lain ditolak 422.
+- *Watermark* pada tahap ini berupa **label metadata** (kolom `watermark`
+  pada respons: `KODE ASET • PETUGAS • WAKTU`) — cukup untuk menelusuri
+  bukti; menggambar watermark visual ke piksel foto adalah pekerjaan
+  terpisah yang sengaja tidak dilakukan agar unggahan tetap ringan.
+- Urutan pakai di semua modul: **unggah bukti dulu, buat transaksi
+  sesudahnya** — service transaksi memeriksa keberadaan bukti itu
+  (`RequireKind`) sebagai gerbang. Satu fungsi gerbang, dipakai GR,
+  BAST, label, dan peminjaman.
+
+### 10.2 Alur data #3 — Penerimaan → Draf Registrasi (ujung ke ujung)
+
+1. Petugas mengunggah `foto_penerimaan` + `surat_jalan` dengan
+   `ref_id` = nomor PO (dan `foto_kerusakan` bila ada yang ditolak).
+2. `POST /goods-receipts` — `CycleService.CreateReceipt` menjalankan
+   gerbang bukti di atas, memvalidasi jumlah (diterima + ditolak ≤
+   dipesan), lalu menghitung sisa: sisa > 0 → status PO **"Belum
+   Tuntas"** (penerimaan sebagian/bertahap; sisa tercatat menyusul).
+3. Cabang hasil:
+   - `jenis = habis_pakai` → `ItemRepo.AddStockQty` menambah stok tepat
+     sejumlah **diterima baik** (yang ditolak tidak masuk stok).
+   - `jenis = aset_baru` → GR menjadi **draf registrasi**: tidak ada
+     aset yang langsung lahir, agar kode inventaris tetap dibuat lewat
+     satu jalur (ItemService).
+4. `POST /goods-receipts/{id}/register` — `RegisterFromReceipt`
+   meneruskan data terbawa (kategori, gudang tujuan sebagai lokasi awal,
+   pengirim + nomor PO sebagai sumber perolehan, foto penerimaan sebagai
+   foto keseluruhan) ke `ItemService.CreateFromDraft`. Aset lahir
+   berstatus "Menunggu Pelabelan" dan nomor GR disimpan di kolom
+   **`gr_ref`** — benang merah yang tampil di Detail Barang, sehingga
+   aset apa pun bisa ditelusuri balik ke penerimaan & PO asalnya.
+5. Setiap tahap menulis log aktivitas (`RECEIPT`, `REGISTRASI_DRAF`).
+
+### 10.3 Pelabelan & verifikasi
+
+- `GET /labels/pending` mendaftar aset "Menunggu Pelabelan";
+  `GET /items/{id}/label` memberi data label (kode + `qr_payload` =
+  teks kode aset untuk digambar menjadi QR saat dicetak).
+- `POST /items/{id}/label/verify`: wajib ada bukti `foto_label` untuk
+  aset itu → status menjadi **"Siap Digunakan"**; foto itu otomatis
+  muncul di galeri bukti Detail Barang (`GET /evidence?kode_aset=…`).
+- `POST /items/{id}/label/temp`: fallback **label sementara tulis
+  tangan** berkode aset (temuan review prototipe) — barang ditandai
+  `label_temp`, status tetap menunggu sampai label cetak diverifikasi.
+
+### 10.4 BAST (satu jalur)
+
+`POST /basts` hanya menerima jenis `penyerahan` dan `mutasi` — jenis
+pinjam/kembali ditolak tegas agar tidak ada pencatatan ganda (peminjaman
+punya modul sendiri). Gerbang: bukti `foto_kondisi_bast` dan
+`foto_seri_bast` untuk aset itu wajib ada, tanpa keduanya **422** dengan
+pesan yang menyebut bukti yang kurang. Nomor BAST otomatis
+(`BAST-<tahun>-<urut 4 digit>`); efeknya penanggung jawab berpindah ke
+penerima (dan lokasi/unit berpindah untuk mutasi). Halaman cetak resmi
+tersedia di `GET /basts/{id}/print` (HTML sederhana siap Ctrl+P).
+
+### 10.5 Alur data #4 — Peminjaman → Pengembalian (ujung ke ujung)
+
+1. `POST /loans` (Pegawai boleh mengajukan): status **Menunggu
+   Persetujuan**; barang berstatus Dipinjam/Menunggu Pelabelan ditolak.
+2. `POST /loans/{id}/approve` oleh Pimpinan/Super Admin — **persetujuan
+   dasar satu tingkat, ditandai sebagai fondasi M3**; persetujuan
+   berjenjang penuh & pemisahan tugas pengusul≠penyetuju adalah M3.
+3. `POST /loans/{id}/checkout`: wajib bukti `foto_keluar` → **BAST
+   peminjaman terbit otomatis**, status pinjaman "Dipinjam", status
+   barang "Dipinjam".
+4. `POST /loans/{id}/return`: wajib bukti `foto_masuk` — tanpa foto
+   masuk pengembalian **ditolak 422**, karena foto inilah pembandingnya.
+   Status pinjaman "Kembali", barang kembali "Tersedia", dan
+   **keterlambatan dihitung** dari tanggal rencana (`hari_terlambat`).
+5. `GET /loans/{id}` mengembalikan detail + kedua bukti untuk tampilan
+   **sebelum vs sesudah** di halaman Peminjaman.
+
+### 10.6 Endpoint Milestone 2
+
+| Method & Path | Akses | Keterangan |
+|---|---|---|
+| `POST /api/v1/evidence` | Pencatat | Unggah berkas bukti (multipart, field `berkas`) |
+| `GET /api/v1/evidence?kode_aset=&ref_tipe=&ref_id=` | Login | Galeri bukti per aset / per rujukan |
+| `GET /api/v1/evidence/{id}/file` | Login | Unduh berkas bukti asli |
+| `POST /api/v1/goods-receipts` | Pencatat | Catat penerimaan (gerbang foto penerimaan + surat jalan) |
+| `GET /api/v1/goods-receipts` | Login | Riwayat penerimaan + status PO |
+| `POST /api/v1/goods-receipts/{id}/register` | Pencatat | Lanjutkan draf registrasi → aset (gr_ref tersimpan) |
+| `GET /api/v1/stocks` | Login | Stok habis pakai per gudang |
+| `GET /api/v1/labels/pending` | Login | Antrean "Menunggu Pelabelan" |
+| `GET /api/v1/items/{id}/label` | Login | Data label + payload QR |
+| `POST /api/v1/items/{id}/label/verify` | Pencatat | Verifikasi foto label → "Siap Digunakan" |
+| `POST /api/v1/items/{id}/label/temp` | Pencatat | Label sementara tulis tangan |
+| `POST /api/v1/basts` | Pencatat | Terbitkan BAST penyerahan/mutasi (gerbang 2 foto) |
+| `GET /api/v1/basts` | Login | Daftar BAST |
+| `GET /api/v1/basts/{id}/print` | Login | Halaman cetak BAST (HTML) |
+| `POST /api/v1/loans` | Pencatat + Pegawai | Ajukan peminjaman |
+| `GET /api/v1/loans` · `GET /api/v1/loans/{id}` | Login | Daftar & detail (foto keluar/masuk) |
+| `POST /api/v1/loans/{id}/approve` | Pimpinan, Super Admin | Persetujuan dasar (fondasi M3) |
+| `POST /api/v1/loans/{id}/checkout` | Pencatat | Keluarkan barang (foto keluar wajib, BAST terbit) |
+| `POST /api/v1/loans/{id}/return` | Pencatat | Terima pengembalian (foto masuk wajib) |
+
+---
+
+## 11. Struktur Proyek & Migrasi Modern (termasuk refaktor Gin + GORM)
+
+### 11.1 Pembagian kerja tiga alat
+
+| Alat | Mengelola | Tidak mengelola |
+|---|---|---|
+| **Gin** | HTTP: routing grup `/api/v1`, middleware, binding JSON/multipart, status code | Aturan bisnis, akses data |
+| **GORM** | Akses data di repository: query, Preload relasi, insert/update | Skema (dilarang AutoMigrate), aturan bisnis |
+| **Berkas .sql berversi** | Skema database: satu-satunya sumber kebenaran struktur | Data (data contoh urusan seeder) |
+
+Kenapa skema tidak diserahkan ke AutoMigrate GORM? Karena AutoMigrate
+menebak perubahan dari struct: tidak ada riwayat versi, tidak ada jalur
+turun (down), dan perubahan destruktif bisa terjadi diam-diam. Migrasi
+berversi membuat setiap perubahan skema eksplisit, bisa di-review per
+berkas, tercatat di `schema_migrations`, dan bisa diturunkan satu langkah.
+
+### 11.2 Migrasi berversi (gaya golang-migrate)
+
+- Letak: `backend/migrations/`, penamaan `NNNNNN_nama.up.sql` /
+  `NNNNNN_nama.down.sql` (saat ini `000001_init_schema`,
+  `000002_m2_siklus_aset`, `000003_m3_persetujuan`,
+  `000004_m4_audit_laporan` — versi skema akhir **4**).
+- Berkas disematkan ke biner lewat `embed.FS` (`migrations.go`), jadi
+  perintah migrasi & server selalu membawa skema yang sama dengan kode.
+- Runner ringkas sendiri di `internal/database/migrate.go` (tanpa
+  dependensi berat): membaca versi dari `schema_migrations`
+  (version + dirty), menerapkan yang belum jalan berurutan, menandai
+  dirty selama satu berkas berjalan — bila gagal di tengah, keadaan
+  dirty tertinggal dan migrasi berikutnya menolak jalan sampai diperiksa,
+  sama seperti perilaku golang-migrate.
+- Menjalankan: `go run ./cmd/migrate up|down|version` (satu `down` =
+  turun tepat satu versi), `make migrate`, atau otomatis saat server
+  start (untuk dev). Di docker-compose, MySQL membuat database kosong
+  dan migrasi berjalan saat API menyala.
+- **Menambah migrasi baru**: buat pasangan berkas bernomor berikutnya,
+  tulis perubahan di `.up.sql` dan pembatalannya di `.down.sql`, jangan
+  pernah mengedit berkas yang sudah terlanjur diterapkan di database
+  mana pun.
+- Dialek berkas adalah **MySQL** (target utama). Untuk SQLite (hanya
+  tes cepat), runner menerjemahkan terbatas (`adaptDialect`:
+  auto-increment & BIGINT) — dan default berbentuk ekspresi berkurung
+  (`DEFAULT ('…')`, `DEFAULT (CURRENT_TIMESTAMP)`) dipakai agar sah di
+  kedua mesin. Status SQLite sekarang: **bukan jalur dev/verifikasi**,
+  hanya penolong tes lokal cepat; seluruh verifikasi M2 dijalankan
+  terhadap MySQL asli.
+
+### 11.3 Migrasi ≠ seed
+
+Migrasi mengelola **struktur saja** dan tidak pernah berisi data.
+Data contoh kanonik prototipe diisi oleh **seeder terpisah**
+(`internal/database/seed.go`) yang dipanggil perintah `go run
+./cmd/seed` (atau flag `-seed` di server / `SEED=true`). Seeder
+**idempoten**: hanya berjalan bila tabel pengguna kosong, sehingga
+aman dijalankan berulang dan tidak menimpa data nyata.
+
+### 11.4 Struktur proyek final & konvensi
+
+Struktur mengikuti konvensi proyek Go standar: `cmd/` berisi titik
+masuk tipis (server, migrate, seed — masing-masing hanya merakit),
+`internal/` berisi aplikasi (config, database, models, repository,
+service, handler, middleware, router, util), `migrations/` di tingkat
+backend karena ia milik skema, dan di akar repo ada `Makefile`
+(`make migrate|seed|run-api|run-web|test|fmt`) serta `.env.example`
+lengkap. Konfigurasi divalidasi di awal (`config.Validate`) agar
+kesalahan env gagal cepat; logging memakai `log/slog` terstruktur
+sederhana; error bisnis selalu dibungkus `service.ErrValidasi` →
+422, di luar cakupan → 403, konsisten di semua handler Gin.
+
+### 11.5 Catatan kinerja GORM (anti N+1)
+
+Relasi dibaca dengan disiplin: `Item → Category` memakai **Preload**
+(satu query tambahan untuk seluruh daftar, bukan satu query per baris);
+filter atas nama kategori memakai **JOIN yang disengaja**; daftar
+lokasi & stok disusun dari dua query join gabungan (ruangan+gudang,
+stok+nama gudang), bukan query per baris. Nama lokasi & unit pada Item
+diisi sekali dari hasil join/service, bukan lazy-load per item.
+
+### 11.6 Verifikasi M2 (yang sudah dijalankan)
+
+```bash
+# Fondasi: MySQL 8.0.44 lokal — migrasi dari DB kosong → versi 2,
+# down satu langkah → 1, up lagi → 2; seed → 16 aset & 6 pengguna.
+# Regresi M1 (semua hijau): login salah 401; /me; 16 item; dashboard
+# 258950000 / 115343750; tambah INV-ELK-0017 (Menunggu Pelabelan);
+# gerbang bukti 422; edit wajib alasan + log diff "sebelum → sesudah";
+# Sari tepat 5 item & 403 lintas unit; Rizky & Andi POST 403.
+# M2 (semua hijau, terhadap MySQL):
+#  - penerimaan habis pakai sebagian: dipesan 10, diterima 6, ditolak 1
+#    → stok Kertas A4 42→48 (tepat +6), status PO "Belum Tuntas", sisa 3;
+#  - penerimaan aset baru → draf registrasi → aset dengan gr_ref benar
+#    & status Menunggu Pelabelan;
+#  - unggah foto label → verifikasi → status "Siap Digunakan";
+#    label sementara tercatat untuk INV-ELK-0013;
+#  - BAST tanpa foto wajib → 422; dengan foto → terbit, penanggung jawab
+#    barang berubah; halaman cetak memuat nomor BAST;
+#  - peminjaman Pegawai → disetujui Pimpinan → checkout tanpa foto 422,
+#    dengan foto keluar → Dipinjam + BAST terbit → pengembalian tanpa
+#    foto masuk 422, dengan foto → Kembali, terlambat ≥1 hari terhitung,
+#    barang kembali Tersedia; detail memuat foto keluar & masuk;
+#  - peran: Auditor menulis 403; Pegawai membuat BAST 403.
+# Frontend: npm run build lolos; uji asap /, /login, /dashboard,
+# /inventaris, /gudang, /label, /bast, /peminjaman → 200 (akar 307).
+# Data & berkas uji dibersihkan; inventrack_db berakhir pada seed murni.
+```
+
+## 12. Milestone 3 — Persetujuan Berjenjang, Mutasi, Penghapusan, Perawatan
+
+Skema: migrasi `000003_m3_persetujuan` (versi akhir **3**) menambah tabel
+`approvals` + `approval_actions`, `mutations` + `mutation_items`,
+`disposals`, `maintenance_tickets`, kolom `items.warranty_until`
+(tanggal akhir garansi), dan `loans.approval_id`. AutoMigrate tetap
+tidak dipakai — semua lewat berkas .sql berversi seperti sebelumnya.
+
+### 12.1 Model persetujuan generik & mesin jenjangnya
+
+Satu tabel `approvals` melayani SEMUA jenis pengajuan (kolom `jenis`:
+Peminjaman | Mutasi | Penghapusan | Serah Terima; `ref_tipe`/`ref_id`
+menunjuk entitas pemiliknya). Setiap pengajuan menyimpan pemohon, total
+nilai buku objeknya, jenjang berjalan (`stage`/`stages_total`), peran
+penanggung jenjang, dan status. Setiap KEPUTUSAN dicatat sebagai baris
+`approval_actions` (jenjang, oleh siapa, peran, keputusan, catatan) —
+jadi "siapa menyetujui di jenjang berapa" selalu bisa diaudit, di luar
+log aktivitas umum.
+
+Mesinnya adalah `ApprovalEngine` di `service/approval_service.go`
+(fungsi murni keadaan: `Buat` & `Putuskan`), sedangkan efek samping ke
+entitas pemilik diatur `M3Service.PutuskanPengajuan`:
+
+| Jenis | Jenjang | Efek persetujuan FINAL | Efek penolakan |
+|---|---|---|---|
+| Peminjaman | 1 (Pimpinan) | loan "Disetujui" → checkout M2 boleh jalan | loan "Ditolak", barang tetap Tersedia |
+| Mutasi | 1; **2 bila total nilai buku ≥ Rp25.000.000** (`AmbangNilaiTinggi`) | batch "Disetujui" → boleh dieksekusi | batch "Ditolak" |
+| Penghapusan | **selalu 2** (Pimpinan → Super Admin) | BA Penghapusan terbit, barang "Dihapuskan" | usulan "Ditolak" |
+
+Aturan jenjang ditulis SATU kali di `TahapanPersetujuan(jenis, nilai)`
+(dan diuji unit di `approval_service_test.go`): jenjang akhir pada
+pengajuan multi-jenjang hanya boleh diputus Super Admin (persetujuan
+akhir); jenjang lain boleh diputus Pimpinan maupun Super Admin.
+Menyetujui di jenjang bukan-akhir menaikkan jenjang; menolak di jenjang
+mana pun menutup pengajuan dan **wajib beralasan** (alasan tersimpan di
+`reject_reason`). Persetujuan dasar peminjaman M2 resmi digantikan:
+pengajuan peminjaman kini melahirkan baris `approvals` saat dibuat
+(`CycleService.CreateLoan` memanggil `Engine.Buat`), dan endpoint lama
+`POST /loans/{id}/approve` mendelegasikan ke mesin yang sama.
+
+### 12.2 Pemisahan tugas ditegakkan di service — kenapa bukan di UI
+
+`ApprovalEngine.Putuskan` memeriksa, SEBELUM peran: bila
+`applicant_id == id pemanggil`, keputusan ditolak dengan error
+`ErrTerlarang` (→ HTTP 403) berpesan "Pemisahan tugas: pengusul tidak
+dapat menyetujui/menolak usulannya sendiri…". Ini sengaja bukan aturan
+tampilan: UI memang menyembunyikan & mengunci tombol untuk pengajuan
+sendiri (halaman Persetujuan menandainya "Pemisahan tugas"), tetapi
+penegakan yang sesungguhnya di service berlaku untuk semua pemanggil
+API. Kasus ujinya persis contoh prototipe APR-2026-013: pengusul
+mencoba memutus usulannya sendiri. Konsekuensi yang disadari: usulan
+milik Super Admin hanya dapat difinalkan Super Admin LAIN (di jenjang
+akhir) — bila organisasi cuma punya satu Super Admin, pengajuan itu
+perlu akun Super Admin kedua, bukan pengecualian aturan.
+
+Satu gerbang tambahan diletakkan tepat sebelum keputusan final
+penghapusan dikonsumsi (`M3Service.PutuskanPengajuan`): untuk alasan
+"Rusak Berat" & "Dijual / Lelang", foto pemusnahan/lelang
+(`foto_pemusnahan` pada usulan) wajib sudah terunggah — bila belum,
+keputusan final ditolak 422 TANPA menghanguskan persetujuan jenjang
+sebelumnya, petugas mengunggah, lalu memutus lagi.
+
+### 12.3 Alur mutasi ditelusuri ujung-ke-ujung
+
+1. Admin membuat batch `POST /mutations` (banyak barang, satu lokasi
+   tujuan): service menolak barang berstatus Dihapuskan/Dipinjam/Dalam
+   Perbaikan & barang yang sudah di tujuan; total nilai buku dihitung;
+   batch "Menunggu Persetujuan" + pengajuan generik terbit bersamaan.
+2. Keputusan mengalir lewat mesin §12.1. **Eksekusi sebelum status
+   batch "Disetujui" ditolak 422** — inilah gerbang yang di prototipe
+   dicatat sebagai "urusan development".
+3. `POST /mutations/{id}/execute`: service memeriksa foto verifikasi
+   penempatan (`foto_verifikasi_mutasi`, per barang, pada rujukan batch)
+   untuk SEMUA barang lebih dulu — satu saja kurang, tidak ada barang
+   yang berpindah (tidak ada eksekusi separuh). Lalu lokasi & unit tiap
+   barang berpindah, nomor **Berita Acara Mutasi `BAM-<tahun>-NNNN`**
+   terbit (cetak HTML di `GET /mutations/{id}/print`), dan perpindahan
+   SETIAP barang ditulis ke log aktivitas (`MUTATION_MOVE`).
+
+### 12.4 Alur penghapusan & aturan status "Dihapuskan"
+
+1. `POST /disposals`: alasan harus salah satu dari lima (Rusak Berat,
+   Hilang, Usang, Tidak Ekonomis Diperbaiki, Dijual / Lelang) dan foto
+   kondisi terakhir (`foto_kondisi_terakhir` pada aset) wajib ada.
+   Nilai buku barang dipotret ke usulan saat itu juga (snapshot).
+2. Dua jenjang berjalan (§12.1); di jenjang akhir berlaku gerbang foto
+   pemusnahan bersyarat (§12.2).
+3. Final → nomor **Berita Acara Penghapusan `BAH-<tahun>-NNNN`** terbit
+   (cetak HTML di `GET /disposals/{id}/print`) dan status barang menjadi
+   **"Dihapuskan"**. Baris barang TIDAK dihapus dari tabel: detail,
+   riwayat, dan log-nya tetap tertelusur. Aturan agregatnya ditegakkan
+   di `DashboardService`: barang "Dihapuskan" dilewati dari total aset,
+   total nilai perolehan/buku, rincian per kategori/kondisi/status, dan
+   daftar perlu perhatian — ia bukan lagi aset aktif, hanya arsip.
+   (Terverifikasi: menghapus INV-FUR-0012 menurunkan total aset 16 → 15
+   dan nilai perolehan tepat sebesar nilai barang itu.)
+
+### 12.5 Perawatan/servis & gerbang buktinya
+
+Tiket (`maintenance_tickets`, nomor `SRV-<tahun>-NNN`) dibuka dengan
+gerbang foto sebelum (`foto_sebelum` pada aset) dan memilih vendor dari
+tabel Data Master `vendors`. Selama tiket aktif, status barang menjadi
+"Dalam Perbaikan" — status sebelumnya disimpan di
+`item_status_before` agar penutupan memulihkan status PERSIS seperti
+semula (bukan tebakan "Siap Digunakan"). Penutupan tiket (`POST
+/maintenance/{id}/close`) bergerbang tiga lapis pada rujukan
+`maintenance/<no tiket>`: foto sesudah **dan** invoice vendor wajib;
+khusus jenis `kalibrasi`, sertifikat kalibrasi juga wajib — kekurangan
+satu saja → 422 dan tiket tetap terbuka. Biaya penutupan tercatat di
+tiket dan diagregasi per barang (`GET /maintenance/costs`) sebagai
+laporan biaya perawatan sederhana yang juga dirujuk Detail Barang.
+
+Pengingat garansi membaca kolom `items.warranty_until`:
+`GET /maintenance/warranty` mengembalikan aset yang garansinya sudah
+habis atau berakhir ≤ 90 hari, dikelompokkan **Habis / 7 hari / 30 hari
+/ 90 hari** — halaman Perawatan menampilkannya sebagai lencana peringatan
+di bagian atas. Seeder memberi contoh tanggal garansi pada 4 aset
+(termasuk INV-ELK-0007 untuk kelompok 90 hari).
+
+### 12.6 Endpoint Milestone 3
+
+| Method & Path | Akses | Keterangan |
+|---|---|---|
+| `GET /api/v1/approvals?status=&jenis=` | Login | Antrean pengajuan generik |
+| `GET /api/v1/approvals/{id}` | Login | Detail pengajuan + riwayat keputusan per jenjang |
+| `POST /api/v1/approvals/{id}/decide` | Pimpinan / Super Admin | `{setuju, catatan}` — pemisahan tugas di service (403 untuk usulan sendiri) |
+| `GET /api/v1/mutations`, `GET /api/v1/mutations/{id}` | Login | Daftar & detail batch mutasi |
+| `POST /api/v1/mutations` | Pencatat | Buat batch + pengajuan persetujuan |
+| `POST /api/v1/mutations/{id}/execute` | Pencatat | Eksekusi (wajib Disetujui + foto verifikasi per barang) |
+| `GET /api/v1/mutations/{id}/print` | Login | Berita Acara Mutasi (HTML cetak) |
+| `GET /api/v1/disposals` | Login | Daftar usulan penghapusan |
+| `POST /api/v1/disposals` | Pencatat | Usulkan penghapusan (foto kondisi terakhir wajib) |
+| `GET /api/v1/disposals/{id}/print` | Login | Berita Acara Penghapusan (HTML cetak) |
+| `GET /api/v1/vendors` | Login | Vendor perawatan dari Data Master |
+| `GET /api/v1/maintenance?status=` | Login | Daftar tiket perawatan |
+| `POST /api/v1/maintenance` | Pencatat | Buka tiket (foto sebelum wajib) |
+| `POST /api/v1/maintenance/{id}/close` | Pencatat | `{biaya}` — foto sesudah + invoice (+ sertifikat utk kalibrasi) wajib |
+| `GET /api/v1/maintenance/warranty` | Login | Garansi habis / mendekati habis 90/30/7 hari |
+| `GET /api/v1/maintenance/costs` | Login | Ringkasan biaya perawatan per barang |
+
+### 12.7 Verifikasi M3 (yang sudah dijalankan)
+
+```bash
+# Migrasi di MySQL 8.0.44 lokal: DB kosong → up v3; down → v2 (tabel M3
+# hilang, kolom garansi hilang); up lagi → v3 bersih; seed → 16 aset.
+# inventrack_db (utama) juga dinaikkan v2 → v3; angka kanonik utuh.
+# Skrip E2E terhadap inventrack_test: 77 pemeriksaan, 0 gagal, urutan:
+#   (1) regresi kanonik SEBELUM skenario: dashboard 16 / 258950000 /
+#       115343750;
+#   (2) pemisahan tugas: Super Admin menyetujui usulannya sendiri → 403
+#       "Pemisahan tugas…" di jenjang 1 DAN jenjang akhir; Bagas (peran
+#       bukan pemutus) → 403; Dewi memutus usulan orang lain → boleh;
+#   (3) penghapusan INV-FUR-0012 (Rusak Berat): jenjang 1 Dewi → belum
+#       final & barang belum berubah; final Super Admin tanpa foto
+#       pemusnahan → 422; unggah → BA BAH-2026-0001 terbit, barang
+#       "Dihapuskan", dashboard 15 aset & perolehan 257100000, cetak BA
+#       memuat nomor BAH;
+#   (4) mutasi INV-ELK-0011: eksekusi tanpa persetujuan → 422; Dewi
+#       setujui (1 jenjang, nilai buku Rp1.700.000 < ambang) → eksekusi
+#       tanpa foto → 422; unggah foto verifikasi → lokasi berpindah ke
+#       r-keuangan, BA BAM-2026-0001, log per barang tercatat;
+#   (5) peminjaman lewat mesin penuh: tolak tanpa alasan → 422; ditolak
+#       Dewi → barang tetap Tersedia; pengajuan baru disetujui →
+#       checkout/return bergerbang foto seperti M2 sampai Kembali;
+#   (6) perawatan: buka tanpa foto sebelum → 422; tutup tanpa foto
+#       sesudah → 422, tanpa invoice → 422, lengkap → biaya Rp350.000
+#       tercatat & status barang pulih; kalibrasi tanpa sertifikat →
+#       422, lengkap → tertutup; garansi memuat kelompok 7/30/90 hari.
+# Frontend: npm run build lolos (route baru /persetujuan /migrasi
+# /penghapusan /perawatan); uji asap semua route → 200 (akar 307).
+# Data & berkas uji dibersihkan; kedua database berakhir pada seed murni.
+```
+
+---
+
+## 13. Milestone 4 — Audit/Opname, Laporan, Notifikasi, Scan QR, Data Master & Pengguna
+
+M4 menutup seluruh menu prototipe: tidak ada lagi placeholder di
+sidebar. Empat berkas inti baru: `internal/models/m4.go`,
+`internal/repository/m4_repo.go`, `internal/service/m4_service.go`
+(opname, laporan, denah, dokumen, scan) + `master_service.go` (data
+master & pengguna), `internal/service/notif_service.go` (mesin
+notifikasi), dan `internal/handler/m4_handler.go`.
+
+### 13.1 Migrasi 000004 — dan satu jebakan runner
+
+`migrations/000004_m4_audit_laporan.up.sql` menambah:
+`users.extra_role` (peran tambahan), `rooms.custodian` &
+`warehouses.custodian` (penanggung jawab lokasi untuk DBR), tabel
+`opname_sessions` + `opname_items` (sesi audit & daftar periksa), dan
+`notifications` + `notification_settings` (outbox & pengaturan pemicu).
+Down-nya membuang semuanya dengan aman. **Tidak ada tabel dokumen dan
+tidak ada tabel laporan** — keduanya disusun/dihitung saat diminta
+(lihat 13.3 & 13.6).
+
+Jebakan yang benar-benar terjadi saat M4: runner migrasi internal
+memisah pernyataan SQL pada karakter `;`. Sebuah **komentar** yang
+mengandung titik koma (`-- … Fonnte/SMTP; status …`) memotong
+pernyataan di tengah komentar dan migrasi gagal sintaks. Aturannya
+sejak itu: komentar di berkas migrasi tidak boleh mengandung `;`.
+
+### 13.2 Stock Opname — sesi DRAF lintas shift & tindak lanjut lewat mesin persetujuan
+
+Modelnya dua tabel. `opname_sessions` adalah kepala sesi: nomor
+`OPN-<tahun>-<urut>`, judul, cakupan (lokasi / unit / semua), tanggal,
+pemimpin, status `Draf | Final`, dan nomor BA `BAO-<tahun>-<urut 4>`
+yang terbit saat finalisasi. `opname_items` adalah **daftar periksa**:
+satu baris per barang yang dibuat sebagai *snapshot* saat sesi dibuat
+(barang berstatus "Dihapuskan" tidak ikut). Hasil periksa per baris:
+`Ditemukan | Tidak Ditemukan | Selisih Kondisi`, plus kondisi
+ditemukan, catatan, bukti, dan **nama pemeriksa per baris**.
+
+Konsekuensi desainnya:
+
+- **Draf tersimpan & berganti petugas.** Sesi tidak dikunci ke
+  pembuatnya; setiap baris mencatat siapa yang memeriksanya, jadi
+  pekerjaan yang terputus dilanjutkan petugas/shift lain — termasuk
+  finalisasi oleh orang yang berbeda dari pembuat sesi (terverifikasi
+  E2E: dibuat Auditor, difinalisasi Admin Inventaris).
+- **Gerbang bukti.** Barang "Tidak Ditemukan" wajib punya bukti
+  `foto_lokasi_kosong` (ref `opname`/nomor sesi/kode aset) — tanpa
+  itu penandaan ditolak 422. "Selisih Kondisi" wajib menyebut kondisi
+  yang ditemukan, dan kondisi barang ikut diperbarui dengan log
+  sebelum→sesudah.
+- **Selisih TIDAK disesuaikan diam-diam.** Saat finalisasi, setiap
+  selisih menjadi tindak lanjut resmi: barang tidak ditemukan →
+  usulan penghapusan alasan **Hilang**; selisih kondisi **Rusak
+  Berat** → usulan penghapusan alasan **Rusak Berat**. Keduanya dibuat
+  sebagai baris `disposals` + pengajuan lewat **mesin persetujuan
+  M3** (`ApprovalEngine.Buat`, dua jenjang) — bukan jalur paralel.
+  Pengusul tindak lanjut adalah petugas yang memfinalisasi BA
+  (penandatangan berita acara); riwayat barang & log aktivitas
+  mencatat rantai opname → usulan → keputusan.
+- **Auditor memimpin.** Auditor read-only global (WriteGuard), dengan
+  dua pengecualian sempit yang disengaja: jalur `/api/v1/opname`
+  dikecualikan dari WriteGuard, dan unggah bukti `POST /evidence`
+  diizinkan bagi Auditor **hanya bila `ref_tipe=opname`** (diperiksa
+  dari form multipart di middleware) — tanpa itu gerbang foto lokasi
+  kosong tidak akan pernah bisa dipenuhi pemimpin audit. Rute opname
+  sendiri tetap dibatasi peran (Auditor/Admin Inventaris/Admin Unit/
+  Super Admin); modul lain tetap tertutup bagi Auditor.
+
+### 13.3 Laporan resmi — dihitung dari data, tidak ada angka simpanan
+
+Empat laporan di `M4Service` adalah query + hitungan saat diminta,
+selalu menghormati cakupan unit pemanggil:
+
+- **KIB** — seluruh aset aktif per kategori (filter opsional) dengan
+  total nilai perolehan & nilai buku; totalnya identik dengan
+  agregat dashboard karena sumber & rumus yang sama.
+- **DBR** — per ruangan/gudang: daftar barang di lokasi itu +
+  penanggung jawab. Penanggung jawab diambil dari kolom
+  `custodian` lokasi (data master); bila kosong, dipakai modus
+  penanggung jawab barang-barang di lokasi itu.
+- **Semesteran/Rekap** — posisi per kategori & kondisi, plus gerak
+  periode dari tabel pemiliknya: penerimaan (GR), mutasi tereksekusi,
+  penghapusan ber-BA terbit, peminjaman baru.
+- **Penyusutan** — rincian garis lurus per barang memakai rumus yang
+  sama persis dengan `util.NilaiBuku` (perolehan ÷ umur ekonomis
+  kategori, akumulasi dibatasi nilai perolehan): perolehan, per-tahun,
+  tahun pakai, akumulasi, nilai buku, sisa umur.
+
+Setiap laporan punya rute `/print` yang merender HTML bersih mandiri
+(kop PT Nusantara Karya, tabel, tanda tangan) untuk dicetak/disimpan
+PDF dari browser — pola yang sama dengan cetak BA M2/M3.
+
+### 13.4 Notifikasi — outbox tercatat & batas kejujurannya
+
+`NotifService` memisahkan **peristiwa** dari **pengiriman**:
+
+- `Pengirim` adalah antarmuka pengiriman kanal. Satu-satunya
+  implementasi sekarang `OutboxPengirim`: kanal `internal` langsung
+  berstatus **"Tercatat"** (muncul di halaman Notifikasi penerima);
+  kanal `whatsapp`/`email` berstatus **"Menunggu Pengiriman"**.
+- **Kejujuran status:** pengiriman WhatsApp/Email NYATA belum ada —
+  belum ada kredensial Fonnte/SMTP dari pemilik sistem, jadi tidak
+  ada kode yang berpura-pura mengirim. Baris "Menunggu Pengiriman"
+  adalah antrean outbox yang siap diambil implementasi `Pengirim`
+  sungguhan (Fonnte/SMTP) nanti tanpa mengubah pemicu.
+- **Pemicu** mengikuti prototipe (`DaftarPemicu`): persetujuan
+  menunggu (email → Pimpinan + Super Admin, dipancarkan
+  `ApprovalEngine.Buat` untuk SEMUA jenis pengajuan), peminjaman
+  terlambat, stok menipis/habis, garansi mendekati habis, jadwal
+  perawatan, jadwal opname, laporan rusak. Penerima dinyatakan per
+  PERAN; daftar notifikasi pengguna menampilkan baris untuk perannya.
+- **Pengaturan** per pemicu (toggle aktif + kanal) disimpan di
+  `notification_settings`, dibuat malas (lazy) dari `DaftarPemicu`
+  saat pertama dibaca — bukan urusan seeder. `Emit` memeriksa toggle
+  sebelum menulis baris; toggle mati = pemicu berhenti total.
+- **Anti-banjir:** pemeriksaan berkala (`PeriksaPemicu`, dipanggil
+  saat daftar notifikasi dibaca dan lewat `POST /notifications/check`)
+  men-dedupe per jenis+judul per hari (`ExistsToday`) — stok yang
+  sama tidak mengisi outbox berulang kali dalam sehari.
+
+### 13.5 Scan QR — satu kode aset, aksi dihitung server
+
+Payload QR label M2 adalah **kode aset** itu sendiri, jadi scan tidak
+butuh format khusus: `GET /api/v1/scan?kode=…` mencari barang
+(cakupan unit tetap berlaku — memindai barang di luar unit sendiri
+ditolak), lalu server menghitung **aksi yang sah untuk peran
+pemanggil**: `detail` (semua), `ajukan_pinjam` (semua), `lapor_rusak`
+(bukan Auditor), `verifikasi_label` (peran pencatat, hanya saat
+barang "Menunggu Pelabelan"), `tandai_opname` (bila ada sesi Draf
+yang memuat barang itu). Frontend tidak menebak hak akses — ia hanya
+menampilkan aksi dari server, sehingga Pegawai tidak pernah melihat
+aksi admin.
+
+Halaman `/scan` memakai kamera `getUserMedia` + `BarcodeDetector`
+bila browser mendukung; **jalur ketik/tempel kode aset selalu
+tersedia** sebagai fallback yang pasti jalan. Aksi **Lapor Rusak**
+disengaja ringan: mencatat log aktivitas + notifikasi internal ke
+Admin Inventaris, **tanpa mengubah data barang** — tindak lanjutnya
+(tiket perawatan dll.) tetap keputusan petugas, bukan efek samping
+scan.
+
+### 13.6 Denah, Dokumen, Data Master & Manajemen Pengguna
+
+- **Denah** (`GET /floorplan`) menyusun gedung → lantai → ruangan
+  dari data lokasi nyata + jumlah barang per lokasi; gudang tampil
+  dengan zona/rak & kapasitasnya. Klik ruangan membuka Data
+  Inventaris terfilter (`/inventaris?lokasi=<kode>` — halaman
+  inventaris kini membaca parameter itu sebagai filter awal).
+- **Dokumen** (`GET /documents`) adalah *registry* yang disusun dari
+  tabel pemilik dokumen: BAST terbit, BA Mutasi & BA Penghapusan yang
+  nomornya sudah terbit, BA Opname final, plus empat laporan —
+  masing-masing dengan tautan cetaknya. Tidak ada tabel dokumen
+  terpisah yang bisa tidak sinkron.
+- **Data Master** (`MasterService` + `MasterRepo`): CRUD kategori,
+  unit kerja, vendor, jenis stok, gedung, lantai, ruangan, gudang,
+  dan zona. Pola prototipe ditegakkan sebagai **hapus berpengaman**:
+  kategori yang dipakai barang, unit yang dipakai
+  pengguna/ruangan/barang, vendor yang dirujuk tiket, stok berjumlah
+  > 0, gedung berlantai, lantai beru ruangan, ruangan/gudang yang
+  berisi barang/stok — semua **ditolak 422 dengan alasan eksplisit**
+  ("…masih berisi N barang; migrasikan dulu…"). Tulis master hanya
+  Super Admin & Admin Inventaris.
+- **Manajemen pengguna** hanya untuk Super Admin (`GET/POST /users`,
+  `PUT /users/{id}`; peran lain 403): tambah pengguna (bcrypt, sandi
+  ≥ 8, email unik), ubah peran/unit/aktif, nonaktifkan (akun nonaktif
+  ditolak saat login), dan ganti sandi. Inilah penutup **catatan
+  M3**: kini Super Admin dapat membuat akun Super Admin kedua, dan
+  usulan milik Super Admin pertama dapat difinalkan Super Admin lain
+  (terverifikasi E2E sampai BA Penghapusan terbit).
+- **Peran tambahan** (`users.extra_role`): satu orang boleh memegang
+  peran kedua untuk unit kecil (mis. Admin Unit merangkap Pimpinan).
+  Peran tambahan diakui di tiga tempat: klaim JWT (`extra_role`),
+  `RequireRoles`, dan mesin persetujuan (`Putuskan` memeriksa peran
+  utama lalu peran tambahan). **Pemisahan tugas tidak ikut
+  digabung**: ia memeriksa *identitas* pengusul sebelum peran apa
+  pun, jadi peran ganda tidak pernah menjadi jalan menyetujui usulan
+  sendiri.
+
+### 13.7 Endpoint M4 (semua di bawah `/api/v1`, wajib JWT)
+
+Opname: `POST|GET /opname`, `GET /opname/{id}`, `POST /opname/{id}/mark`,
+`POST /opname/{id}/finalize`, `GET /opname/{id}/print` (BA Opname).
+Laporan: `GET /reports/kib|dbr|semester|penyusutan` + masing-masing
+`/print`. Notifikasi: `GET /notifications`,
+`POST /notifications/{id}/read`, `POST /notifications/check`,
+`GET|PUT /notifications/settings` (PUT hanya Super Admin/Admin
+Inventaris). Scan: `GET /scan?kode=`, `POST /scan/lapor-rusak`.
+Lainnya: `GET /floorplan`, `GET /documents`, `GET /master`,
+`POST|PUT|DELETE /master/{categories|units|vendors|stocks|buildings|floors|rooms|warehouses|zones}`,
+`GET|POST /users`, `PUT /users/{id}` (khusus Super Admin).
+
+Halaman web baru: `/opname`, `/laporan`, `/notifikasi`, `/scan`,
+`/denah`, `/dokumen`, `/master`, `/organisasi` — sidebar 18 menu,
+seluruhnya modul nyata.
+
+### 13.8 Verifikasi M4 (yang sudah dijalankan)
+
+```bash
+# Migrasi MySQL 8.0.44: DB kosong → up v4; down → v3 bersih; up → v4
+# bersih (dirty=false setiap langkah). inventrack_db v3 → v4 menyusul
+# dengan data kanonik utuh.
+# Skrip E2E terhadap inventrack_test: 65 pemeriksaan, 0 gagal:
+#   (1) regresi kanonik sebelum skenario: 16 / 258950000 / 115343750;
+#   (2) opname: sesi Auditor atas r-rapat (4 barang) → finalisasi dini
+#       422; "Tidak Ditemukan" tanpa foto lokasi kosong 422 → unggah →
+#       lolos; 1 selisih kondisi Rusak Berat; finalisasi oleh petugas
+#       LAIN (draf lintas shift) → BAO terbit memuat selisih; tindak
+#       lanjut = 2 usulan penghapusan lewat mesin M3 (Hilang & Rusak
+#       Berat), bukan penyesuaian diam-diam;
+#   (3) laporan: total KIB == dashboard; DBR r-rapat == inventaris
+#       ruangan itu (4) + penanggung jawab dari master; penyusutan
+#       INV-ELK-0001 cocok hitungan manual (4.625.000/th, akumulasi
+#       13.875.000, buku 4.625.000, sisa 1 th); 4 cetakan HTML bersih;
+#   (4) notifikasi: toggle stok_menipis MATI → periksa pemicu → nol
+#       baris; dinyalakan → baris whatsapp "Menunggu Pengiriman" untuk
+#       Admin Inventaris; persetujuan menunggu → baris email untuk
+#       Pimpinan; lapor rusak → baris internal "Tercatat";
+#   (5) scan: Pegawai memindai INV-ELK-0001 → barang benar, aksi
+#       pinjam + lapor rusak, TANPA aksi admin; barang luar unit
+#       ditolak cakupan;
+#   (6) master: tambah ruangan 201; hapus ruangan berisi 4 barang →
+#       422 berpengaman; hapus ruangan kosong lolos; Admin Unit
+#       menulis master → 403;
+#   (7) pengguna & penutupan M3: non-Super-Admin membuat pengguna →
+#       403; Super Admin membuat Super Admin kedua; usulan penghapusan
+#       Super Admin pertama: jenjang 1 oleh Pimpinan, pemfinal sendiri
+#       → 403 pemisahan tugas, Super Admin KEDUA memfinalkan → BA
+#       Penghapusan terbit; pengguna berperan tambahan (Admin Unit +
+#       Pimpinan/Kepala Unit) dapat memutus jenjang Pimpinan; akun
+#       dinonaktifkan → login ditolak; dashboard akhir konsisten 14
+#       aset & semesteran mencatat 2 penghapusan.
+# Backend: go build/vet/test & gofmt bersih. Frontend: npm run build
+# lolos (21 route); uji asap 19 route sidebar+login → 200 semua, nol
+# placeholder. Data & berkas uji dibersihkan; kedua database berakhir
+# pada seed murni v4.
+```
+
+---
+
+## 14. Milestone 5 — Penutup: Regresi Gabungan, Perbaikan Sisa, Paket Deployment
+
+M5 tidak menambah fitur. Isinya: menyatukan seluruh pengujian
+milestone sebelumnya menjadi satu skrip yang bisa dijalankan ulang,
+membereskan sisa-sisa kecil yang tercatat selama M1–M4, memvalidasi
+paket deployment sejauh yang bisa dilakukan tanpa Docker, dan
+memfinalkan dokumentasi (dokumen ini + `PANDUAN.md` untuk pengguna).
+
+### 14.1 Skrip regresi gabungan `scripts/e2e.sh`
+
+Skenario E2E M1–M4 sebelumnya dijalankan per milestone lalu dibuang.
+M5 menyatukannya menjadi **`scripts/e2e.sh`** (146 pemeriksaan,
+16 kelompok S1–S16) yang meniru pola yang sama setiap kali dijalankan:
+
+1. Membangun biner server/migrate/seed sendiri ke folder sementara.
+2. **Mereset database `inventrack_test`** (turun migrasi ke versi 0 →
+   naik ke versi 4 → seed) — database utama `inventrack_db` tidak
+   pernah disentuh skrip ini.
+3. Menyalakan server uji di port sendiri (default 18099) dengan folder
+   uploads sementara & `JWT_SECRET` khusus uji.
+4. Menjalankan pemeriksaan HTTP asli (curl + jq) per kelompok:
+   keamanan & auth, kanonik M1, perbaikan diff log, keamanan unggahan,
+   penerimaan & draf registrasi, pelabelan, BAST, pengguna & Super
+   Admin kedua, peminjaman penuh lewat persetujuan, mutasi,
+   penghapusan dua jenjang + pemisahan tugas, perawatan & kalibrasi,
+   opname & tindak lanjutnya, laporan, notifikasi outbox, scan QR,
+   data master & konsistensi kode status.
+5. Mematikan server dan **mengembalikan DB uji ke seed murni**
+   (kecuali `KEEP=1` untuk debug).
+
+Hasil jalan final M5: **146/146 pemeriksaan lulus, 0 gagal** — angka
+ini mencakup regresi silang antar-milestone (mis. total KIB harus
+identik dengan agregat dashboard SETELAH rangkaian mutasi &
+penghapusan berjalan), bukan sekadar pengulangan uji lama.
+
+Satu-satunya kegagalan selama pengembangan skrip adalah asersi yang
+salah tulis di skrip itu sendiri (bentuk detail peminjaman adalah
+`{peminjaman, foto_keluar, foto_masuk}`), bukan cacat aplikasi —
+diperbaiki di skrip dan jalan ulang bersih.
+
+### 14.2 Perbaikan sisa M1–M4 — status satu per satu
+
+**(a) Diff log "status: … → (kosong)" — DIPERBAIKI.**
+Di `ItemService.Update`, daftar perubahan dulu dihitung dari input
+mentah, padahal field opsional (`status`, `kondisi`) diperlakukan
+"kosong = tidak dikirim, pertahankan nilai lama" saat menyusun data
+baru. Akibatnya edit yang tidak mengirim status tercatat seolah
+mengubah status menjadi kosong. Sekarang nilai efektif dihitung
+terlebih dahulu (guard yang sama dipakai untuk diff maupun data),
+dan diff memakai nilai efektif itu. Terverifikasi di skrip regresi
+(S2): edit tanpa field status → log bersih dari baris hantu &
+"(kosong)"; edit DENGAN status eksplisit → tetap tercatat
+"Menunggu Pelabelan → Disimpan".
+
+**(b) Aturan komentar migrasi tanpa `;` — DIPATUHI SEMUA.**
+Pemeriksaan menyeluruh atas 8 berkas `000001`–`000004` (up & down):
+tidak ada komentar yang mengandung titik koma. Aturan ini kini juga
+tertulis di `PANDUAN.md` §7 untuk penulis migrasi berikutnya.
+
+**(c) Konsistensi kode status buat/ubah — KONSISTEN, tanpa perubahan.**
+Audit semua handler: pembuatan sumber daya baru selalu **201**
+(items, evidence, GR, register draf, BAST, loans, mutations,
+disposals, maintenance, opname, users, master POST, lapor rusak),
+perubahan/aksi selalu **200** (PUT semua modul, decide, approve,
+checkout, return, execute, close, mark, finalize, read, check),
+penghapusan master **200**. Endpoint master memang sudah memakai
+pembantu `saveStatus` (201 buat / 200 ubah). Skrip regresi kini
+mengunci perilaku ini dengan asersi eksplisit pada POST/PUT users
+& master (S7 & S16) agar tidak diam-diam berubah.
+
+**(d) Keamanan dasar — TERUJI di skrip (S1 & S3).**
+`ParseJWT` memverifikasi tanda tangan HMAC & masa berlaku: token
+kedaluwarsa bertanda tangan sah → 401; token dirusak → 401. Tanpa
+token, tujuh grup route contoh (items, goods-receipts, approvals,
+opname, reports, master, users) → 401 menyeluruh — seluruh grup
+`/api/v1` memang di belakang middleware `Auth` yang sama. Unggahan:
+tipe di luar daftar (.txt) → 422, foto 11 MB → 422 (batas foto
+10 MB / dokumen 20 MB ditegakkan di service). CORS menjawab hanya
+origin terkonfigurasi (`CORS_ORIGIN`) dan tidak memantulkan origin
+asing — keduanya diasersi dari header respons.
+
+**(e) Responsivitas & tampilan — DIPERIKSA + 1 perbaikan kecil.**
+Metode (jujur soal alat): VM ini tidak memiliki peramban headless,
+jadi pemeriksaan dilakukan dengan (i) audit statis CSS & struktur
+AppShell, dan (ii) uji asap build production (semua route 200).
+Temuan: grid statistik `auto-fit minmax(210px, 1fr)` membungkus
+dengan aman; tabel selalu di dalam `.table-wrap { overflow-x: auto }`
+sehingga halaman tidak melebar; `.content { min-width: 0 }` mencegah
+ledakan grid; modal `max-height: 92dvh` + gulir internal; breakpoint
+tunggal ≤860px melipat shell & form dua kolom menjadi satu kolom.
+Satu kelemahan nyata ditemukan & diperbaiki: pada ≤860px, 18 item
+menu sidebar tertumpuk vertikal mendorong konten jauh ke bawah —
+sekarang menu menjadi **strip horizontal yang bisa digeser**
+(`.sidebar nav` flex + `overflow-x: auto`, item `nowrap`) di dalam
+blok media yang sama. Keterbatasan: tanpa peramban sungguhan,
+pengukuran overflow per piksel pada lebar tertentu tidak dilakukan
+di tahap ini — pola CSS di atas adalah penjaminnya, dan pola
+pengujian visual prototipe (7 lebar × 20 menu) tetap menjadi acuan
+bila nanti ada perubahan tampilan besar.
+
+### 14.3 Validasi paket Docker Compose — tanpa Docker
+
+VM pengembangan **tidak memiliki Docker** (`docker: command not
+found`), jadi `docker compose up` TIDAK pernah dijalankan dan tidak
+diklaim terverifikasi jalan. Yang dilakukan sebagai gantinya:
+
+- **Sintaks & struktur**: `docker-compose.yml` di-parse dengan
+  parser YAML (Python/PyYAML) — lulus.
+- **Simulasi interpolasi**: nilai `${VAR:-default}` diselesaikan dari
+  `.env.example` meniru perilaku Compose — DSN API hasil rakit
+  (`inventrack:…@tcp(mysql:3306)/inventrack_db`) konsisten persis
+  dengan `MYSQL_USER`/`MYSQL_PASSWORD`/`MYSQL_DATABASE` service
+  mysql; argumen build web & origin CORS konsisten.
+- **Perbaikan konsistensi (baru di M5)**: compose sebelumnya menulis
+  nilai env secara inline sehingga menyalin `.env.example` → `.env`
+  tidak berpengaruh. Sekarang semua nilai yang perlu diganti
+  (kata sandi MySQL, `JWT_SECRET`, `CORS_ORIGIN`,
+  `NEXT_PUBLIC_API_URL`) dibaca dari `.env` di akar repo lewat
+  interpolasi, dengan default pengembangan yang aman.
+- **Pemeriksaan manual Dockerfile**: backend multi-stage
+  `golang:1.25-alpine` membangun tiga biner (server, migrate, seed);
+  perintah compose `./inventrack-api -seed` menjalankan urutan
+  migrasi → seed (idempoten) → server di dalam `cmd/server` — urutan
+  benar tanpa skrip tambahan; healthcheck MySQL + `depends_on:
+  service_healthy` menjaga API tidak mulai sebelum DB siap; volume
+  `mysql_data` & `uploads_data` persisten; port 3306/8080/3000.
+- **Batas yang tersisa**: perilaku runtime Compose (jaringan antar
+  container, build cache, healthcheck sungguhan) hanya bisa dibuktikan
+  di mesin ber-Docker — langkah pertama di laptop/VPS Zepi mengikuti
+  `PANDUAN.md` §3.
+
+### 14.4 Peta akhir repo & endpoint lengkap
+
+Keadaan akhir repo (di luar `node_modules/` & `.next/`): 88 berkas —
+backend Go ±9.200 baris, frontend TypeScript/TSX ±3.900 baris,
+19 halaman web + akar redirect, 89 endpoint API (2 publik: health &
+login; 87 terproteksi: 47 GET, 20 POST, 11 PUT, 9 DELETE).
+
+Tabel endpoint lengkap per milestone ada di bab-bab sebelumnya dan
+tetap berlaku persis: M1 di §6, M2 di §10.6, M3 di §12.6, M4 di
+§13.7. Tidak ada endpoint yang berubah kontraknya di M5 (satu-satunya
+perubahan perilaku adalah perbaikan diff log §14.2a, yang mengubah
+isi catatan log — bukan API).
+
+### 14.5 Keputusan desain keseluruhan (rekap)
+
+Berlapis Handler → Service → Repository dengan aturan bisnis terpusat
+di service; Gin untuk HTTP & GORM untuk akses data, tetapi **skema
+selalu berkas .sql berversi** (AutoMigrate dilarang) dan data contoh
+selalu seeder terpisah; JWT stateless berisi peran + peran tambahan +
+cakupan unit; cakupan unit ditegakkan di middleware DAN repository;
+pemisahan tugas diperiksa per identitas di mesin persetujuan generik
+satu-satunya; gerbang bukti foto diperiksa di service sebelum
+transaksi dikonsumsi; agregat (dashboard & laporan) selalu dihitung
+dari data, tidak ada angka simpanan; dokumen resmi adalah registry
+yang disusun dari tabel pemiliknya; notifikasi memisahkan peristiwa
+dari pengiriman lewat antarmuka `Pengirim`.
+
+### 14.6 Batas-batas jujur aplikasi (keadaan final)
+
+- **Pengiriman WhatsApp/Email nyata belum tersambung** — belum ada
+  kredensial Fonnte/SMTP; outbox mencatat status "Menunggu
+  Pengiriman", bukan "terkirim" (lihat §13.4).
+- **Docker Compose belum dijalankan** di mesin pengembangan (tidak
+  ada Docker) — validasi statis & simulasi saja (lihat §14.3).
+- **Belum ada mode offline/sinkronisasi** untuk pekerjaan lapangan;
+  draf opname tersimpan di server.
+- Watermark bukti masih **label metadata**, belum digambar ke piksel.
+- Token JWT tidak dapat dicabut sebelum kedaluwarsa (mitigasi: TTL
+  12 jam; mengganti `JWT_SECRET` menggugurkan semua token).
+- SQLite hanya penolong tes cepat; jalur resmi dev, uji & deployment
+  adalah MySQL — seluruh angka verifikasi M2–M5 berasal dari MySQL
+  asli.
+- Akun & kata sandi seed adalah contoh publik repo: wajib diganti
+  sebelum pemakaian nyata, dan buatlah Super Admin kedua (PANDUAN §5).

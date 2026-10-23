@@ -1,0 +1,594 @@
+// Klien API InvenTrack — satu pintu untuk semua panggilan ke backend Go.
+// Token JWT diambil dari store auth (zustand); setiap respons mengikuti
+// format seragam backend: sukses {"data": ...}, gagal {"error": "..."}.
+export const API_URL =
+  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
+
+export interface User {
+  id: number;
+  nama: string;
+  email: string;
+  peran: string;
+  peran_tambahan?: string;
+  unit_id?: number;
+  unit_kerja?: string;
+  aktif: boolean;
+}
+
+export interface Item {
+  id: number;
+  kode: string;
+  nama: string;
+  kategori: string;
+  merk: string;
+  lokasi_kode: string;
+  lokasi: string;
+  lokasi_detail: string;
+  unit_kerja: string;
+  penanggung_jawab: string;
+  kondisi: string;
+  status: string;
+  nilai_perolehan: number;
+  nilai_buku: number;
+  tahun_perolehan: number;
+  sumber_perolehan: string;
+  gr_ref?: string;
+  label_sementara?: boolean;
+  nomor_seri?: string;
+  keadaan_seri?: string;
+}
+
+export interface DashboardData {
+  total_aset: number;
+  total_nilai_perolehan: number;
+  total_nilai_buku: number;
+  akumulasi_penyusutan: number;
+  total_lokasi: number;
+  per_kategori: { kategori: string; jumlah: number; nilai_perolehan: number; nilai_buku: number }[];
+  per_kondisi: Record<string, number>;
+  per_status: Record<string, number>;
+  perlu_perhatian_jumlah: number;
+  perlu_perhatian: Item[];
+  stok_menipis: { kode: string; nama: string; satuan: string; jumlah: number; minimum: number; gudang: string }[];
+}
+
+export interface LocationOption {
+  kode: string;
+  nama: string;
+  jenis: string;
+  detail: string;
+  unit_kerja: string;
+}
+
+export interface Stock {
+  id: number;
+  kode: string;
+  nama: string;
+  satuan: string;
+  jumlah: number;
+  minimum: number;
+  gudang: string;
+}
+
+export interface Evidence {
+  id: number;
+  ref_tipe: string;
+  ref_id: string;
+  jenis: string;
+  nama_berkas: string;
+  tipe_konten: string;
+  ukuran_byte: number;
+  kode_aset?: string;
+  petugas: string;
+  diunggah_pada: string;
+  watermark: string;
+}
+
+export interface GoodsReceipt {
+  id: number;
+  no_gr: string;
+  no_po: string;
+  pengirim: string;
+  nama_barang: string;
+  kategori: string;
+  jenis: string;
+  kode_stok?: string;
+  gudang_kode: string;
+  jumlah_dipesan: number;
+  jumlah_diterima: number;
+  jumlah_ditolak: number;
+  jumlah_sisa: number;
+  status_po: string;
+  item_terdaftar_id?: number;
+  jumlah_terdaftar: number;
+  petugas: string;
+  dibuat_pada: string;
+}
+
+export interface Bast {
+  id: number;
+  no_bast: string;
+  item_id: number;
+  kode_barang: string;
+  jenis: string;
+  dari: string;
+  kepada: string;
+  lokasi_tujuan?: string;
+  tanggal: string;
+  status: string;
+  petugas: string;
+}
+
+export interface Loan {
+  id: number;
+  no_peminjaman: string;
+  item_id: number;
+  pengajuan_id?: number;
+  kode_barang: string;
+  peminjam: string;
+  unit_peminjam: string;
+  tanggal_kembali: string;
+  keperluan?: string;
+  status: string;
+  disetujui_oleh?: string;
+  no_bast?: string;
+  bukti_keluar_id?: number;
+  bukti_masuk_id?: number;
+  keluar_pada?: string;
+  kembali_pada?: string;
+  hari_terlambat: number;
+}
+
+async function request<T>(path: string, token: string | null, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${API_URL}/api/v1${path}`, {
+    ...init,
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(init?.headers || {}),
+    },
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(body.error || `Permintaan gagal (${res.status})`);
+  }
+  return body.data as T;
+}
+
+export const api = {
+  login: (email: string, kata_sandi: string) =>
+    request<{ token: string; user: User }>("/auth/login", null, {
+      method: "POST",
+      body: JSON.stringify({ email, kata_sandi }),
+    }),
+  me: (token: string) => request<User>("/auth/me", token),
+  dashboard: (token: string) => request<DashboardData>("/dashboard", token),
+  items: (token: string, params: Record<string, string> = {}) => {
+    const qs = new URLSearchParams(
+      Object.entries(params).filter(([, v]) => v !== "")
+    ).toString();
+    return request<Item[]>(`/items${qs ? `?${qs}` : ""}`, token);
+  },
+  locations: (token: string) => request<LocationOption[]>("/locations", token),
+  categories: (token: string) =>
+    request<{ id: number; nama: string }[]>("/categories", token),
+  createItem: (token: string, payload: Record<string, unknown>) =>
+    request<Item>("/items", token, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  item: (token: string, id: number) => request<Item>(`/items/${id}`, token),
+
+  // ---- M2 ----
+  uploadEvidence: async (
+    token: string,
+    fields: { ref_tipe: string; ref_id: string; jenis: string; kode_aset?: string; catatan?: string },
+    file: File
+  ): Promise<Evidence> => {
+    const fd = new FormData();
+    fd.append("berkas", file);
+    for (const [k, v] of Object.entries(fields)) if (v) fd.append(k, v);
+    const res = await fetch(`${API_URL}/api/v1/evidence`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+      body: fd,
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error || `Unggahan gagal (${res.status})`);
+    return body.data as Evidence;
+  },
+  evidenceByAsset: (token: string, kode: string) =>
+    request<Evidence[]>(`/evidence?kode_aset=${encodeURIComponent(kode)}`, token),
+  stocks: (token: string) => request<Stock[]>("/stocks", token),
+  receipts: (token: string) => request<GoodsReceipt[]>("/goods-receipts", token),
+  createReceipt: (token: string, payload: Record<string, unknown>) =>
+    request<GoodsReceipt>("/goods-receipts", token, { method: "POST", body: JSON.stringify(payload) }),
+  registerReceipt: (token: string, id: number, payload: Record<string, unknown>) =>
+    request<Item>(`/goods-receipts/${id}/register`, token, { method: "POST", body: JSON.stringify(payload) }),
+  pendingLabels: (token: string) => request<Item[]>("/labels/pending", token),
+  labelData: (token: string, id: number) =>
+    request<{ kode: string; nama: string; qr_payload: string; label_teks: string }>(`/items/${id}/label`, token),
+  verifyLabel: (token: string, id: number) =>
+    request<Item>(`/items/${id}/label/verify`, token, { method: "POST", body: "{}" }),
+  tempLabel: (token: string, id: number, catatan: string) =>
+    request<Item>(`/items/${id}/label/temp`, token, { method: "POST", body: JSON.stringify({ catatan }) }),
+  basts: (token: string) => request<Bast[]>("/basts", token),
+  createBast: (token: string, payload: Record<string, unknown>) =>
+    request<Bast>("/basts", token, { method: "POST", body: JSON.stringify(payload) }),
+  loans: (token: string) => request<Loan[]>("/loans", token),
+  loanDetail: (token: string, id: number) =>
+    request<{ peminjaman: Loan; foto_keluar?: Evidence; foto_masuk?: Evidence }>(`/loans/${id}`, token),
+  createLoan: (token: string, payload: Record<string, unknown>) =>
+    request<Loan>("/loans", token, { method: "POST", body: JSON.stringify(payload) }),
+  approveLoan: (token: string, id: number, setuju: boolean, catatan = "") =>
+    request<Loan>(`/loans/${id}/approve`, token, { method: "POST", body: JSON.stringify({ setuju, catatan }) }),
+  checkoutLoan: (token: string, id: number) =>
+    request<Loan>(`/loans/${id}/checkout`, token, { method: "POST", body: "{}" }),
+  returnLoan: (token: string, id: number) =>
+    request<Loan>(`/loans/${id}/return`, token, { method: "POST", body: "{}" }),
+};
+
+// ---- M3: Persetujuan, Mutasi, Penghapusan, Perawatan ----
+
+export interface ApprovalAction {
+  id: number;
+  jenjang: number;
+  oleh: string;
+  peran: string;
+  keputusan: string;
+  catatan?: string;
+  dibuat_pada: string;
+}
+
+export interface Approval {
+  id: number;
+  no_pengajuan: string;
+  jenis: string;
+  ref_tipe: string;
+  ref_id: number;
+  judul: string;
+  pemohon: string;
+  nilai_total: number;
+  jenjang: number;
+  jenjang_total: number;
+  jenjang_peran: string;
+  status: string;
+  alasan_penolakan?: string;
+  keputusan_terakhir_oleh?: string;
+  dibuat_pada: string;
+  riwayat_keputusan?: ApprovalAction[];
+}
+
+export interface MutationItem {
+  id: number;
+  item_id: number;
+  kode_barang: string;
+  nama_barang: string;
+  lokasi_asal_kode: string;
+  lokasi_tujuan_kode: string;
+  bukti_verifikasi_id?: number;
+}
+
+export interface Mutation {
+  id: number;
+  no_mutasi: string;
+  judul: string;
+  lokasi_tujuan_kode: string;
+  lokasi_tujuan: string;
+  jadwal: string;
+  catatan?: string;
+  status: string;
+  pengajuan_id?: number;
+  no_ba_mutasi?: string;
+  dieksekusi_pada?: string;
+  nilai_total: number;
+  petugas: string;
+  barang?: MutationItem[];
+}
+
+export interface Disposal {
+  id: number;
+  no_usulan: string;
+  item_id: number;
+  kode_barang: string;
+  nama_barang?: string;
+  alasan: string;
+  keterangan?: string;
+  nilai_buku: number;
+  status: string;
+  pengajuan_id?: number;
+  no_ba_penghapusan?: string;
+  petugas: string;
+}
+
+export interface Vendor {
+  id: number;
+  nama: string;
+  layanan: string;
+  kontak: string;
+}
+
+export interface MaintenanceTicket {
+  id: number;
+  no_tiket: string;
+  item_id: number;
+  kode_barang: string;
+  nama_barang?: string;
+  jenis: string;
+  vendor: string;
+  deskripsi?: string;
+  jadwal: string;
+  status: string;
+  biaya: number;
+  dimulai_pada?: string;
+  ditutup_pada?: string;
+  petugas: string;
+}
+
+export interface WarrantyAlert {
+  item_id: number;
+  kode_barang: string;
+  nama_barang: string;
+  garansi_sampai: string;
+  sisa_hari: number;
+  kelompok: string; // Habis | 7 hari | 30 hari | 90 hari
+}
+
+export interface MaintenanceCost {
+  item_id: number;
+  kode_barang: string;
+  nama_barang: string;
+  jumlah_tiket: number;
+  total_biaya: number;
+}
+
+export const apiM3 = {
+  approvals: (token: string, params: Record<string, string> = {}) => {
+    const qs = new URLSearchParams(
+      Object.entries(params).filter(([, v]) => v !== "")
+    ).toString();
+    return request<Approval[]>(`/approvals${qs ? `?${qs}` : ""}`, token);
+  },
+  approval: (token: string, id: number) => request<Approval>(`/approvals/${id}`, token),
+  decideApproval: (token: string, id: number, setuju: boolean, catatan: string) =>
+    request<Approval>(`/approvals/${id}/decide`, token, {
+      method: "POST",
+      body: JSON.stringify({ setuju, catatan }),
+    }),
+  mutations: (token: string) => request<Mutation[]>("/mutations", token),
+  mutation: (token: string, id: number) => request<Mutation>(`/mutations/${id}`, token),
+  createMutation: (token: string, payload: Record<string, unknown>) =>
+    request<Mutation>("/mutations", token, { method: "POST", body: JSON.stringify(payload) }),
+  executeMutation: (token: string, id: number) =>
+    request<Mutation>(`/mutations/${id}/execute`, token, { method: "POST", body: "{}" }),
+  disposals: (token: string) => request<Disposal[]>("/disposals", token),
+  createDisposal: (token: string, payload: Record<string, unknown>) =>
+    request<Disposal>("/disposals", token, { method: "POST", body: JSON.stringify(payload) }),
+  vendors: (token: string) => request<Vendor[]>("/vendors", token),
+  tickets: (token: string) => request<MaintenanceTicket[]>("/maintenance", token),
+  createTicket: (token: string, payload: Record<string, unknown>) =>
+    request<MaintenanceTicket>("/maintenance", token, { method: "POST", body: JSON.stringify(payload) }),
+  closeTicket: (token: string, id: number, biaya: number) =>
+    request<MaintenanceTicket>(`/maintenance/${id}/close`, token, {
+      method: "POST",
+      body: JSON.stringify({ biaya }),
+    }),
+  warranty: (token: string) => request<WarrantyAlert[]>("/maintenance/warranty", token),
+  maintenanceCosts: (token: string) => request<MaintenanceCost[]>("/maintenance/costs", token),
+};
+
+// ---- M4: Opname, Laporan, Notifikasi, Scan QR, Denah, Dokumen, Data Master, Pengguna ----
+
+export interface OpnameItem {
+  id: number;
+  item_id: number;
+  kode_barang: string;
+  nama_barang: string;
+  lokasi_kode: string;
+  hasil: string;
+  kondisi_ditemukan?: string;
+  catatan?: string;
+  bukti_id?: number;
+  diperiksa_oleh?: string;
+  diperiksa_pada?: string;
+}
+
+export interface OpnameStats {
+  total: number;
+  sudah_dicek: number;
+  ditemukan: number;
+  tidak_ditemukan: number;
+  selisih_kondisi: number;
+  total_selisih: number;
+}
+
+export interface OpnameSession {
+  id: number;
+  no_opname: string;
+  judul: string;
+  cakupan_tipe: string;
+  cakupan_lokasi_kode?: string;
+  cakupan_lokasi?: string;
+  cakupan_unit_id?: number;
+  tanggal: string;
+  pemimpin: string;
+  status: string;
+  no_ba_opname?: string;
+  difinalisasi_oleh?: string;
+  dibuat_oleh: string;
+  daftar_periksa?: OpnameItem[];
+  ringkasan?: OpnameStats;
+  tindak_lanjut?: string[];
+}
+
+export interface KIBReport {
+  baris: Item[];
+  jumlah_barang: number;
+  total_nilai_perolehan: number;
+  total_nilai_buku: number;
+  kategori?: string;
+}
+
+export interface DBRRoom {
+  lokasi: LocationOption & { penanggung_jawab?: string };
+  penanggung_jawab: string;
+  jumlah_barang: number;
+  barang: Item[];
+}
+
+export interface SemesterReport {
+  tahun: number;
+  semester: number;
+  periode: string;
+  per_kategori: { kategori: string; jumlah: number; nilai_perolehan: number; nilai_buku: number }[];
+  per_kondisi: Record<string, number>;
+  total_aset_aktif: number;
+  total_nilai_buku: number;
+  penerimaan_jumlah: number;
+  penerimaan_total_unit: number;
+  mutasi_batch_jumlah: number;
+  mutasi_barang_jumlah: number;
+  penghapusan_jumlah: number;
+  penghapusan_nilai_buku: number;
+  peminjaman_jumlah: number;
+}
+
+export interface DepreciationRow {
+  item_id: number;
+  kode_barang: string;
+  nama_barang: string;
+  kategori: string;
+  tahun_perolehan: number;
+  nilai_perolehan: number;
+  umur_ekonomis_tahun: number;
+  penyusutan_per_tahun: number;
+  tahun_pakai: number;
+  akumulasi_penyusutan: number;
+  nilai_buku: number;
+  sisa_umur_tahun: number;
+}
+
+export interface Notif {
+  id: number;
+  jenis_peristiwa: string;
+  judul: string;
+  isi?: string;
+  penerima_peran?: string;
+  kanal: string;
+  status: string;
+  ref_tipe?: string;
+  ref_id?: string;
+  dibuat_pada: string;
+}
+
+export interface NotifSetting {
+  id: number;
+  jenis_peristiwa: string;
+  label: string;
+  kanal: string;
+  aktif: boolean;
+}
+
+export interface DocEntry {
+  jenis: string;
+  nomor: string;
+  judul: string;
+  tanggal: string;
+  tautan_cetak: string;
+}
+
+export interface ScanResult {
+  barang: Item;
+  aksi: string[];
+  sesi_opname_aktif_id?: number;
+  sesi_opname_aktif_no?: string;
+}
+
+export interface MasterData {
+  kategori: { id: number; nama: string; prefiks_kode: string; umur_ekonomis_tahun: number }[];
+  unit_kerja: { id: number; nama: string; parent_id?: number }[];
+  vendor: Vendor[];
+  jenis_stok: (Stock & { gudang_kode?: string })[];
+  gedung: { id: number; nama: string; alamat: string }[];
+  lantai: { id: number; gedung_id: number; nama: string }[];
+  ruangan: { id: number; lantai_id: number; kode: string; nama: string; unit_id: number; penanggung_jawab?: string }[];
+  gudang: {
+    id: number; kode: string; nama: string; alamat: string; unit_id: number;
+    penanggung_jawab?: string; jumlah_barang?: number;
+    zona?: { id: number; gudang_id: number; nama: string; kapasitas: number }[];
+  }[];
+}
+
+export interface Floorplan {
+  lantai: {
+    gedung_id: number; gedung: string; lantai_id: number; lantai: string;
+    ruangan: { id: number; kode: string; nama: string; unit_id: number; penanggung_jawab?: string; jumlah_barang?: number }[];
+  }[];
+  gudang: MasterData["gudang"];
+}
+
+export interface UserAdmin extends User {
+  peran_tambahan?: string;
+}
+
+export const apiM4 = {
+  // Opname
+  opnameSessions: (token: string, status = "") =>
+    request<OpnameSession[]>(`/opname${status ? `?status=${status}` : ""}`, token),
+  opname: (token: string, id: number) => request<OpnameSession>(`/opname/${id}`, token),
+  createOpname: (token: string, payload: Record<string, unknown>) =>
+    request<OpnameSession>("/opname", token, { method: "POST", body: JSON.stringify(payload) }),
+  markOpname: (token: string, id: number, payload: Record<string, unknown>) =>
+    request<OpnameSession>(`/opname/${id}/mark`, token, { method: "POST", body: JSON.stringify(payload) }),
+  finalizeOpname: (token: string, id: number) =>
+    request<OpnameSession>(`/opname/${id}/finalize`, token, { method: "POST", body: "{}" }),
+
+  // Laporan
+  kib: (token: string, kategori = "") =>
+    request<KIBReport>(`/reports/kib${kategori ? `?kategori=${encodeURIComponent(kategori)}` : ""}`, token),
+  dbr: (token: string) => request<DBRRoom[]>("/reports/dbr", token),
+  semester: (token: string, tahun = 0, semester = 0) => {
+    const qs = new URLSearchParams();
+    if (tahun) qs.set("tahun", String(tahun));
+    if (semester) qs.set("semester", String(semester));
+    const s = qs.toString();
+    return request<SemesterReport>(`/reports/semester${s ? `?${s}` : ""}`, token);
+  },
+  penyusutan: (token: string) => request<DepreciationRow[]>("/reports/penyusutan", token),
+
+  // Notifikasi
+  notifications: (token: string) => request<Notif[]>("/notifications", token),
+  readNotification: (token: string, id: number) =>
+    request<{ status: string }>(`/notifications/${id}/read`, token, { method: "POST", body: "{}" }),
+  checkNotifications: (token: string) =>
+    request<{ status: string }>("/notifications/check", token, { method: "POST", body: "{}" }),
+  notifSettings: (token: string) => request<NotifSetting[]>("/notifications/settings", token),
+  updateNotifSetting: (token: string, payload: { jenis_peristiwa: string; kanal: string; aktif: boolean }) =>
+    request<NotifSetting>("/notifications/settings", token, { method: "PUT", body: JSON.stringify(payload) }),
+
+  // Scan, denah, dokumen
+  scan: (token: string, kode: string) =>
+    request<ScanResult>(`/scan?kode=${encodeURIComponent(kode)}`, token),
+  laporRusak: (token: string, kode: string, catatan: string) =>
+    request<Item>("/scan/lapor-rusak", token, { method: "POST", body: JSON.stringify({ kode, catatan }) }),
+  floorplan: (token: string) => request<Floorplan>("/floorplan", token),
+  documents: (token: string) => request<DocEntry[]>("/documents", token),
+
+  // Data master & pengguna
+  master: (token: string) => request<MasterData>("/master", token),
+  saveMaster: (token: string, entitas: string, payload: Record<string, unknown>, id?: number) =>
+    request<Record<string, unknown>>(`/master/${entitas}${id ? `/${id}` : ""}`, token, {
+      method: id ? "PUT" : "POST",
+      body: JSON.stringify(payload),
+    }),
+  deleteMaster: (token: string, entitas: string, id: number) =>
+    request<{ status: string }>(`/master/${entitas}/${id}`, token, { method: "DELETE" }),
+  users: (token: string) => request<UserAdmin[]>("/users", token),
+  createUser: (token: string, payload: Record<string, unknown>) =>
+    request<UserAdmin>("/users", token, { method: "POST", body: JSON.stringify(payload) }),
+  updateUser: (token: string, id: number, payload: Record<string, unknown>) =>
+    request<UserAdmin>(`/users/${id}`, token, { method: "PUT", body: JSON.stringify(payload) }),
+};
+
+// Format Rupiah untuk tampilan.
+export const rp = (n: number) => "Rp " + n.toLocaleString("id-ID");

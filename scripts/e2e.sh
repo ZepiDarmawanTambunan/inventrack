@@ -1,0 +1,568 @@
+#!/usr/bin/env bash
+# =============================================================================
+# InvenTrack — Skrip Regresi Gabungan E2E (Milestone 1–4, disatukan di M5)
+# =============================================================================
+# Menjalankan SELURUH skenario kunci terhadap database UJI (default
+# inventrack_test) di MySQL lokal: reset skema ke versi terakhir → seed
+# murni → nyalakan server uji di port sendiri → ~120 pemeriksaan HTTP →
+# matikan server → database uji dikembalikan ke seed murni.
+#
+# Database inventrack_db (utama) TIDAK disentuh skrip ini.
+#
+# Cara menjalankan:
+#   bash scripts/e2e.sh
+# Timpa lewat environment bila perlu:
+#   TEST_DSN="inventrack:inventrack@tcp(localhost:3306)/inventrack_test?parseTime=true"
+#   TEST_PORT=18099
+#   KEEP=1            # jangan reset ulang di akhir (untuk debug)
+#
+# Prasyarat: Go, curl, jq, python3, MySQL berjalan & DSN uji valid.
+# Keluar dengan kode 1 bila ada pemeriksaan yang gagal.
+# =============================================================================
+set -u
+cd "$(dirname "$0")/.."
+ROOT="$(pwd)"
+BACKEND="$ROOT/backend"
+
+[ -d "$HOME/go-dist/bin" ] && export PATH="$HOME/go-dist/bin:$PATH"
+
+TEST_DSN="${TEST_DSN:-inventrack:inventrack@tcp(localhost:3306)/inventrack_test?parseTime=true}"
+TEST_PORT="${TEST_PORT:-18099}"
+API="http://localhost:$TEST_PORT/api/v1"
+JWT_SECRET_E2E="e2e-rahasia-uji-regrasi"
+PASS_SEED="inventrack123"
+
+TMP="$(mktemp -d)"
+UPLOADS="$TMP/uploads"
+mkdir -p "$UPLOADS"
+PASS=0
+FAIL=0
+GAGAL_LIST=""
+
+# ---------- utilitas pemeriksaan ----------
+section() { echo; echo "== $* =="; }
+ok()   { PASS=$((PASS+1)); echo "  [OK]   $1"; }
+fail() { FAIL=$((FAIL+1)); GAGAL_LIST="$GAGAL_LIST
+  - $1"; echo "  [FAIL] $1"; }
+check_eq() { # deskripsi, diharapkan, aktual
+  if [ "$2" = "$3" ]; then ok "$1"; else fail "$1 — diharapkan [$2], aktual [$3]"; fi
+}
+check_contains() { # deskripsi, teks, potongan
+  case "$2" in *"$3"*) ok "$1";; *) fail "$1 — tidak memuat [$3]";; esac
+}
+check_not_contains() { # deskripsi, teks, potongan
+  case "$2" in *"$3"*) fail "$1 — seharusnya TIDAK memuat [$3]";; *) ok "$1";; esac
+}
+
+BODY=""; CODE=""
+req() { # method path token [json]
+  local method="$1" path="$2" token="${3:-}" data="${4:-}"
+  local args=(-s -w '\n%{http_code}' -X "$method" "$API$path")
+  [ -n "$token" ] && args+=(-H "Authorization: Bearer $token")
+  [ -n "$data" ] && args+=(-H "Content-Type: application/json" -d "$data")
+  local out
+  out="$(curl "${args[@]}")"
+  CODE="$(printf '%s' "$out" | tail -n 1)"
+  BODY="$(printf '%s' "$out" | sed '$d')"
+}
+jqget() { printf '%s' "$BODY" | jq -r "$1" 2>/dev/null; }
+
+login() { # email -> token (kosong bila gagal)
+  req POST /auth/login "" "{\"email\":\"$1\",\"kata_sandi\":\"$PASS_SEED\"}"
+  jqget '.data.token // empty'
+}
+
+upload() { # token ref_tipe ref_id jenis kode_aset berkas
+  local token="$1" rt="$2" rid="$3" jenis="$4" kode="$5" file="$6"
+  local out
+  out="$(curl -s -w '\n%{http_code}' -X POST "$API/evidence" \
+    -H "Authorization: Bearer $token" \
+    -F "berkas=@$file" -F "ref_tipe=$rt" -F "ref_id=$rid" \
+    -F "jenis=$jenis" -F "kode_aset=$kode")"
+  CODE="$(printf '%s' "$out" | tail -n 1)"
+  BODY="$(printf '%s' "$out" | sed '$d')"
+}
+
+# ---------- persiapan: build, reset DB uji, nyalakan server ----------
+echo "Membangun biner backend…"
+(cd "$BACKEND" && go build -o "$TMP/api" ./cmd/server && \
+  go build -o "$TMP/migrate" ./cmd/migrate && \
+  go build -o "$TMP/seed" ./cmd/seed) || { echo "BUILD GAGAL"; exit 1; }
+
+export DB_DRIVER=mysql DB_DSN="$TEST_DSN"
+schema_version() { "$TMP/migrate" version 2>/dev/null | grep -o 'versi skema: [0-9]*' | grep -o '[0-9]*$'; }
+reset_db() {
+  local i v
+  for i in 1 2 3 4 5 6 7 8; do
+    v="$(schema_version)"
+    [ "$v" = "0" ] && break
+    "$TMP/migrate" down >/dev/null 2>&1
+  done
+  "$TMP/migrate" up >/dev/null 2>&1
+  "$TMP/seed" >/dev/null 2>&1
+}
+
+echo "Reset database uji ke seed murni…"
+reset_db
+check_eq "skema database uji di versi terakhir (4)" "4" "$(schema_version)"
+
+PORT="$TEST_PORT" JWT_SECRET="$JWT_SECRET_E2E" UPLOAD_DIR="$UPLOADS" \
+  CORS_ORIGIN="http://localhost:3000" SEED=false \
+  "$TMP/api" >"$TMP/server.log" 2>&1 &
+SRVPID=$!
+cleanup() {
+  kill "$SRVPID" 2>/dev/null
+  if [ "${KEEP:-0}" = "1" ]; then
+    echo "KEEP=1: folder sementara dipertahankan di $TMP (DB uji TIDAK direset)."
+    return
+  fi
+  echo "Mengembalikan database uji ke seed murni…"
+  reset_db
+  rm -rf "$TMP"
+}
+trap cleanup EXIT
+
+for i in $(seq 1 60); do
+  curl -s "$API/health" >/dev/null 2>&1 && break
+  sleep 0.3
+done
+echo "Server uji berjalan di port $TEST_PORT (folder sementara: $TMP)"
+
+# Berkas contoh untuk unggahan bukti.
+printf 'foto-contoh' > "$TMP/foto.jpg"
+printf 'dokumen-contoh' > "$TMP/dok.pdf"
+printf 'teks-biasa' > "$TMP/berkas.txt"
+dd if=/dev/zero of="$TMP/besar.jpg" bs=1M count=11 2>/dev/null
+
+# =============================================================================
+section "S1 — Keamanan dasar & autentikasi (M5-d)"
+# =============================================================================
+for p in /items /goods-receipts /approvals /opname /reports/kib /master /users; do
+  req GET "$p" ""
+  check_eq "tanpa token: GET $p → 401" "401" "$CODE"
+done
+req POST /auth/login "" '{"email":"bagas@inventrack.local","kata_sandi":"salah-total"}'
+check_eq "login kata sandi salah → 401" "401" "$CODE"
+
+SA="$(login superadmin@inventrack.local)"
+BAGAS="$(login bagas@inventrack.local)"
+DEWI="$(login dewi@inventrack.local)"
+ANDI="$(login andi@inventrack.local)"
+SARI="$(login sari@inventrack.local)"
+RIZKY="$(login rizky@inventrack.local)"
+if [ -n "$SA" ] && [ -n "$BAGAS" ] && [ -n "$DEWI" ] && [ -n "$ANDI" ] && [ -n "$SARI" ] && [ -n "$RIZKY" ]; then
+  ok "enam akun seed (semua peran) berhasil login"
+else
+  fail "enam akun seed (semua peran) berhasil login"
+fi
+
+req GET /auth/me "$BAGAS"
+check_eq "/auth/me mengembalikan profil Bagas" "bagas@inventrack.local" "$(jqget '.data.email')"
+
+RUSAK="${BAGAS%????}XXXX"
+req GET /items "$RUSAK"
+check_eq "token dirusak (tanda tangan salah) → 401" "401" "$CODE"
+
+EXPIRED="$(python3 - "$JWT_SECRET_E2E" <<'PY'
+import sys, json, base64, hmac, hashlib, time
+secret = sys.argv[1].encode()
+def b64(b): return base64.urlsafe_b64encode(b).rstrip(b'=').decode()
+h = b64(json.dumps({"alg":"HS256","typ":"JWT"}).encode())
+now = int(time.time())
+p = b64(json.dumps({"sub":2,"name":"Uji","email":"bagas@inventrack.local",
+  "role":"Admin Inventaris","exp":now-3600,"iat":now-7200}).encode())
+s = b64(hmac.new(secret, f"{h}.{p}".encode(), hashlib.sha256).digest())
+print(f"{h}.{p}.{s}")
+PY
+)"
+req GET /items "$EXPIRED"
+check_eq "token kedaluwarsa (tanda tangan sah, exp lewat) → 401" "401" "$CODE"
+
+HDR="$(curl -s -D - -o /dev/null -H 'Origin: http://localhost:3000' "$API/health")"
+check_contains "CORS: origin terkonfigurasi diizinkan" "$HDR" "Access-Control-Allow-Origin: http://localhost:3000"
+HDR2="$(curl -s -D - -o /dev/null -H 'Origin: https://jahat.example' "$API/health")"
+check_not_contains "CORS: origin asing tidak dipantulkan" "$HDR2" "Access-Control-Allow-Origin: https://jahat.example"
+
+# =============================================================================
+section "S2 — Kanonik M1: inventaris, dashboard, cakupan unit"
+# =============================================================================
+req GET /items "$BAGAS"
+check_eq "daftar inventaris = 16 aset kanonik" "16" "$(jqget '.data | length')"
+req GET /dashboard "$BAGAS"
+check_eq "dashboard total_aset = 16" "16" "$(jqget '.data.total_aset')"
+check_eq "dashboard total nilai perolehan kanonik" "258950000" "$(jqget '.data.total_nilai_perolehan')"
+check_eq "dashboard total nilai buku kanonik" "115343750" "$(jqget '.data.total_nilai_buku')"
+req GET /items "$SARI"
+check_eq "Admin Unit (Sari) hanya melihat 5 barang unitnya" "5" "$(jqget '.data | length')"
+req GET /items/1 "$SARI"
+check_eq "Admin Unit membuka barang unit lain → 403" "403" "$CODE"
+req GET /items "$RIZKY"
+check_eq "Pegawai (Rizky) hanya melihat 1 barang unitnya" "1" "$(jqget '.data | length')"
+req POST /items "$ANDI" '{"nama":"X"}'
+check_eq "Auditor menulis inventaris → 403 (read-only)" "403" "$CODE"
+req POST /items "$RIZKY" '{"nama":"X"}'
+check_eq "Pegawai menulis inventaris → 403" "403" "$CODE"
+
+ITEM_BARU='{"nama":"Scanner Barcode Uji","kategori":"Elektronik & IT","merk":"UjiScan","lokasi_kode":"gudang-pusat","penanggung_jawab":"Bagas Saputra","kondisi":"Baik","nilai_perolehan":2500000,"tahun_perolehan":2026,"sumber_perolehan":"Pembelian 2026","nomor_seri":"SN-UJI-001","keadaan_seri":"ya","foto_keseluruhan":true,"foto_nameplate":false,"status_faktur":"kemudian"}'
+req POST /items "$BAGAS" "$ITEM_BARU"
+check_eq "tambah barang bernomor seri tanpa foto nameplate → 422 (gerbang bukti)" "422" "$CODE"
+req POST /items "$BAGAS" "$(printf '%s' "$ITEM_BARU" | jq -c '.foto_nameplate = true')"
+check_eq "tambah barang lengkap → 201" "201" "$CODE"
+check_eq "kode otomatis barang baru INV-ELK-0017" "INV-ELK-0017" "$(jqget '.data.kode')"
+check_eq "status awal Menunggu Pelabelan" "Menunggu Pelabelan" "$(jqget '.data.status')"
+
+# --- Perbaikan M5 (a): field tak terkirim tidak dianggap berubah ---
+req GET /items/17 "$BAGAS"
+PAYLOAD_EDIT="$(printf '%s' "$BODY" | jq -c '.data | {nama:"Scanner Barcode Uji (Revisi)", kategori, merk, lokasi_kode, penanggung_jawab, kondisi, nilai_perolehan, tahun_perolehan, sumber_perolehan, nomor_seri, keadaan_seri, foto_keseluruhan, foto_nameplate, status_faktur}')"
+req PUT /items/17 "$BAGAS" "$PAYLOAD_EDIT"
+check_eq "edit tanpa alasan → 422" "422" "$CODE"
+req PUT /items/17 "$BAGAS" "$(printf '%s' "$PAYLOAD_EDIT" | jq -c '. + {alasan:"Koreksi nama uji regresi"}')"
+check_eq "edit beralasan TANPA field status → 200" "200" "$CODE"
+req GET "/logs?limit=50" "$BAGAS"
+LOG_EDIT="$(printf '%s' "$BODY" | jq -r '[.data[] | select(.entitas_id=="INV-ELK-0017" and .aksi=="UPDATE")][0].perubahan // ""')"
+check_contains "log UPDATE memuat perubahan nama" "$LOG_EDIT" "nama:"
+check_not_contains "PERBAIKAN (a): log tidak memuat baris hantu status → (kosong)" "$LOG_EDIT" "(kosong)"
+check_not_contains "PERBAIKAN (a): status tak terkirim tidak tercatat berubah" "$LOG_EDIT" "status:"
+req PUT /items/17 "$BAGAS" "$(printf '%s' "$PAYLOAD_EDIT" | jq -c '. + {alasan:"Ubah status eksplisit", status:"Disimpan"}')"
+check_eq "edit dengan status eksplisit → 200" "200" "$CODE"
+req GET "/logs?limit=50" "$BAGAS"
+LOG_EDIT2="$(printf '%s' "$BODY" | jq -r '[.data[] | select(.entitas_id=="INV-ELK-0017" and .aksi=="UPDATE")][0].perubahan // ""')"
+check_contains "status yang DIKIRIM eksplisit tetap tercatat di log" "$LOG_EDIT2" "status: Menunggu Pelabelan → Disimpan"
+
+# =============================================================================
+section "S3 — Keamanan unggahan bukti (M5-d)"
+# =============================================================================
+upload "$BAGAS" items INV-ELK-0017 foto_master INV-ELK-0017 "$TMP/berkas.txt"
+check_eq "unggah tipe berkas tidak didukung (.txt) → 422" "422" "$CODE"
+upload "$BAGAS" items INV-ELK-0017 foto_master INV-ELK-0017 "$TMP/besar.jpg"
+check_eq "unggah foto 11 MB (di atas batas 10 MB) → 422" "422" "$CODE"
+upload "$BAGAS" items INV-ELK-0017 foto_master INV-ELK-0017 "$TMP/foto.jpg"
+check_eq "unggah foto sah → 201" "201" "$CODE"
+
+# =============================================================================
+section "S4 — Penerimaan barang masuk & draf registrasi (M2)"
+# =============================================================================
+GR_HP='{"no_po":"PO-E2E-000","pengirim":"PT Uji","nama_barang":"Kertas A4 80 gsm","kategori":"ATK & Habis Pakai","jenis":"habis_pakai","kode_stok":"HP-ATK-001","gudang_kode":"gudang-pusat","jumlah_dipesan":10,"jumlah_diterima":6,"jumlah_ditolak":1,"catatan":"uji"}'
+req POST /goods-receipts "$BAGAS" "$GR_HP"
+check_eq "penerimaan tanpa bukti terunggah → 422" "422" "$CODE"
+upload "$BAGAS" goods_receipts PO-E2E-001 foto_penerimaan "" "$TMP/foto.jpg" >/dev/null
+upload "$BAGAS" goods_receipts PO-E2E-001 surat_jalan "" "$TMP/dok.pdf" >/dev/null
+upload "$BAGAS" goods_receipts PO-E2E-001 foto_kerusakan "" "$TMP/foto.jpg" >/dev/null
+req POST /goods-receipts "$BAGAS" "${GR_HP/PO-E2E-000/PO-E2E-001}"
+check_eq "penerimaan habis pakai sebagian → 201" "201" "$CODE"
+check_eq "status PO Belum Tuntas (diterima 6 + ditolak 1 dari 10)" "Belum Tuntas" "$(jqget '.data.status_po')"
+check_eq "sisa menyusul = 3" "3" "$(jqget '.data.jumlah_sisa')"
+req GET /stocks "$BAGAS"
+check_eq "stok Kertas A4 naik tepat +6 (42 → 48)" "48" "$(jqget '.data[] | select(.kode=="HP-ATK-001") | .jumlah')"
+
+upload "$BAGAS" goods_receipts PO-E2E-002 foto_penerimaan "" "$TMP/foto.jpg" >/dev/null
+upload "$BAGAS" goods_receipts PO-E2E-002 surat_jalan "" "$TMP/dok.pdf" >/dev/null
+GR_ASET='{"no_po":"PO-E2E-002","pengirim":"CV Uji","nama_barang":"Mesin Scanner Uji","kategori":"Elektronik & IT","jenis":"aset_baru","gudang_kode":"gudang-pusat","jumlah_dipesan":1,"jumlah_diterima":1,"jumlah_ditolak":0,"catatan":"uji"}'
+req POST /goods-receipts "$BAGAS" "$GR_ASET"
+check_eq "penerimaan aset baru → 201 (draf registrasi)" "201" "$CODE"
+GR2_ID="$(jqget '.data.id')"
+GR2_NO="$(jqget '.data.no_gr')"
+REG='{"nama":"Mesin Scanner Uji","kategori":"Elektronik & IT","merk":"UjiScan","lokasi_kode":"gudang-pusat","penanggung_jawab":"Bagas Saputra","kondisi":"Baik","nilai_perolehan":3200000,"tahun_perolehan":2026,"sumber_perolehan":"CV Uji (PO-E2E-002)","nomor_seri":"SN-UJI-002","keadaan_seri":"ya","foto_keseluruhan":true,"foto_nameplate":true,"status_faktur":"kemudian"}'
+req POST "/goods-receipts/$GR2_ID/register" "$BAGAS" "$REG"
+check_eq "lanjutkan draf registrasi → 201" "201" "$CODE"
+check_eq "aset hasil draf berkode INV-ELK-0018" "INV-ELK-0018" "$(jqget '.data.kode')"
+check_eq "nomor GR tersimpan sebagai gr_ref (benang merah)" "$GR2_NO" "$(jqget '.data.gr_ref')"
+
+# =============================================================================
+section "S5 — Pelabelan & verifikasi (M2)"
+# =============================================================================
+req POST /items/13/label/verify "$BAGAS" '{}'
+check_eq "verifikasi label tanpa foto label → 422" "422" "$CODE"
+req POST /items/13/label/temp "$BAGAS" '{"catatan":"printer rusak — label tulis tangan"}'
+check_eq "label sementara tulis tangan → 200" "200" "$CODE"
+check_eq "penanda label_sementara aktif" "true" "$(jqget '.data.label_sementara')"
+upload "$BAGAS" items INV-ELK-0013 foto_label INV-ELK-0013 "$TMP/foto.jpg" >/dev/null
+req POST /items/13/label/verify "$BAGAS" '{}'
+check_eq "verifikasi foto label tertempel → 200" "200" "$CODE"
+check_eq "status menjadi Siap Digunakan" "Siap Digunakan" "$(jqget '.data.status')"
+
+# =============================================================================
+section "S6 — Serah terima / BAST (M2)"
+# =============================================================================
+req POST /basts "$BAGAS" '{"item_id":18,"jenis":"penyerahan","dari":"Bagas Saputra","kepada":"Petugas Uji","tanggal":"2026-10-24","catatan":"uji"}'
+check_eq "BAST tanpa foto kondisi & seri → 422" "422" "$CODE"
+upload "$BAGAS" items INV-ELK-0013 foto_kondisi_bast INV-ELK-0013 "$TMP/foto.jpg" >/dev/null
+upload "$BAGAS" items INV-ELK-0013 foto_seri_bast INV-ELK-0013 "$TMP/foto.jpg" >/dev/null
+req POST /basts "$BAGAS" '{"item_id":13,"jenis":"penyerahan","dari":"Bagas Saputra","kepada":"Petugas Uji","tanggal":"2026-10-24","catatan":"uji regresi"}'
+check_eq "BAST dengan bukti lengkap → 201" "201" "$CODE"
+BAST_ID="$(jqget '.data.id')"
+BAST_NO="$(jqget '.data.no_bast')"
+case "$BAST_NO" in BAST-*) ok "nomor BAST otomatis terbit ($BAST_NO)";; *) fail "nomor BAST otomatis terbit — aktual [$BAST_NO]";; esac
+req GET "/basts/$BAST_ID/print" "$BAGAS"
+check_contains "halaman cetak BAST memuat nomornya" "$BODY" "$BAST_NO"
+
+# =============================================================================
+section "S7 — Manajemen pengguna & Super Admin kedua (M4)"
+# =============================================================================
+req POST /users "$BAGAS" '{"nama":"X","email":"x@inventrack.local","kata_sandi":"inventrack123","peran":"Pegawai"}'
+check_eq "membuat pengguna oleh non-Super-Admin → 403" "403" "$CODE"
+req POST /users "$SA" '{"nama":"Super Admin Kedua","email":"sa2@inventrack.local","kata_sandi":"inventrack123","peran":"Super Admin"}'
+check_eq "Super Admin membuat Super Admin kedua → 201" "201" "$CODE"
+check_eq "PERBAIKAN (c): POST /users memakai 201" "201" "$CODE"
+SA2="$(login sa2@inventrack.local)"
+req GET /users "$SA2"
+check_eq "Super Admin kedua bisa login & membaca pengguna" "200" "$CODE"
+req POST /users "$SA" '{"nama":"Pegawai Sementara","email":"sementara@inventrack.local","kata_sandi":"inventrack123","peran":"Pegawai","unit_id":5}'
+TEMP_UID="$(jqget '.data.id')"
+req PUT "/users/$TEMP_UID" "$SA" '{"nama":"Pegawai Sementara","peran":"Pegawai","unit_id":5,"aktif":false}'
+check_eq "PERBAIKAN (c): PUT /users memakai 200" "200" "$CODE"
+req POST /auth/login "" '{"email":"sementara@inventrack.local","kata_sandi":"inventrack123"}'
+check_eq "akun dinonaktifkan → login ditolak 401" "401" "$CODE"
+
+# =============================================================================
+section "S8 — Peminjaman penuh lewat mesin persetujuan (M2+M3)"
+# =============================================================================
+req POST /loans "$RIZKY" '{"item_id":10,"peminjam":"Rizky Pratama","unit_peminjam":"Operasional","tanggal_kembali":"2026-10-20","keperluan":"Uji regresi gabungan"}'
+check_eq "Pegawai mengajukan peminjaman → 201" "201" "$CODE"
+LOAN_ID="$(jqget '.data.id')"
+check_eq "status awal Menunggu Persetujuan" "Menunggu Persetujuan" "$(jqget '.data.status')"
+check_eq "pengajuan generik terbit (pengajuan_id ada)" "true" "$(jqget '.data.pengajuan_id != null')"
+req POST "/loans/$LOAN_ID/checkout" "$BAGAS" '{}'
+check_eq "checkout sebelum disetujui → 422" "422" "$CODE"
+req POST "/loans/$LOAN_ID/approve" "$DEWI" '{"setuju":true,"catatan":"silakan"}'
+check_eq "Pimpinan menyetujui → 200, status Disetujui" "Disetujui" "$(jqget '.data.status')"
+req POST "/loans/$LOAN_ID/checkout" "$BAGAS" '{}'
+check_eq "checkout tanpa foto keluar → 422" "422" "$CODE"
+upload "$BAGAS" items INV-ELK-0010 foto_keluar INV-ELK-0010 "$TMP/foto.jpg" >/dev/null
+req POST "/loans/$LOAN_ID/checkout" "$BAGAS" '{}'
+check_eq "checkout dengan foto keluar → 200 Dipinjam" "Dipinjam" "$(jqget '.data.status')"
+check_eq "BAST peminjaman terbit otomatis" "true" "$(jqget '.data.no_bast != null and .data.no_bast != ""')"
+req GET /items/10 "$BAGAS"
+check_eq "status barang menjadi Dipinjam" "Dipinjam" "$(jqget '.data.status')"
+req POST "/loans/$LOAN_ID/return" "$BAGAS" '{}'
+check_eq "pengembalian tanpa foto masuk → 422" "422" "$CODE"
+upload "$BAGAS" items INV-ELK-0010 foto_masuk INV-ELK-0010 "$TMP/foto.jpg" >/dev/null
+req POST "/loans/$LOAN_ID/return" "$BAGAS" '{}'
+check_eq "pengembalian dengan foto masuk → 200 Kembali" "Kembali" "$(jqget '.data.status')"
+HARI_TELAT="$(jqget '.data.hari_terlambat')"
+if [ "${HARI_TELAT:-0}" -ge 1 ] 2>/dev/null; then ok "keterlambatan terhitung ($HARI_TELAT hari)"; else fail "keterlambatan terhitung — aktual [$HARI_TELAT]"; fi
+req GET /items/10 "$BAGAS"
+check_eq "status barang kembali Tersedia" "Tersedia" "$(jqget '.data.status')"
+req GET "/loans/$LOAN_ID" "$BAGAS"
+check_eq "detail peminjaman memuat bukti keluar & masuk (banding sebelum/sesudah)" "true" "$(jqget '.data.foto_keluar.jenis == "foto_keluar" and .data.foto_masuk.jenis == "foto_masuk"')"
+
+# =============================================================================
+section "S9 — Mutasi bergerbang persetujuan (M3)"
+# =============================================================================
+req POST /mutations "$BAGAS" '{"judul":"Mutasi uji regresi","lokasi_tujuan_kode":"r-keuangan","jadwal":"2026-10-25","item_ids":[11],"catatan":"uji"}'
+check_eq "membuat batch mutasi → 201" "201" "$CODE"
+MUT_ID="$(jqget '.data.id')"
+MUT_NO="$(jqget '.data.no_mutasi')"
+MUT_APR="$(jqget '.data.pengajuan_id')"
+req POST "/mutations/$MUT_ID/execute" "$BAGAS" '{}'
+check_eq "eksekusi sebelum persetujuan → 422" "422" "$CODE"
+req POST "/approvals/$MUT_APR/decide" "$DEWI" '{"setuju":true,"catatan":"ok"}'
+check_eq "mutasi nilai buku < Rp25 jt cukup 1 jenjang → Disetujui" "Disetujui" "$(jqget '.data.status')"
+req POST "/mutations/$MUT_ID/execute" "$BAGAS" '{}'
+check_eq "eksekusi tanpa foto verifikasi penempatan → 422" "422" "$CODE"
+upload "$BAGAS" mutations "$MUT_NO" foto_verifikasi_mutasi INV-ELK-0011 "$TMP/foto.jpg" >/dev/null
+req POST "/mutations/$MUT_ID/execute" "$BAGAS" '{}'
+check_eq "eksekusi dengan foto verifikasi → 200" "200" "$CODE"
+req GET /items/11 "$BAGAS"
+check_eq "lokasi barang berpindah ke r-keuangan" "r-keuangan" "$(jqget '.data.lokasi_kode')"
+req GET "/mutations/$MUT_ID/print" "$BAGAS"
+check_contains "cetak BA Mutasi memuat nomor BAM" "$BODY" "BAM-"
+
+# =============================================================================
+section "S10 — Penghapusan dua jenjang + pemisahan tugas (M3)"
+# =============================================================================
+req GET /dashboard "$BAGAS"
+DASH_SEBELUM="$(jqget '.data.total_aset')"
+upload "$SA" items INV-ELK-0018 foto_kondisi_terakhir INV-ELK-0018 "$TMP/foto.jpg" >/dev/null
+req POST /disposals "$SA" '{"item_id":18,"alasan":"Usang","keterangan":"usulan milik Super Admin sendiri"}'
+check_eq "Super Admin mengusulkan penghapusan → 201" "201" "$CODE"
+DSP_SA_APR="$(jqget '.data.pengajuan_id')"
+req POST "/approvals/$DSP_SA_APR/decide" "$SA" '{"setuju":true,"catatan":"setuju"}'
+check_eq "PEMISAHAN TUGAS: pengusul memutuskan usulannya sendiri → 403" "403" "$CODE"
+
+upload "$BAGAS" items INV-FUR-0012 foto_kondisi_terakhir INV-FUR-0012 "$TMP/foto.jpg" >/dev/null
+req POST /disposals "$BAGAS" '{"item_id":12,"alasan":"Rusak Berat","keterangan":"hidrolik jebol — uji regresi"}'
+check_eq "mengusulkan penghapusan (foto kondisi terakhir ada) → 201" "201" "$CODE"
+DSP_ID="$(jqget '.data.id')"
+DSP_NO="$(jqget '.data.no_usulan')"
+DSP_APR="$(jqget '.data.pengajuan_id')"
+req POST "/approvals/$DSP_APR/decide" "$DEWI" '{"setuju":true,"catatan":"jenjang 1 ok"}'
+check_eq "jenjang 1 (Pimpinan) selesai, status masih Menunggu" "Menunggu" "$(jqget '.data.status')"
+req GET /items/12 "$BAGAS"
+check_eq "barang belum berubah sebelum jenjang akhir" "Disimpan" "$(jqget '.data.status')"
+req POST "/approvals/$DSP_APR/decide" "$SA2" '{"setuju":true,"catatan":"final"}'
+check_eq "jenjang akhir tanpa foto pemusnahan (Rusak Berat) → 422" "422" "$CODE"
+upload "$BAGAS" disposals "$DSP_NO" foto_pemusnahan INV-FUR-0012 "$TMP/foto.jpg" >/dev/null
+req POST "/approvals/$DSP_APR/decide" "$SA2" '{"setuju":true,"catatan":"final — difinalkan Super Admin kedua"}'
+check_eq "jenjang akhir oleh Super Admin KEDUA → Disetujui" "Disetujui" "$(jqget '.data.status')"
+req GET "/disposals" "$BAGAS"
+DSP_BA="$(printf '%s' "$BODY" | jq -r --argjson id "$DSP_ID" '.data[] | select(.id==$id) | .no_ba_penghapusan // ""')"
+case "$DSP_BA" in BAH-*) ok "Berita Acara Penghapusan terbit ($DSP_BA)";; *) fail "Berita Acara Penghapusan terbit — aktual [$DSP_BA]";; esac
+req GET /items/12 "$BAGAS"
+check_eq "status barang menjadi Dihapuskan" "Dihapuskan" "$(jqget '.data.status')"
+req GET /dashboard "$BAGAS"
+check_eq "dashboard total aset turun tepat 1 setelah penghapusan" "$((DASH_SEBELUM-1))" "$(jqget '.data.total_aset')"
+
+# =============================================================================
+section "S11 — Perawatan/servis & garansi (M3)"
+# =============================================================================
+req POST /maintenance "$BAGAS" '{"item_id":7,"jenis":"servis_berkala","vendor_id":1,"deskripsi":"servis uji","jadwal":"2026-10-24"}'
+check_eq "buka tiket tanpa foto sebelum → 422" "422" "$CODE"
+upload "$BAGAS" items INV-ELK-0007 foto_sebelum INV-ELK-0007 "$TMP/foto.jpg" >/dev/null
+req POST /maintenance "$BAGAS" '{"item_id":7,"jenis":"servis_berkala","vendor_id":1,"deskripsi":"servis uji","jadwal":"2026-10-24"}'
+check_eq "buka tiket dengan foto sebelum → 201" "201" "$CODE"
+TKT_ID="$(jqget '.data.id')"
+TKT_NO="$(jqget '.data.no_tiket')"
+req GET /items/7 "$BAGAS"
+check_eq "status barang Dalam Perbaikan selama tiket aktif" "Dalam Perbaikan" "$(jqget '.data.status')"
+req POST "/maintenance/$TKT_ID/close" "$BAGAS" '{"biaya":350000}'
+check_eq "tutup tiket tanpa foto sesudah → 422" "422" "$CODE"
+upload "$BAGAS" maintenance "$TKT_NO" foto_sesudah INV-ELK-0007 "$TMP/foto.jpg" >/dev/null
+upload "$BAGAS" maintenance "$TKT_NO" invoice_vendor INV-ELK-0007 "$TMP/dok.pdf" >/dev/null
+req POST "/maintenance/$TKT_ID/close" "$BAGAS" '{"biaya":350000}'
+check_eq "tutup tiket lengkap → 200, biaya tercatat" "350000" "$(jqget '.data.biaya')"
+req GET /items/7 "$BAGAS"
+check_eq "status barang pulih persis seperti semula (Digunakan)" "Digunakan" "$(jqget '.data.status')"
+upload "$BAGAS" items INV-FUR-0005 foto_sebelum INV-FUR-0005 "$TMP/foto.jpg" >/dev/null
+req POST /maintenance "$BAGAS" '{"item_id":5,"jenis":"kalibrasi","vendor_id":5,"deskripsi":"kalibrasi uji","jadwal":"2026-10-24"}'
+KTKT_ID="$(jqget '.data.id')"
+KTKT_NO="$(jqget '.data.no_tiket')"
+upload "$BAGAS" maintenance "$KTKT_NO" foto_sesudah INV-FUR-0005 "$TMP/foto.jpg" >/dev/null
+upload "$BAGAS" maintenance "$KTKT_NO" invoice_vendor INV-FUR-0005 "$TMP/dok.pdf" >/dev/null
+req POST "/maintenance/$KTKT_ID/close" "$BAGAS" '{"biaya":150000}'
+check_eq "tutup kalibrasi tanpa sertifikat kalibrasi → 422" "422" "$CODE"
+upload "$BAGAS" maintenance "$KTKT_NO" sertifikat_kalibrasi INV-FUR-0005 "$TMP/dok.pdf" >/dev/null
+req POST "/maintenance/$KTKT_ID/close" "$BAGAS" '{"biaya":150000}'
+check_eq "tutup kalibrasi dengan sertifikat → 200 Selesai" "Selesai" "$(jqget '.data.status')"
+req GET /maintenance/warranty "$BAGAS"
+check_eq "pengingat garansi menjawab 200" "200" "$CODE"
+if [ "$(jqget '.data | length')" -ge 1 ] 2>/dev/null; then ok "daftar garansi habis/mendekati terisi dari seed"; else fail "daftar garansi habis/mendekati terisi dari seed"; fi
+req GET /maintenance/costs "$BAGAS"
+check_contains "ringkasan biaya memuat biaya tiket uji Rp350.000" "$BODY" "350000"
+
+# =============================================================================
+section "S12 — Stock opname & tindak lanjut selisih (M4)"
+# =============================================================================
+req POST /opname "$ANDI" '{"judul":"Opname R. Rapat — uji regresi","cakupan_tipe":"lokasi","cakupan_lokasi_kode":"r-rapat","tanggal":"2026-10-24"}'
+check_eq "Auditor membuat sesi opname → 201" "201" "$CODE"
+OPN_ID="$(jqget '.data.id')"
+OPN_NO="$(jqget '.data.no_opname')"
+check_eq "daftar periksa = 4 barang R. Rapat" "4" "$(jqget '.data.daftar_periksa | length')"
+req POST "/opname/$OPN_ID/finalize" "$ANDI" '{}'
+check_eq "finalisasi sebelum semua diperiksa → 422" "422" "$CODE"
+req POST "/opname/$OPN_ID/mark" "$ANDI" '{"item_id":14,"hasil":"Tidak Ditemukan","catatan":"tidak ada di tempat"}'
+check_eq "klaim tidak ditemukan tanpa foto lokasi kosong → 422" "422" "$CODE"
+upload "$ANDI" opname "$OPN_NO" foto_lokasi_kosong INV-ELK-0014 "$TMP/foto.jpg"
+check_eq "Auditor boleh mengunggah bukti KHUSUS opname → 201" "201" "$CODE"
+req POST "/opname/$OPN_ID/mark" "$ANDI" '{"item_id":14,"hasil":"Tidak Ditemukan","catatan":"tidak ada di tempat"}'
+check_eq "tandai tidak ditemukan dengan bukti → 200" "200" "$CODE"
+req POST "/opname/$OPN_ID/mark" "$ANDI" '{"item_id":3,"hasil":"Selisih Kondisi","kondisi_ditemukan":"Rusak Berat","catatan":"lensa pecah"}'
+check_eq "tandai selisih kondisi → 200" "200" "$CODE"
+req GET /items/3 "$BAGAS"
+check_eq "kondisi barang diperbarui dari temuan fisik" "Rusak Berat" "$(jqget '.data.kondisi')"
+req POST "/opname/$OPN_ID/mark" "$ANDI" '{"item_id":6,"hasil":"Ditemukan"}'
+check_eq "tandai ditemukan (barang 6) → 200" "200" "$CODE"
+req POST "/opname/$OPN_ID/mark" "$ANDI" '{"item_id":9,"hasil":"Ditemukan"}'
+check_eq "tandai ditemukan (barang 9) → 200" "200" "$CODE"
+req POST "/opname/$OPN_ID/finalize" "$BAGAS" '{}'
+check_eq "finalisasi oleh petugas LAIN (draf lintas shift) → 200" "200" "$CODE"
+OPN_BA="$(jqget '.data.no_ba_opname')"
+case "$OPN_BA" in BAO-*) ok "Berita Acara Opname terbit ($OPN_BA)";; *) fail "Berita Acara Opname terbit — aktual [$OPN_BA]";; esac
+req GET /disposals "$BAGAS"
+check_eq "tindak lanjut = 2 usulan penghapusan lewat mesin persetujuan" "2" "$(jqget '[.data[] | select(.kode_barang=="INV-ELK-0014" or .kode_barang=="INV-ELK-0003")] | length')"
+req GET "/opname/$OPN_ID/print" "$BAGAS"
+check_contains "cetak BA Opname memuat nomornya" "$BODY" "$OPN_BA"
+
+# =============================================================================
+section "S13 — Laporan resmi (M4)"
+# =============================================================================
+req GET /dashboard "$BAGAS"
+DASH_KINI="$(jqget '.data.total_nilai_perolehan')"
+req GET /reports/kib "$BAGAS"
+check_eq "total KIB identik dengan agregat dashboard" "$DASH_KINI" "$(jqget '.data.total_nilai_perolehan')"
+req GET /reports/dbr "$BAGAS"
+check_eq "DBR R. Rapat memuat 4 barang + penanggung jawab" "4" "$(jqget '.data[] | select(.lokasi.kode=="r-rapat") | .jumlah_barang')"
+req GET /reports/penyusutan "$BAGAS"
+check_eq "laporan penyusutan menjawab 200" "200" "$CODE"
+check_contains "penyusutan memuat rincian INV-ELK-0001" "$BODY" "INV-ELK-0001"
+req GET "/reports/semester?tahun=2026&semester=2" "$BAGAS"
+check_eq "laporan semesteran menjawab 200" "200" "$CODE"
+req GET /reports/kib/print "$BAGAS"
+check_contains "cetak KIB memuat kop PT Nusantara Karya" "$BODY" "PT Nusantara Karya"
+
+# =============================================================================
+section "S14 — Notifikasi outbox (M4)"
+# =============================================================================
+req GET /notifications/settings "$BAGAS"
+check_contains "pengaturan notifikasi memuat pemicu stok_menipis" "$BODY" "stok_menipis"
+req PUT /notifications/settings "$BAGAS" '{"jenis_peristiwa":"stok_menipis","kanal":"whatsapp","aktif":false}'
+check_eq "matikan pemicu stok_menipis → aktif false" "false" "$(jqget '.data.aktif')"
+req POST /notifications/check "$BAGAS" '{}'
+req GET /notifications "$BAGAS"
+check_eq "pemicu mati → tidak ada baris stok_menipis di outbox" "0" "$(jqget '[.data[] | select(.jenis_peristiwa=="stok_menipis")] | length')"
+req PUT /notifications/settings "$BAGAS" '{"jenis_peristiwa":"stok_menipis","kanal":"whatsapp","aktif":true}'
+req POST /notifications/check "$BAGAS" '{}'
+req GET /notifications "$BAGAS"
+check_eq "pemicu menyala → baris whatsapp Menunggu Pengiriman untuk Admin Inventaris" "true" "$(jqget '[.data[] | select(.jenis_peristiwa=="stok_menipis" and .kanal=="whatsapp" and .status=="Menunggu Pengiriman")] | length >= 1')"
+req GET /notifications "$DEWI"
+check_eq "notifikasi persetujuan menunggu terkirim ke peran Pimpinan" "true" "$(jqget '[.data[] | select(.jenis_peristiwa=="persetujuan_menunggu")] | length >= 1')"
+
+# =============================================================================
+section "S15 — Scan QR (M4)"
+# =============================================================================
+req GET "/scan?kode=INV-ELK-0001" "$RIZKY"
+check_eq "Pegawai memindai barang unitnya → barang benar" "INV-ELK-0001" "$(jqget '.data.barang.kode')"
+AKSI_SCAN="$(jqget '.data.aksi | join(",")')"
+check_contains "aksi scan Pegawai memuat ajukan_pinjam" "$AKSI_SCAN" "ajukan_pinjam"
+check_contains "aksi scan Pegawai memuat lapor_rusak" "$AKSI_SCAN" "lapor_rusak"
+check_not_contains "aksi scan Pegawai TANPA aksi admin (verifikasi_label)" "$AKSI_SCAN" "verifikasi_label"
+req GET "/scan?kode=INV-ELK-0002" "$RIZKY"
+check_eq "memindai barang luar unit → ditolak cakupan (403)" "403" "$CODE"
+req POST /scan/lapor-rusak "$RIZKY" '{"kode":"INV-ELK-0001","catatan":"layar berkedip — uji regresi"}'
+check_eq "lapor rusak lewat scan → 201" "201" "$CODE"
+req GET /notifications "$BAGAS"
+check_eq "laporan rusak menjadi notifikasi internal Tercatat" "true" "$(jqget '[.data[] | select(.jenis_peristiwa=="laporan_rusak" and .status=="Tercatat")] | length >= 1')"
+
+# =============================================================================
+section "S16 — Data master, denah, dokumen & konsistensi status (M4 + M5-c)"
+# =============================================================================
+req GET /master "$BAGAS"
+check_eq "data master memuat 5 kategori" "5" "$(jqget '.data.kategori | length')"
+FLOOR_ID="$(jqget '.data.lantai[0].id')"
+req POST /master/categories "$BAGAS" '{"nama":"Kategori Uji E2E","prefiks_kode":"UJI","umur_ekonomis_tahun":5}'
+check_eq "PERBAIKAN (c): POST master kategori → 201" "201" "$CODE"
+CAT_ID="$(jqget '.data.id')"
+req PUT "/master/categories/$CAT_ID" "$BAGAS" '{"nama":"Kategori Uji E2E Revisi","prefiks_kode":"UJI","umur_ekonomis_tahun":6}'
+check_eq "PERBAIKAN (c): PUT master kategori → 200" "200" "$CODE"
+req POST /master/rooms "$BAGAS" "{\"lantai_id\":$FLOOR_ID,\"kode\":\"r-uji-e2e\",\"nama\":\"Ruang Uji E2E\",\"unit_id\":2}"
+check_eq "tambah ruangan kosong → 201" "201" "$CODE"
+ROOM_BARU="$(jqget '.data.id')"
+ROOM_RAPAT_ID="$(printf '%s' "$BODY" | jq -r '.data.id // empty')"
+req GET /master "$BAGAS"
+ROOM_RAPAT_ID="$(jqget '.data.ruangan[] | select(.kode=="r-rapat") | .id')"
+req DELETE "/master/rooms/$ROOM_RAPAT_ID" "$BAGAS"
+check_eq "hapus ruangan BERISI barang → 422 berpengaman" "422" "$CODE"
+req DELETE "/master/rooms/$ROOM_BARU" "$BAGAS"
+check_eq "hapus ruangan kosong → 200" "200" "$CODE"
+req POST /master/categories "$SARI" '{"nama":"X","prefiks_kode":"XX","umur_ekonomis_tahun":1}'
+check_eq "Admin Unit menulis data master → 403" "403" "$CODE"
+req GET /floorplan "$BAGAS"
+check_contains "denah menyusun lokasi nyata (gudang-pusat)" "$BODY" "gudang-pusat"
+req GET /documents "$BAGAS"
+DOK_N="$(jqget '.data | length')"
+if [ "${DOK_N:-0}" -ge 4 ] 2>/dev/null; then ok "registry dokumen menyusun dokumen terbit (BAST/BA/BAO/laporan = $DOK_N)"; else fail "registry dokumen menyusun dokumen terbit — aktual [$DOK_N]"; fi
+req GET "/logs?limit=5" "$BAGAS"
+check_eq "log aktivitas dapat dibaca (fondasi audit trail)" "200" "$CODE"
+
+# =============================================================================
+echo
+echo "==================================================================="
+TOTAL=$((PASS+FAIL))
+echo "REGRESI GABUNGAN InvenTrack: $PASS/$TOTAL pemeriksaan lulus, $FAIL gagal."
+if [ "$FAIL" -gt 0 ]; then
+  echo "Pemeriksaan yang gagal:$GAGAL_LIST"
+  echo "Petunjuk debug: jalankan ulang dengan KEEP=1 agar folder sementara (termasuk log server uji) tidak dihapus."
+  exit 1
+fi
+echo "SEMUA PEMERIKSAAN LULUS."
+exit 0
