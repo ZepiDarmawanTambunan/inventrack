@@ -48,7 +48,7 @@ inventrack/
 │   └── migrations/  # berkas migrasi .sql berversi (satu-satunya sumber skema)
 ├── web/         # Next.js + zustand, port 3000
 ├── scripts/
-│   └── e2e.sh   # regresi gabungan M1–M4 terhadap inventrack_test (146 cek)
+│   └── e2e.sh   # regresi gabungan M1–M5 + Paket Dinamis (205 cek)
 ├── docker-compose.yml
 ├── Makefile     # make migrate | seed | run-api | run-web | test
 ├── PANDUAN.md       # panduan menjalankan (lokal, Docker, HP, backup, migrasi baru)
@@ -93,10 +93,11 @@ Nilai env Compose dibaca dari `.env` di akar repo lewat interpolasi
 `${VAR:-default}` di `docker-compose.yml` — jangan lagi mengedit nilai
 inline di berkas compose. Urutan start API: migrasi otomatis → seed
 idempoten (flag `-seed`) → server. Langkah lengkap & catatan VPS/HP:
-**PANDUAN.md §3–§4**. Kejujuran status: paket ini divalidasi statis
-(YAML + simulasi interpolasi + konsistensi env) — VM pengembangan
-tidak memiliki Docker sehingga `docker compose up` belum dijalankan
-di sini (lihat PENJELASAN_KODE.md §14.3).
+**PANDUAN.md §3–§4**. Status: paket ini SUDAH dijalankan & dibuktikan
+dari kode terbaru lewat Podman di VM pengembangan (daemon Docker
+murni tidak tersedia di sana) — health, login, dashboard kanonik,
+dan perilaku dinamis dari dalam container (PENJELASAN_KODE.md
+§15–§16).
 
 ## Akun Contoh (Seed)
 
@@ -139,10 +140,11 @@ curl http://localhost:8080/api/v1/health
 curl -X POST http://localhost:8080/api/v1/auth/login \
   -d '{"email":"bagas@inventrack.local","kata_sandi":"inventrack123"}'
 cd backend && go test ./...   # termasuk tes nilai buku kanonik
-go run ./cmd/migrate version  # versi skema saat ini (terakhir: 4)
+go run ./cmd/migrate version  # versi skema saat ini (terakhir: 5)
 
-# Regresi gabungan penuh M1–M4 (database uji inventrack_test,
-# dikembalikan ke seed murni sesudahnya — 146 pemeriksaan):
+# Regresi gabungan penuh M1–M5 + Paket Dinamis (database uji
+# inventrack_test, dikembalikan ke seed murni sesudahnya —
+# 205 pemeriksaan):
 bash scripts/e2e.sh
 ```
 
@@ -163,11 +165,15 @@ Endpoint M3: `GET /approvals?status=&jenis=`, `GET /approvals/{id}`,
 `POST|GET /disposals`, `GET /disposals/{id}/print` (BA Penghapusan),
 `GET /vendors`, `POST|GET /maintenance`,
 `POST /maintenance/{id}/close`, `GET /maintenance/warranty`
-(garansi habis/90/30/7 hari), `GET /maintenance/costs`.
-Aturan jenjang: penghapusan selalu 2 jenjang (Pimpinan → Super Admin);
-mutasi 2 jenjang bila total nilai buku ≥ Rp25.000.000; peminjaman
-1 jenjang — kini juga berjalan lewat mesin pengajuan generik yang sama
-(peminjaman yang dibuat punya `pengajuan_id`).
+(pengelompokan garansi dari pengaturan `garansi.ambang_hari`,
+bawaan 90/30/7 hari), `GET /maintenance/costs`.
+Aturan jenjang kini PENGATURAN (lihat Endpoint Paket Dinamis):
+penghapusan bawaan 2 jenjang; mutasi bertambah 1 jenjang bila total
+nilai buku ≥ ambang (bawaan Rp25.000.000); peminjaman bawaan 1 jenjang
+— semua berjalan lewat mesin pengajuan generik yang sama (peminjaman
+yang dibuat punya `pengajuan_id`). Rencana jenjang adalah SNAPSHOT di
+baris pengajuan: perubahan pengaturan hanya berlaku untuk pengajuan
+baru.
 
 Endpoint M4: `POST|GET /opname`, `GET /opname/{id}`,
 `POST /opname/{id}/mark`, `POST /opname/{id}/finalize`,
@@ -181,5 +187,19 @@ satunya modul tulis Auditor, termasuk unggah bukti `ref_tipe=opname`),
 `POST|PUT|DELETE /master/{categories|units|vendors|stocks|buildings|floors|rooms|warehouses|zones}`
 (hapus berpengaman → 403/422 beralasan bila masih dipakai),
 `GET|POST /users`, `PUT /users/{id}` (khusus Super Admin).
+
+Endpoint Paket Dinamis (skema v5): `GET /settings` (Super Admin,
+Admin Inventaris, Pimpinan — mengembalikan definisi lengkap dari
+registri + nilai efektif + nilai bawaan + placeholder sah),
+`PUT /settings` (HANYA Super Admin; body objek datar
+`{"kunci": "nilai"}`; nilai tak sah/kunci asing → 422; setiap
+perubahan tercatat sebagai log `SETTINGS_UPDATE` berisi lama → baru).
+Kunci: `approval.threshold_nilai_tinggi` (bawaan 25000000),
+`approval.jenjang_peminjaman|mutasi|penghapusan` (1/1/2, rentang
+1–3), `org.nama|kop_teks|alamat|telepon|email` (kop semua dokumen
+cetak), `notif.template_persetujuan_menunggu|peminjaman_terlambat|stok_menipis|garansi_mendekati`
+(placeholder tak dikenal ditolak saat simpan),
+`garansi.ambang_hari` (bawaan "90,30,7"). Desain lengkap:
+PENJELASAN_KODE.md bab 16.
 Catatan migrasi: komentar di berkas `.sql` migrasi **tidak boleh
 mengandung titik koma** — runner memisah pernyataan pada `;`.

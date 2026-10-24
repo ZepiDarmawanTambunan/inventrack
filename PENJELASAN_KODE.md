@@ -1197,3 +1197,215 @@ Regresi gabungan: **168/168 pemeriksaan lulus** (146 lama + 22 baru di
 S17), `go build`/`go vet`/`gofmt`/`go test` bersih, `next build`
 bersih. Perbaikan diverifikasi hidup satu per satu terhadap build
 baru (bukan hanya lewat regresi).
+
+## 16. Paket Dinamis — Pengaturan yang Dapat Diubah Super Admin
+
+Putaran ini memindahkan nilai-nilai yang sebelumnya menempel sebagai
+konstanta di kode menjadi **pengaturan** yang diubah dari halaman
+`/pengaturan`. Syarat mutlaknya: **perilaku bawaan tidak berubah** —
+semua nilai default sama persis dengan konstanta lama, dan regresi
+168 pemeriksaan hijau pada default sebelum satu pun pemeriksaan baru
+ditulis.
+
+### 16.1 Desain: registri di kode + baris DB yang malas (lazy)
+
+Pengaturan disimpan sebagai pasangan kunci–nilai di tabel `settings`
+(migrasi `000005_dinamis_pengaturan`): `setting_key` unik,
+`setting_value` (teks), `value_type`, `description`, `updated_by`,
+`updated_at`. Tetapi tabel ini **hanya berisi kunci yang sudah pernah
+diubah** — tidak ada baris untuk nilai yang masih bawaan. Sumber
+kebenaran untuk "kunci apa saja yang sah, tipe, batas, dan nilai
+bawaannya" adalah **registri di kode** (`RegistriPengaturan` di
+`service/settings_service.go`), dan pembacaan efektif berjalan:
+baris DB bila ada → bawaan registri bila belum. Pola yang sama dengan
+`notification_settings` di M4.
+
+Kenapa bukan "semua baris di-seed ke DB"? (1) Menambah kunci baru
+cukup menambah satu entri registri — tanpa migrasi data. (2) Nilai
+bawaan yang berubah di rilis berikutnya otomatis berlaku bagi
+instalasi yang belum pernah mengubah kunci itu. (3) Registri adalah
+satu-satunya tempat validasi dirumuskan, jadi API, halaman web, dan
+uji membaca definisi yang sama (API mengirim definisi lengkap —
+termasuk placeholder sah — ke frontend).
+
+### 16.2 Keputusan: profil organisasi di settings, bukan kolom baru
+
+Kop dokumen butuh nama tampilan, baris kop, alamat, telepon, email.
+Tabel `organizations` yang ada memodelkan **struktur** (induk bagi
+unit kerja), sedangkan kop adalah **profil tampilan dokumen**. Maka
+profil disimpan sebagai kunci `org.*` di tabel settings — satu
+mekanisme untuk semua pengaturan: satu jalur validasi, satu jalur
+pencatatan log, satu layar. Kolom baru di `organizations` berarti
+menulis ulang seluruh rantai itu hanya untuk lima teks.
+
+### 16.3 Daftar kunci & nilai bawaan
+
+| Kunci | Tipe | Bawaan | Menggerakkan |
+|---|---|---|---|
+| `approval.threshold_nilai_tinggi` | angka (Rp) | `25000000` | jenjang tambahan mutasi |
+| `approval.jenjang_peminjaman` | jenjang 1–3 | `1` | rencana jenjang peminjaman baru |
+| `approval.jenjang_mutasi` | jenjang 1–3 | `1` | rencana jenjang mutasi baru (+1 bila ≥ ambang, maks 3) |
+| `approval.jenjang_penghapusan` | jenjang 1–3 | `2` | rencana jenjang penghapusan baru |
+| `org.nama` | teks | `PT Nusantara Karya` | kop semua dokumen cetak |
+| `org.kop_teks` | teks | *(kosong)* | baris di bawah nama pada kop |
+| `org.alamat` / `org.telepon` / `org.email` | teks/email | *(kosong)* | baris kontak pada kop |
+| `notif.template_persetujuan_menunggu` | template | lihat §16.6 | isi outbox persetujuan |
+| `notif.template_peminjaman_terlambat` | template | lihat §16.6 | isi outbox keterlambatan |
+| `notif.template_stok_menipis` | template | lihat §16.6 | isi outbox stok menipis |
+| `notif.template_garansi_mendekati` | template | lihat §16.6 | isi outbox garansi |
+| `garansi.ambang_hari` | daftar hari | `90,30,7` | kelompok pengingat garansi |
+
+Validasi saat simpan (satu nilai buruk membatalkan SELURUH simpanan —
+tidak ada simpan sebagian): angka 0 s.d. batas registri; jenjang 1–3;
+daftar hari: 1–5 nilai, masing-masing 1–365, tanpa duplikat, dan
+**dinormalkan terurut menurun** sebelum disimpan; email non-kosong
+wajib mengandung `@`; template tunduk pada aturan §16.6. Kunci tak
+dikenal → 422, sama seperti nilai tak sah.
+
+### 16.4 Mesin persetujuan membaca pengaturan + snapshot rencana
+
+`ApprovalEngine` kini memegang `SettingsService`. Saat pengajuan
+DIBUAT, aturan efektif dibaca sekali (`AturanJenjang()`) dan jumlah
+jenjang dihitung oleh `TahapanDenganAturan(jenis, nilai, aturan)`,
+lalu hasilnya **disimpan di baris pengajuan** (`jenjang_total`) —
+persis arsitektur lama. `Putuskan` sejak M3 memang selalu membaca
+`jenjang_total` dari baris, bukan menghitung ulang; jadi snapshot
+bukan fitur tambahan melainkan konsekuensi alami: mengubah pengaturan
+hanya memengaruhi pengajuan yang dibuat sesudahnya. Dibuktikan di
+regresi S18 dua kali: mutasi yang sama berpindah 1 → 2 jenjang setelah
+ambang diturunkan (pengajuan lamanya tetap 1), dan penghapusan
+2 → 3 jenjang untuk usulan baru (yang lama tetap 2).
+
+Konstanta lama `AmbangNilaiTinggi = 25_000_000` dipertahankan sebagai
+nilai bawaan registri + cadangan bila service pengaturan belum
+terpasang (pola nil-safe yang sama di semua konsumen: `Settings`
+boleh `nil`, perilaku kembali ke bawaan).
+
+### 16.5 Aturan aman jenjang terakhir
+
+Dulu peran tiap jenjang dirumuskan per jenis secara terpisah. Kini
+satu fungsi, `peranJenjangUntuk(jenis, jenjang, total)`, dipakai baik
+saat pengajuan dibuat maupun saat diputuskan (keduanya harus selalu
+sepakat): jenjang 1 = Pimpinan; jenjang 2 (bila total 3) = Pimpinan;
+**jenjang terakhir = Super Admin bila total > 1 — atau selalu, untuk
+Penghapusan**. Artinya penghapusan tetap mustahil tuntas tanpa Super
+Admin bahkan bila jenjangnya disetel 1: keputusan yang disengaja,
+karena penghapusan adalah tindakan tak dapat ditarik. Bila suatu saat
+ingin dilonggarkan, ubahnya di satu fungsi ini + dokumentasikan.
+Pemisahan tugas (pengusul ≠ pemutus di SEMUA jenjang, dan satu orang
+≠ dua jenjang) tidak berubah dan berlaku di atas aturan peran ini.
+
+### 16.6 Template notifikasi: ketat saat simpan, toleran saat render
+
+Empat template (satu per pemicu utama) memakai placeholder `{nama}`.
+Aturan yang dipilih: **placeholder tak dikenal DITOLAK saat simpan**
+(422) — kesalahan ketik tertangkap sebelum berdampak, bukan sesudah
+notifikasi terkirim. Daftar placeholder sah per template dikirim API
+ke halaman web sehingga pengguna melihatnya sebelum mengetik;
+placeholder umum: `{barang} {kode} {jumlah} {tanggal} {unit}`, plus
+khusus per pemicu (`{judul} {nomor} {pemohon} {jenjang} {total}`,
+`{peminjam}`, `{minimum} {satuan}`, `{kelompok} {sisa}`).
+
+Saat render, `RenderTemplate` mengganti placeholder yang dikenal dari
+peta konteks peristiwa dan **membiarkan yang tak dikenal apa adanya**
+— render tidak pernah gagal di tengah pembuatan notifikasi; keketatan
+sudah ditegakkan di gerbang simpan. Keempat template bawaan dirumuskan
+agar hasil rendernya **persis sama** dengan teks notifikasi lama yang
+dulu ditulis `fmt.Sprintf` di kode; ini dikunci uji unit (render
+bawaan == teks lama untuk keempat pemicu). Bila service pengaturan
+belum terpasang atau template kosong, `NotifService` jatuh kembali ke
+teks lama tersebut.
+
+### 16.7 Kop dokumen dari profil organisasi
+
+Semua halaman cetak — BAST, BA Mutasi, BA Penghapusan, BA Opname,
+KIB, DBR, Semesteran, Penyusutan — kini membuka dengan blok kop yang
+sama (`kopHTML()` di handler pengaturan): nama organisasi besar di
+tengah, baris `org.kop_teks` bila terisi, satu baris kontak dari
+bagian alamat/telepon/email yang terisi saja, garis bawah ganda.
+Baris kontak yang kosong tidak menyisakan pemisah yatim. Fallback
+aman: `org.nama` kosong → "PT Nusantara Karya". Nama lama yang dulu
+tertulis tetap di lima tempat cetak kini tinggal satu sumber.
+
+### 16.8 Ambang garansi dinamis
+
+`PengingatGaransi` membaca `garansi.ambang_hari` lewat
+`AmbangGaransi()`: barang tampil bila sisa garansi ≤ ambang terbesar,
+dan kelompoknya adalah ambang terkecil yang masih ≥ sisa hari
+("Habis" bila sudah lewat). Pada bawaan `90,30,7` hasilnya identik
+dengan pengelompokan lama `7/30/90 hari` yang dulu hardcoded —
+dibuktikan regresi S18: ambang `30,7` menghilangkan kelompok 90 hari,
+ambang tunggal `365` memindahkan pengingat jauh ke kelompok 365 hari.
+Nilai rusak di DB (tak terbayangkan lewat API) jatuh kembali ke
+bawaan, bukan mengosongkan pengingat.
+
+### 16.9 Hak akses & pencatatan
+
+`GET /settings` boleh dibaca **Super Admin, Admin Inventaris, dan
+Pimpinan** — peran pengelola yang pekerjaannya bersinggungan dengan
+aturan ini; peran lain 403 dan halaman web menampilkan penjelasan,
+bukan formulir rusak. `PUT /settings` **hanya Super Admin** (peran
+lain 403, ditegakkan middleware `RequireRoles`, bukan sekadar tombol
+yang disembunyikan). Setiap kunci yang berubah dicatat satu baris log
+aktivitas `SETTINGS_UPDATE` berisi `kunci: nilai lama → nilai baru` —
+jejak auditnya dibaca di halaman Log Aktivitas seperti perubahan lain.
+
+### 16.10 Cara menambah kunci baru
+
+1. Tambah satu entri di `RegistriPengaturan` (kunci, kelompok, tipe,
+   bawaan, keterangan, batas/placeholder bila relevan).
+2. Tambah getter bertipe di `SettingsService` (pola `AturanJenjang`,
+   `ProfilOrganisasi`, `AmbangGaransi`) yang nil-safe.
+3. Pakai getter itu di konsumennya — jangan membaca tabel langsung.
+4. Halaman `/pengaturan` menampilkannya otomatis (dikelompokkan dari
+   respons API); tambahkan pemeriksaan di `scripts/e2e.sh` bila kunci
+   itu menggerakkan perilaku.
+
+### 16.11 Perbaikan pendamping: penanda urutan bukti (flake detik)
+
+Di luar scope dinamis, putaran ini menutup satu kerlip (flaky) lama
+yang muncul saat regresi dijalankan beruntun: gerbang foto segar
+peminjaman membandingkan cap waktu **teks presisi detik**, sehingga
+pengajuan siklus kedua yang dibuat pada detik yang sama dengan
+unggahan foto siklus pertama dapat meloloskan bukti basi (satu run
+S17 gagal 200-vs-422, run berikutnya hijau). Perbaikannya bukan
+mengendurkan uji, melainkan memperkuat gerbangnya: checkout &
+pengembalian kini juga menuntut **ID bukti lebih besar dari ID bukti
+yang sudah dikonsumsi peminjaman lain atas barang yang sama**
+(`LoanRepo.MaxBuktiKonsumsi`) — untuk pengembalian, juga lebih besar
+dari bukti keluar peminjaman itu sendiri. ID naik monoton mengikuti
+urutan unggah sebenarnya, kebal presisi cap waktu. Sesudah perbaikan,
+regresi hijau dua kali beruntun.
+
+### 16.12 Hasil verifikasi putaran
+
+- Regresi gabungan `scripts/e2e.sh`: **205/205 pemeriksaan lulus,
+  dua kali beruntun** (168 lama pada nilai bawaan + 37 baru: versi
+  skema 5 menggantikan pemeriksaan versi 4, dan 36 pemeriksaan S18 —
+  hak akses 403/422, snapshot jenjang ambang & penghapusan, kop
+  dinamis di BAST & KIB, dua template ter-render di outbox,
+  pengelompokan garansi berubah, pemulihan bawaan, log
+  `SETTINGS_UPDATE`).
+- Uji unit baru `settings_service_test.go`: validasi tiap tipe
+  (termasuk normalisasi daftar hari), render template bawaan identik
+  teks lama, placeholder asing ditolak saat simpan & dibiarkan saat
+  render, aturan jenjang kustom + aturan aman penghapusan 1 jenjang.
+  `go build`/`go vet`/`gofmt`/`go test` bersih; `next build` bersih
+  (route `/pengaturan` terdaftar).
+- Siklus migrasi di DB dev: naik ke versi 5 → turun ke 4 → naik ke 5,
+  bersih. DB dev berakhir pada seed murni (16 aset, nilai perolehan
+  Rp258.950.000, nilai buku Rp115.343.750) di skema 5.
+- **Compose dari kode terbaru** (jalur Podman yang sama dengan §15,
+  deviasi sandbox hanya di salinan uji luar repo): MySQL container
+  sehat → API container bermigrasi ke skema 5 + seed → `GET
+  /api/v1/health` 200 → login Super Admin → dashboard kanonik
+  (16 aset / Rp258.950.000 / Rp115.343.750) → **perilaku dinamis dari
+  dalam container**: ambang diturunkan ke Rp1.000 lewat API, mutasi
+  baru yang dibuat sesudahnya berencana 2 jenjang → web container
+  menjawab 200. Sesudahnya `down -v`, salinan uji dihapus, MySQL
+  native dipulihkan dan diverifikasi. Catatan jujur: podman-compose
+  di VM ini sesekali menciptakan ulang container dengan ID yatim
+  ("dependency graph … not found") sehingga urutan naiknya perlu
+  dibantu `podman start` manual setelah MySQL sehat — kelemahan
+  perkakas sandbox, bukan compose file repo (di Docker asli,
+  `depends_on: service_healthy` dihormati penuh).

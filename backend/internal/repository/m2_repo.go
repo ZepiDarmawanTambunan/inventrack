@@ -324,6 +324,27 @@ func (r *LoanRepo) FindActiveByItem(itemID int64) (*models.Loan, error) {
 	return &l, err
 }
 
+// MaxBuktiKonsumsi mengembalikan ID bukti terbesar yang sudah dikonsumsi
+// peminjaman LAIN atas barang yang sama — kolom "checkout" untuk bukti
+// keluar, "return" untuk bukti masuk (0 bila belum ada). Inilah penanda
+// urutan anti bukti-basi yang kebal presisi detik/menit pada cap waktu
+// teks: ID bukti naik monoton mengikuti urutan unggah yang sebenarnya,
+// jadi bukti siklus lama selalu kalah dari penanda ini.
+func (r *LoanRepo) MaxBuktiKonsumsi(itemID, excludeLoanID int64, kolom string) (int64, error) {
+	namaKolom := "checkout_evidence_id"
+	if kolom == "return" {
+		namaKolom = "return_evidence_id"
+	}
+	var terbesar int64
+	row := r.DB.Model(&models.Loan{}).
+		Where("item_id = ? AND id <> ?", itemID, excludeLoanID).
+		Select("COALESCE(MAX(" + namaKolom + "), 0)").Row()
+	if err := row.Scan(&terbesar); err != nil {
+		return 0, err
+	}
+	return terbesar, nil
+}
+
 // List mengembalikan semua peminjaman, terbaru lebih dulu.
 func (r *LoanRepo) List() ([]models.Loan, error) {
 	out := []models.Loan{}

@@ -30,6 +30,10 @@ type M3Service struct {
 	Logs        *repository.LogRepo
 	ItemSvc     *ItemService
 	Engine      *ApprovalEngine
+	// Settings (Paket Dinamis, opsional): ambang hari pengingat
+	// garansi dibaca dari pengaturan "garansi.ambang_hari".
+	// Nil → bawaan 90,30,7 (perilaku sebelum Paket Dinamis).
+	Settings *SettingsService
 }
 
 func (s *M3Service) log(actor *util.Claims, action, entity, entityID, desc string) {
@@ -402,7 +406,8 @@ type CreateDisposalInput struct {
 }
 
 // UsulkanPenghapusan membuat usulan penghapusan + pengajuan generiknya
-// (selalu dua jenjang). Gerbang awal: foto kondisi terakhir barang
+// (jumlah jenjang dari pengaturan approval.jenjang_penghapusan). Gerbang
+// awal: foto kondisi terakhir barang
 // (kind foto_kondisi_terakhir untuk aset ini) WAJIB sudah diunggah.
 func (s *M3Service) UsulkanPenghapusan(actor *util.Claims, in CreateDisposalInput) (*models.Disposal, error) {
 	if !DaftarAlasanPenghapusan[in.Reason] {
@@ -656,12 +661,20 @@ func (s *M3Service) DaftarTiket(status string) ([]models.MaintenanceTicket, erro
 }
 
 // PengingatGaransi menyusun daftar aset yang garansinya sudah habis atau
-// mendekati habis dalam 90 hari, dikelompokkan Habis / 7 / 30 / 90 hari
-// dari tanggal akhir garansi (kolom warranty_until pada aset).
+// mendekati habis, dikelompokkan Habis / per ambang hari dari tanggal
+// akhir garansi (kolom warranty_until pada aset). Daftar ambang dibaca
+// dari pengaturan "garansi.ambang_hari" (bawaan 90,30,7): aset tampil
+// bila sisa harinya ≤ ambang terbesar, dan kelompoknya adalah ambang
+// TERKECIL yang masih ≥ sisa hari — pada bawaan, persis perilaku lama
+// (kelompok "90 hari" / "30 hari" / "7 hari" / "Habis").
 func (s *M3Service) PengingatGaransi() ([]models.WarrantyAlert, error) {
 	items, err := s.Items.List(repository.ItemFilter{})
 	if err != nil {
 		return nil, err
+	}
+	ambang := []int{90, 30, 7}
+	if s.Settings != nil {
+		ambang = s.Settings.AmbangGaransi()
 	}
 	out := []models.WarrantyAlert{}
 	today := time.Now().Truncate(24 * time.Hour)
@@ -674,17 +687,21 @@ func (s *M3Service) PengingatGaransi() ([]models.WarrantyAlert, error) {
 			continue
 		}
 		days := int(until.Sub(today).Hours() / 24)
-		if days > 90 {
+		if days > ambang[0] {
 			continue
 		}
-		bucket := "90 hari"
+		bucket := fmt.Sprintf("%d hari", ambang[0])
 		switch {
 		case days < 0:
 			bucket = "Habis"
-		case days <= 7:
-			bucket = "7 hari"
-		case days <= 30:
-			bucket = "30 hari"
+		default:
+			// ambang tersusun menurun: kelompok = ambang terkecil
+			// yang masih menampung sisa hari.
+			for _, t := range ambang {
+				if days <= t {
+					bucket = fmt.Sprintf("%d hari", t)
+				}
+			}
 		}
 		out = append(out, models.WarrantyAlert{
 			ItemID: it.ID, ItemCode: it.Code, ItemName: it.Name,

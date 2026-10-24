@@ -270,7 +270,7 @@ func (h *Handler) PrintBast(c *gin.Context) {
 <title>%s</title><style>body{font-family:Georgia,serif;max-width:720px;margin:40px auto;color:#222}
 h1{font-size:20px;text-align:center}table{width:100%%;border-collapse:collapse;margin:16px 0}
 td{border:1px solid #999;padding:8px}.ttd{display:flex;justify-content:space-between;margin-top:56px}</style></head>
-<body><h1>BERITA ACARA SERAH TERIMA BARANG</h1><p style="text-align:center">Nomor: %s</p>
+<body>%s<h1>BERITA ACARA SERAH TERIMA BARANG</h1><p style="text-align:center">Nomor: %s</p>
 <table><tr><td>Barang</td><td>%s — %s</td></tr><tr><td>Jenis</td><td>%s</td></tr>
 <tr><td>Yang Menyerahkan</td><td>%s</td></tr><tr><td>Yang Menerima</td><td>%s</td></tr>
 <tr><td>Tanggal</td><td>%s</td></tr><tr><td>Catatan</td><td>%s</td></tr></table>
@@ -278,7 +278,8 @@ td{border:1px solid #999;padding:8px}.ttd{display:flex;justify-content:space-bet
 terlampir sebagai bukti digital pada sistem InvenTrack (watermark: %s).</p>
 <div class="ttd"><div>Yang Menyerahkan,<br><br><br>( %s )</div>
 <div>Yang Menerima,<br><br><br>( %s )</div></div></body></html>`,
-		html.EscapeString(b.BastNo), html.EscapeString(b.BastNo),
+		html.EscapeString(b.BastNo), h.kopHTML(),
+		html.EscapeString(b.BastNo),
 		html.EscapeString(b.ItemCode), html.EscapeString(namaBarang),
 		html.EscapeString(b.Kind), html.EscapeString(b.FromParty),
 		html.EscapeString(b.ToParty), html.EscapeString(b.BastDate),

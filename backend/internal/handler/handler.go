@@ -37,6 +37,8 @@ type Handler struct {
 	M4     *service.M4Service
 	Master *service.MasterService
 	Notif  *service.NotifService
+	// Paket Dinamis — pengaturan yang dapat diubah Super Admin.
+	Settings *service.SettingsService
 }
 
 // Health: pemeriksaan sederhana bahwa server hidup.

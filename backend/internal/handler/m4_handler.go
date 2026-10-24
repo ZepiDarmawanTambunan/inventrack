@@ -135,7 +135,7 @@ func (h *Handler) PrintOpnameBA(c *gin.Context) {
 <title>%s</title><style>body{font-family:Georgia,serif;max-width:820px;margin:40px auto;color:#222}
 h1{font-size:20px;text-align:center}table{width:100%%;border-collapse:collapse;margin:16px 0}
 td,th{border:1px solid #999;padding:7px;text-align:left;font-size:13px}.ttd{display:flex;justify-content:space-between;margin-top:56px}</style></head>
-<body><h1>BERITA ACARA STOCK OPNAME</h1><p style="text-align:center">Nomor: %s (Sesi %s)</p>
+<body>%s<h1>BERITA ACARA STOCK OPNAME</h1><p style="text-align:center">Nomor: %s (Sesi %s)</p>
 <p>Pada tanggal %s telah dilaksanakan stock opname <b>%s</b> dipimpin oleh %s dan
 difinalisasi oleh %s pada %s. Hasil: %d barang diperiksa, %d ditemukan, %d tidak ditemukan,
 %d selisih kondisi. Selisih ditindaklanjuti sebagai usulan penghapusan melalui
@@ -143,7 +143,7 @@ persetujuan berjenjang pada sistem InvenTrack.</p>
 <table><tr><th>No</th><th>Kode</th><th>Nama Barang</th><th>Lokasi Tercatat</th><th>Hasil Periksa</th><th>Diperiksa Oleh</th></tr>%s</table>
 <div class="ttd"><div>Pemimpin Opname (Auditor),<br><br><br>( %s )</div>
 <div>Mengetahui, Admin Inventaris<br><br><br>( ______________________ )</div></div></body></html>`,
-		html.EscapeString(sess.BANo), html.EscapeString(sess.BANo), html.EscapeString(sess.OpnameNo),
+		html.EscapeString(sess.BANo), h.kopHTML(), html.EscapeString(sess.BANo), html.EscapeString(sess.OpnameNo),
 		html.EscapeString(sess.AuditDate), html.EscapeString(sess.Title),
 		html.EscapeString(sess.LeaderName), html.EscapeString(sess.FinalizedBy), html.EscapeString(sess.FinalizedAt),
 		sess.Stats.Total, sess.Stats.Found, sess.Stats.NotFound, sess.Stats.ConditionDiff,
@@ -202,11 +202,15 @@ td,th{border:1px solid #999;padding:6px 8px;text-align:left;font-size:12.5px}
 .r{text-align:right}.meta{text-align:center;color:#444}
 @media print{.noprint{display:none}}`
 
-func cetakHeader(c *gin.Context, judul, nomor string) {
+// cetakHeader menulis kepala halaman cetak laporan: kop organisasi
+// dari PENGATURAN (org.* — Paket Dinamis), judul laporan, dan baris
+// meta nomor dokumen. Dulu nama organisasi menempel sebagai teks tetap
+// di sini — kini satu-satunya sumber kop adalah profil organisasi.
+func (h *Handler) cetakHeader(c *gin.Context, judul, nomor string) {
 	c.Writer.Header().Set("Content-Type", "text/html; charset=utf-8")
 	fmt.Fprintf(c.Writer, `<!doctype html><html lang="id"><head><meta charset="utf-8">
-<title>%s</title><style>%s</style></head><body><h1>%s</h1><p class="meta">PT Nusantara Karya — InvenTrack · %s</p>`,
-		html.EscapeString(judul), gayaCetak, html.EscapeString(judul), html.EscapeString(nomor))
+<title>%s</title><style>%s</style></head><body>%s<h1>%s</h1><p class="meta">InvenTrack · %s</p>`,
+		html.EscapeString(judul), gayaCetak, h.kopHTML(), html.EscapeString(judul), html.EscapeString(nomor))
 }
 
 // PrintKIB: GET /api/v1/reports/kib/print?kategori=
@@ -216,7 +220,7 @@ func (h *Handler) PrintKIB(c *gin.Context) {
 		util.Fail(c.Writer, http.StatusInternalServerError, "gagal menyusun KIB")
 		return
 	}
-	cetakHeader(c, "KARTU INVENTARIS BARANG (KIB)", "Dicetak dari data inventaris aktif")
+	h.cetakHeader(c, "KARTU INVENTARIS BARANG (KIB)", "Dicetak dari data inventaris aktif")
 	var rows strings.Builder
 	for i, it := range rep.Rows {
 		fmt.Fprintf(&rows, "<tr><td>%d</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%d</td><td>%s</td><td class=\"r\">%s</td><td class=\"r\">%s</td><td>%s</td><td>%s</td></tr>",
@@ -237,7 +241,7 @@ func (h *Handler) PrintDBR(c *gin.Context) {
 		util.Fail(c.Writer, http.StatusInternalServerError, "gagal menyusun DBR")
 		return
 	}
-	cetakHeader(c, "DAFTAR BARANG RUANGAN (DBR)", "Per ruangan beserta penanggung jawabnya")
+	h.cetakHeader(c, "DAFTAR BARANG RUANGAN (DBR)", "Per ruangan beserta penanggung jawabnya")
 	for _, room := range rep {
 		var rows strings.Builder
 		for i, it := range room.Items {
@@ -262,7 +266,7 @@ func (h *Handler) PrintSemester(c *gin.Context) {
 		util.Fail(c.Writer, http.StatusInternalServerError, "gagal menyusun laporan semesteran")
 		return
 	}
-	cetakHeader(c, "LAPORAN REKAP SEMESTERAN", rep.PeriodLabel)
+	h.cetakHeader(c, "LAPORAN REKAP SEMESTERAN", rep.PeriodLabel)
 	var cats strings.Builder
 	for _, cat := range rep.ByCategory {
 		fmt.Fprintf(&cats, "<tr><td>%s</td><td class=\"r\">%d</td><td class=\"r\">%s</td><td class=\"r\">%s</td></tr>",
@@ -287,7 +291,7 @@ func (h *Handler) PrintPenyusutan(c *gin.Context) {
 		util.Fail(c.Writer, http.StatusInternalServerError, "gagal menyusun rincian penyusutan")
 		return
 	}
-	cetakHeader(c, "RINCIAN PENYUSUTAN PER BARANG", "Metode garis lurus")
+	h.cetakHeader(c, "RINCIAN PENYUSUTAN PER BARANG", "Metode garis lurus")
 	var body strings.Builder
 	var totAcq, totAcc, totBook int64
 	for i, r := range rows {

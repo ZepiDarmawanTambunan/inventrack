@@ -590,5 +590,30 @@ export const apiM4 = {
     request<UserAdmin>(`/users/${id}`, token, { method: "PUT", body: JSON.stringify(payload) }),
 };
 
+// ---- Paket Dinamis: pengaturan yang dapat diubah Super Admin ----
+
+export interface SettingItem {
+  kunci: string;
+  nilai: string;
+  nilai_bawaan: string;
+  tipe: string; // angka | jenjang | teks | email | daftar_hari | template
+  kelompok: string; // Persetujuan | Organisasi | Notifikasi | Garansi
+  keterangan: string;
+  placeholder?: string[];
+  diubah_oleh?: string;
+  diubah_pada?: string;
+}
+
+export interface UpdateSettingsResult {
+  pengaturan: SettingItem[];
+  berubah: string[];
+}
+
+export const apiSettings = {
+  list: (token: string) => request<SettingItem[]>("/settings", token),
+  update: (token: string, payload: Record<string, string>) =>
+    request<UpdateSettingsResult>("/settings", token, { method: "PUT", body: JSON.stringify(payload) }),
+};
+
 // Format Rupiah untuk tampilan.
 export const rp = (n: number) => "Rp " + n.toLocaleString("id-ID");

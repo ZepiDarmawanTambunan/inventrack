@@ -104,7 +104,7 @@ reset_db() {
 
 echo "Reset database uji ke seed murni…"
 reset_db
-check_eq "skema database uji di versi terakhir (4)" "4" "$(schema_version)"
+check_eq "skema database uji di versi terakhir (5)" "5" "$(schema_version)"
 
 PORT="$TEST_PORT" JWT_SECRET="$JWT_SECRET_E2E" UPLOAD_DIR="$UPLOADS" \
   CORS_ORIGIN="http://localhost:3000" SEED=false \
@@ -652,6 +652,118 @@ USR_UJI_ID="$(printf '%s' "$BODY" | jq -r '.data[] | select(.email=="pimops-e2e@
 req PUT "/users/$USR_UJI_ID" "$SA" '{"nama":"Pimpinan Ops Uji","peran":"Pimpinan / Kepala Unit","aktif":false}'
 req GET /items "$PIMOPS"
 check_eq "token pengguna yang dinonaktifkan → 401" "401" "$CODE"
+
+# =============================================================================
+section "S18 — Pengaturan dinamis (Paket Dinamis)"
+# =============================================================================
+# Ambang, jenjang, kop dokumen, template notifikasi & ambang garansi kini
+# PENGATURAN (tabel settings + registri) — bukan lagi konstanta. S1–S17 di
+# atas hijau pada nilai BAWAAAN (bukti perilaku lama tidak berubah); seksi
+# ini membuktikan nilai yang diubah benar-benar menggerakkan sistem, dan
+# di akhir semua pengaturan dikembalikan ke bawaan.
+req GET /settings "$SA"
+check_eq "GET /settings oleh Super Admin → 200" "200" "$CODE"
+check_eq "ambang bawaan dari registri sebelum ada baris DB" "25000000" "$(jqget '.data[] | select(.kunci=="approval.threshold_nilai_tinggi") | .nilai')"
+req GET /settings "$RIZKY"
+check_eq "GET /settings oleh Pegawai (di luar peran baca) → 403" "403" "$CODE"
+req GET /settings "$DEWI"
+check_eq "GET /settings oleh Pimpinan (peran baca) → 200" "200" "$CODE"
+req PUT /settings "$BAGAS" '{"approval.jenjang_peminjaman":"2"}'
+check_eq "PUT /settings oleh Admin Inventaris → 403 (hanya Super Admin)" "403" "$CODE"
+req PUT /settings "$SA" '{"approval.jenjang_peminjaman":"9"}'
+check_eq "jenjang di luar rentang 1–3 → 422" "422" "$CODE"
+req PUT /settings "$SA" '{"approval.threshold_nilai_tinggi":"-5"}'
+check_eq "ambang negatif → 422" "422" "$CODE"
+req PUT /settings "$SA" '{"kunci.asing":"x"}'
+check_eq "kunci tak dikenal → 422" "422" "$CODE"
+req PUT /settings "$SA" '{"notif.template_stok_menipis":"Halo {siapa} apa kabar"}'
+check_eq "placeholder tak dikenal pada template → 422" "422" "$CODE"
+
+# --- Snapshot rencana jenjang: ambang mutasi ---
+mkitem 5000000 2024; IT18A="$(jqget '.data.id')"
+req POST /mutations "$BAGAS" "{\"judul\":\"Mutasi S18 ambang bawaan\",\"lokasi_tujuan_kode\":\"r-keuangan\",\"jadwal\":\"2026-10-26\",\"item_ids\":[$IT18A]}"
+check_eq "mutasi S18 pada ambang bawaan → 201" "201" "$CODE"
+APR18A="$(jqget '.data.pengajuan_id')"
+req GET "/approvals/$APR18A" "$BAGAS"
+check_eq "ambang bawaan Rp25 jt: mutasi nilai buku < ambang = 1 jenjang" "1" "$(jqget '.data.jenjang_total')"
+req PUT /settings "$SA" '{"approval.threshold_nilai_tinggi":"1000"}'
+check_eq "PUT ambang → 200" "200" "$CODE"
+mkitem 5000000 2024; IT18B="$(jqget '.data.id')"
+req POST /mutations "$BAGAS" "{\"judul\":\"Mutasi S18 ambang rendah\",\"lokasi_tujuan_kode\":\"r-keuangan\",\"jadwal\":\"2026-10-26\",\"item_ids\":[$IT18B]}"
+APR18B="$(jqget '.data.pengajuan_id')"
+req GET "/approvals/$APR18B" "$BAGAS"
+check_eq "ambang Rp1.000: mutasi yang sama kini = 2 jenjang (dasar + ambang)" "2" "$(jqget '.data.jenjang_total')"
+req GET "/approvals/$APR18A" "$BAGAS"
+check_eq "SNAPSHOT: pengajuan lama tetap 1 jenjang setelah ambang berubah" "1" "$(jqget '.data.jenjang_total')"
+
+# --- Snapshot rencana jenjang: jenjang penghapusan ---
+mkitem 1000 2024; IT18C="$(jqget '.data.id')"; CD18C="$(jqget '.data.kode')"
+upload "$BAGAS" items "$CD18C" foto_kondisi_terakhir "$CD18C" "$TMP/foto.jpg" >/dev/null
+req POST /disposals "$BAGAS" "{\"item_id\":$IT18C,\"alasan\":\"Usang\",\"keterangan\":\"uji jenjang S18\"}"
+check_eq "usulan penghapusan S18 (jenjang bawaan) → 201" "201" "$CODE"
+APR18C="$(jqget '.data.pengajuan_id')"
+req GET "/approvals/$APR18C" "$BAGAS"
+check_eq "jenjang penghapusan bawaan = 2" "2" "$(jqget '.data.jenjang_total')"
+req PUT /settings "$SA" '{"approval.jenjang_penghapusan":"3"}'
+mkitem 1000 2024; IT18D="$(jqget '.data.id')"; CD18D="$(jqget '.data.kode')"
+upload "$BAGAS" items "$CD18D" foto_kondisi_terakhir "$CD18D" "$TMP/foto.jpg" >/dev/null
+req POST /disposals "$BAGAS" "{\"item_id\":$IT18D,\"alasan\":\"Usang\",\"keterangan\":\"uji jenjang S18 baru\"}"
+APR18D="$(jqget '.data.pengajuan_id')"
+req GET "/approvals/$APR18D" "$BAGAS"
+check_eq "jenjang penghapusan diubah ke 3: usulan BARU = 3 jenjang" "3" "$(jqget '.data.jenjang_total')"
+req GET "/approvals/$APR18C" "$BAGAS"
+check_eq "SNAPSHOT: usulan lama tetap 2 jenjang" "2" "$(jqget '.data.jenjang_total')"
+
+# --- Profil organisasi menggerakkan kop semua dokumen cetak ---
+req GET /basts "$BAGAS"
+BAST18="$(jqget '.data[0].id')"
+req GET "/basts/$BAST18/print" "$BAGAS"
+check_contains "cetak BAST memuat kop bawaan sebelum diubah" "$BODY" "PT Nusantara Karya"
+req PUT /settings "$SA" '{"org.nama":"PT Uji Dinamis Sejahtera","org.kop_teks":"Unit Pelaksana Inventaris dan Aset","org.alamat":"Jl. Pengujian No. 18","org.telepon":"0741-180018"}'
+check_eq "PUT profil organisasi → 200" "200" "$CODE"
+req GET "/basts/$BAST18/print" "$BAGAS"
+check_contains "cetak BAST memakai org.nama baru" "$BODY" "PT Uji Dinamis Sejahtera"
+check_contains "cetak BAST memuat kop_teks baru" "$BODY" "Unit Pelaksana Inventaris dan Aset"
+check_contains "cetak BAST memuat alamat baru" "$BODY" "Jl. Pengujian No. 18"
+req GET /reports/kib/print "$BAGAS"
+check_contains "cetak KIB memakai org.nama baru" "$BODY" "PT Uji Dinamis Sejahtera"
+
+# --- Template notifikasi dirender dari pengaturan ---
+req PUT /settings "$SA" '{"notif.template_persetujuan_menunggu":"DINAMIS18 {nomor} dari {pemohon} menunggu jenjang {jenjang}/{total}"}'
+mkitem 1000 2024; IT18E="$(jqget '.data.id')"; CD18E="$(jqget '.data.kode')"
+siap "$IT18E" "$CD18E"
+req POST /loans "$RIZKY" "{\"item_id\":$IT18E,\"peminjam\":\"Uji Dinamis\",\"unit_peminjam\":\"Operasional\",\"tanggal_kembali\":\"2027-01-01\",\"keperluan\":\"uji template S18\"}"
+check_eq "peminjaman pemicu template → 201" "201" "$CODE"
+req GET /notifications "$DEWI"
+check_eq "outbox persetujuan memakai template baru (DINAMIS18)" "true" "$(jqget '[.data[] | select(.jenis_peristiwa=="persetujuan_menunggu" and (.isi | contains("DINAMIS18")))] | length >= 1')"
+req PUT /settings "$SA" '{"notif.template_stok_menipis":"STOKDINAMIS {barang} sisa {jumlah} {unit} (min {minimum})"}'
+req POST /master/stocks "$BAGAS" '{"kode":"HP-S18","nama":"Stok Uji Dinamis","satuan":"rim","minimum":5,"gudang_kode":"gudang-pusat"}'
+check_eq "stok uji baru di bawah minimum → 201" "201" "$CODE"
+req POST /notifications/check "$BAGAS" '{}'
+req GET /notifications "$BAGAS"
+check_eq "outbox stok menipis memakai template baru (STOKDINAMIS)" "true" "$(jqget '[.data[] | select(.jenis_peristiwa=="stok_menipis" and (.isi | contains("STOKDINAMIS")))] | length >= 1')"
+
+# --- Ambang garansi menggerakkan pengelompokan pengingat ---
+req GET /maintenance/warranty "$BAGAS"
+check_eq "pengingat garansi bawaan memuat kelompok 90 hari (fikstur seed)" "true" "$(jqget '[.data[] | select(.kelompok=="90 hari")] | length >= 1')"
+req PUT /settings "$SA" '{"garansi.ambang_hari":"30,7"}'
+req GET /maintenance/warranty "$BAGAS"
+check_eq "ambang 30,7: kelompok 90 hari hilang" "0" "$(jqget '[.data[] | select(.kelompok=="90 hari")] | length')"
+req PUT /settings "$SA" '{"garansi.ambang_hari":"365"}'
+req GET /maintenance/warranty "$BAGAS"
+check_eq "ambang tunggal 365: pengingat jauh masuk kelompok 365 hari" "true" "$(jqget '[.data[] | select(.kelompok=="365 hari")] | length >= 1')"
+
+# --- Kembalikan SEMUA pengaturan ke bawaan + bukti log aktivitas ---
+req PUT /settings "$SA" '{"approval.threshold_nilai_tinggi":"25000000","approval.jenjang_penghapusan":"2","org.nama":"PT Nusantara Karya","org.kop_teks":"","org.alamat":"","org.telepon":"","notif.template_persetujuan_menunggu":"{judul} ({nomor}) diajukan {pemohon} — menunggu keputusan jenjang {jenjang} dari {total}.","notif.template_stok_menipis":"Stok {barang} ({kode}) tersisa {jumlah} {unit}, di bawah minimum {minimum} — perlu pengadaan.","garansi.ambang_hari":"90,30,7"}'
+check_eq "PUT kembalikan semua pengaturan ke bawaan → 200" "200" "$CODE"
+req GET /settings "$SA"
+check_eq "ambang kembali ke bawaan 25000000" "25000000" "$(jqget '.data[] | select(.kunci=="approval.threshold_nilai_tinggi") | .nilai')"
+check_eq "org.nama kembali ke bawaan" "PT Nusantara Karya" "$(jqget '.data[] | select(.kunci=="org.nama") | .nilai')"
+check_eq "ambang garansi kembali ke bawaan 90,30,7" "90,30,7" "$(jqget '.data[] | select(.kunci=="garansi.ambang_hari") | .nilai')"
+req GET /reports/kib/print "$BAGAS"
+check_contains "cetak KIB kembali memakai kop bawaan" "$BODY" "PT Nusantara Karya"
+req GET /logs "$SA"
+check_eq "perubahan pengaturan tercatat di log aktivitas (SETTINGS_UPDATE)" "true" "$(jqget '[.data[] | select(.aksi=="SETTINGS_UPDATE")] | length >= 1')"
 
 # =============================================================================
 echo

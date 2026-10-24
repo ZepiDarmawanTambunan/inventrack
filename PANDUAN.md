@@ -104,14 +104,15 @@ jadi nilainya harus alamat API yang bisa dijangkau browser (mis.
 (mis. `https://domainanda.com`). Karena nilai itu tertanam saat build
 web, ubah `.env` **sebelum** `docker compose up --build` pertama.
 
-> Status pengujian: paket Compose ini **belum pernah dijalankan dengan
-> Docker di mesin pengembangan** (VM pengembangan tidak memiliki
-> Docker). Yang sudah dilakukan: validasi sintaks YAML, simulasi
-> interpolasi `.env`, dan pemeriksaan konsistensi env antar
-> `docker-compose.yml`, `.env.example`, dan kedua Dockerfile
-> (multi-stage; API menjalankan migrate → seed → server dengan urutan
-> benar). Jalankan `docker compose up --build` pertama kali sambil
-> memantau `docker compose logs -f api` untuk memastikan.
+> Status pengujian: paket Compose ini **sudah dijalankan dan
+> dibuktikan dari kode terbaru** (termasuk Paket Dinamis, skema v5) —
+> di VM pengembangan lewat Podman + podman-compose (daemon Docker
+> murni tidak dapat berjalan di VM itu; di laptop/VPS Anda Docker
+> Compose biasa yang dipakai, tanpa penyesuaian apa pun). Bukti:
+> MySQL sehat → API bermigrasi + seed → health 200 → login → dashboard
+> kanonik (16 aset, Rp258.950.000) → perubahan pengaturan dari dalam
+> container langsung berlaku. Saat `up` pertama kali, pantau
+> `docker compose logs -f api` untuk memastikan urutan yang sama.
 
 ## 4. Mengakses dari HP (satu jaringan / Tailscale)
 
@@ -143,9 +144,10 @@ Aplikasi web responsif dan menu Scan QR memang dirancang untuk HP.
 
 ## 6. Menjalankan uji regresi gabungan (E2E)
 
-Satu skrip menjalankan ±146 pemeriksaan atas seluruh alur M1–M4
-terhadap database **uji** (`inventrack_test`) — database utama tidak
-disentuh, dan DB uji dikembalikan ke seed murni sesudahnya:
+Satu skrip menjalankan 205 pemeriksaan atas seluruh alur M1–M5 +
+Paket Dinamis terhadap database **uji** (`inventrack_test`) —
+database utama tidak disentuh, dan DB uji dikembalikan ke seed murni
+sesudahnya:
 
 ```bash
 bash scripts/e2e.sh
@@ -163,8 +165,9 @@ Skema dikelola berkas `.sql` berversi di `backend/migrations/`
 (gaya golang-migrate, versi tercatat di tabel `schema_migrations`):
 
 1. Buat pasangan berkas bernomor berikutnya, mis.
-   `000005_tambah_kolom_x.up.sql` dan `000005_tambah_kolom_x.down.sql`
-   (down = pembatalan persis dari up).
+   `000006_tambah_kolom_x.up.sql` dan `000006_tambah_kolom_x.down.sql`
+   (down = pembatalan persis dari up). Versi terakhir saat ini: 5
+   (`000005_dinamis_pengaturan` — tabel `settings`).
 2. **Jangan pernah mengedit berkas migrasi yang sudah diterapkan** di
    database mana pun — buat migrasi baru.
 3. **Aturan berkas:** komentar di dalam berkas migrasi **tidak boleh
@@ -196,7 +199,38 @@ Restore database: `mysql -u root -p inventrack_db < backup-....sql`,
 lalu jalankan `go run ./cmd/migrate version` untuk memastikan versi
 skema sesuai kode.
 
-## 9. Batas jujur aplikasi saat ini
+## 9. Pengaturan dinamis (halaman Pengaturan)
+
+Sejumlah aturan yang dulu menempel di kode kini diubah dari aplikasi:
+menu **Pengaturan** di sidebar. Yang dapat diatur:
+
+- **Persetujuan** — ambang nilai tinggi (bawaan Rp25.000.000: mutasi
+  bernilai buku ≥ ambang naik satu jenjang) dan jumlah jenjang per
+  jenis (peminjaman bawaan 1, mutasi 1, penghapusan 2; rentang 1–3).
+  Penghapusan selalu berakhir di Super Admin, bahkan pada 1 jenjang.
+  **Penting:** perubahan hanya berlaku untuk pengajuan yang dibuat
+  SESUDAHNYA — pengajuan yang sedang berjalan tetap memakai rencana
+  jenjang yang tersimpan saat ia dibuat.
+- **Organisasi & Kop Dokumen** — nama, baris kop, alamat, telepon,
+  email. Profil ini menjadi kop SEMUA dokumen cetak (BAST, BA Mutasi,
+  BA Penghapusan, BA Opname, KIB, DBR, Semesteran, Penyusutan);
+  halaman Pengaturan menampilkan pratinjau kopnya.
+- **Template Notifikasi** — teks isi notifikasi untuk empat pemicu
+  (persetujuan menunggu, peminjaman terlambat, stok menipis, garansi
+  mendekati). Pakai placeholder seperti `{barang}`, `{kode}`,
+  `{jumlah}`, `{tanggal}`, `{unit}` (daftar lengkap tampil di
+  halaman); placeholder yang tidak dikenal ditolak saat menyimpan.
+- **Garansi** — daftar ambang hari pengelompokan pengingat garansi
+  (bawaan `90,30,7`).
+
+Hak akses: halaman dapat DIBACA Super Admin, Admin Inventaris, dan
+Pimpinan; **mengubahnya hanya Super Admin** — peran lain melihat
+nilai dalam keadaan terkunci, dan setiap perubahan tercatat di Log
+Aktivitas (kunci: nilai lama → nilai baru). Nilai bawaan persis sama
+dengan perilaku aplikasi sebelum fitur ini ada, jadi membiarkan semua
+pengaturan apa adanya adalah pilihan yang sah.
+
+## 10. Batas jujur aplikasi saat ini
 
 - **Notifikasi WhatsApp/Email BELUM terkirim nyata.** Mesin notifikasi
   bekerja sebagai *outbox tercatat*: kanal internal langsung tampil di

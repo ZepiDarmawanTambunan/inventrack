@@ -182,6 +182,15 @@ func New(cfg config.Config, h *handler.Handler) *gin.Engine {
 		api.GET("/users", saRoles, h.ListUsers)
 		api.POST("/users", saRoles, h.CreateUser)
 		api.PUT("/users/:id", saRoles, h.UpdateUser)
+
+		// Paket Dinamis — pengaturan: dibaca peran pengelola
+		// (Super Admin, Admin Inventaris, Pimpinan); diubah HANYA
+		// Super Admin. Validasi nilai & pencatatan perubahan di
+		// SettingsService.
+		settingReadRoles := middleware.RequireRoles(
+			models.RoleSuperAdmin, models.RoleAdminInventaris, models.RolePimpinan)
+		api.GET("/settings", settingReadRoles, h.GetSettings)
+		api.PUT("/settings", saRoles, h.UpdateSettings)
 	}
 
 	// 404 JSON untuk jalur tak dikenal (kontrak format respons seragam).

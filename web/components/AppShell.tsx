@@ -27,6 +27,7 @@ const MENU = [
   { href: "/notifikasi", label: "Notifikasi" },
   { href: "/master", label: "Data Master" },
   { href: "/organisasi", label: "Organisasi & Unit" },
+  { href: "/pengaturan", label: "Pengaturan" },
 ];
 
 export default function AppShell({ children }: { children: ReactNode }) {

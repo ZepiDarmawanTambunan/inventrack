@@ -187,13 +187,13 @@ func (h *Handler) PrintMutationBA(c *gin.Context) {
 <title>%s</title><style>body{font-family:Georgia,serif;max-width:760px;margin:40px auto;color:#222}
 h1{font-size:20px;text-align:center}table{width:100%%;border-collapse:collapse;margin:16px 0}
 td,th{border:1px solid #999;padding:8px;text-align:left}.ttd{display:flex;justify-content:space-between;margin-top:56px}</style></head>
-<body><h1>BERITA ACARA MUTASI BARANG</h1><p style="text-align:center">Nomor: %s (Batch %s)</p>
+<body>%s<h1>BERITA ACARA MUTASI BARANG</h1><p style="text-align:center">Nomor: %s (Batch %s)</p>
 <p>Batch mutasi <b>%s</b> telah dieksekusi pada %s. Seluruh barang di bawah berpindah
 ke <b>%s</b>, masing-masing dibuktikan foto verifikasi penempatan pada sistem InvenTrack.</p>
 <table><tr><th>No</th><th>Kode</th><th>Nama Barang</th><th>Lokasi Asal (kode)</th><th>Lokasi Tujuan</th></tr>%s</table>
 <div class="ttd"><div>Petugas Pelaksana,<br><br><br>( %s )</div>
 <div>Mengetahui, Admin Inventaris<br><br><br>( ______________________ )</div></div></body></html>`,
-		html.EscapeString(m.BastNo), html.EscapeString(m.BastNo), html.EscapeString(m.MutationNo),
+		html.EscapeString(m.BastNo), h.kopHTML(), html.EscapeString(m.BastNo), html.EscapeString(m.MutationNo),
 		html.EscapeString(m.Title), html.EscapeString(m.ExecutedAt), html.EscapeString(m.ToLocName),
 		rows.String(), html.EscapeString(m.CreatedBy))
 }
@@ -251,7 +251,7 @@ func (h *Handler) PrintDisposalBA(c *gin.Context) {
 <title>%s</title><style>body{font-family:Georgia,serif;max-width:720px;margin:40px auto;color:#222}
 h1{font-size:20px;text-align:center}table{width:100%%;border-collapse:collapse;margin:16px 0}
 td{border:1px solid #999;padding:8px}.ttd{display:flex;justify-content:space-between;margin-top:56px}</style></head>
-<body><h1>BERITA ACARA PENGHAPUSAN ASET</h1><p style="text-align:center">Nomor: %s (Usulan %s)</p>
+<body>%s<h1>BERITA ACARA PENGHAPUSAN ASET</h1><p style="text-align:center">Nomor: %s (Usulan %s)</p>
 <table><tr><td>Barang</td><td>%s — %s</td></tr><tr><td>Alasan Penghapusan</td><td>%s</td></tr>
 <tr><td>Keterangan</td><td>%s</td></tr><tr><td>Nilai Buku saat Penghapusan</td><td>%s</td></tr>
 <tr><td>Diusulkan oleh</td><td>%s</td></tr></table>
@@ -261,7 +261,7 @@ kondisi terakhir dan — bila diwajibkan oleh alasannya — foto pemusnahan/lela
 terlampir sebagai bukti digital berkode aset %s.</p>
 <div class="ttd"><div>Pimpinan / Kepala Unit,<br><br><br>( ______________________ )</div>
 <div>Super Admin (Persetujuan Akhir),<br><br><br>( ______________________ )</div></div></body></html>`,
-		html.EscapeString(disp.BANo), html.EscapeString(disp.BANo), html.EscapeString(disp.DisposalNo),
+		html.EscapeString(disp.BANo), h.kopHTML(), html.EscapeString(disp.BANo), html.EscapeString(disp.DisposalNo),
 		html.EscapeString(disp.ItemCode), html.EscapeString(disp.ItemName),
 		html.EscapeString(disp.Reason), html.EscapeString(disp.Note),
 		formatRp(disp.BookValue), html.EscapeString(disp.CreatedBy),

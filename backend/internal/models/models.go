@@ -397,7 +397,7 @@ type WarrantyAlert struct {
 	ItemName string `json:"nama_barang"`
 	Until    string `json:"garansi_sampai"`
 	DaysLeft int    `json:"sisa_hari"`
-	Bucket   string `json:"kelompok"` // Habis | 7 hari | 30 hari | 90 hari
+	Bucket   string `json:"kelompok"` // Habis | "<ambang> hari" dari pengaturan garansi.ambang_hari
 }
 
 // MaintenanceCost adalah ringkasan biaya perawatan per barang.

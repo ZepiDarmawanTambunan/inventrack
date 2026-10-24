@@ -76,20 +76,25 @@ func main() {
 	opnameRepo := &repository.OpnameRepo{DB: gdb}
 	notifRepo := &repository.NotificationRepo{DB: gdb}
 	masterRepo := &repository.MasterRepo{DB: gdb}
+	// Paket Dinamis — repo & service pengaturan (dibaca mesin
+	// persetujuan, notifikasi, pengingat garansi, dan kop cetak).
+	settingRepo := &repository.SettingRepo{DB: gdb}
+	settingsSvc := &service.SettingsService{Repo: settingRepo, Logs: logRepo}
 
 	itemSvc := &service.ItemService{Items: itemRepo, Users: userRepo, Logs: logRepo}
-	engine := &service.ApprovalEngine{Approvals: approvalRepo, Logs: logRepo}
+	engine := &service.ApprovalEngine{Approvals: approvalRepo, Logs: logRepo, Settings: settingsSvc}
 	m3Svc := &service.M3Service{
 		Items: itemRepo, Evidence: evidenceRepo, Approvals: approvalRepo,
 		Mutations: mutationRepo, Disposals: disposalRepo, Maintenance: maintenanceRepo,
 		Vendors: vendorRepo, Loans: loanRepo, Logs: logRepo, ItemSvc: itemSvc, Engine: engine,
+		Settings: settingsSvc,
 	}
 	// M4 — mesin notifikasi (outbox) lebih dulu: mesin persetujuan
 	// memakainya sebagai kait pemicu, dan service M4 memakainya untuk
 	// laporan rusak & pemicu berkala.
 	notifSvc := &service.NotifService{
 		Repo: notifRepo, Items: itemRepo, Loans: loanRepo, Opname: opnameRepo,
-		Logs: logRepo, Sender: service.OutboxPengirim{},
+		Logs: logRepo, Sender: service.OutboxPengirim{}, Settings: settingsSvc,
 		GaransiFunc: m3Svc.PengingatGaransi,
 		TiketFunc:   func() ([]models.MaintenanceTicket, error) { return m3Svc.DaftarTiket("") },
 	}
@@ -125,6 +130,7 @@ func main() {
 		M4:           m4Svc,
 		Master:       masterSvc,
 		Notif:        notifSvc,
+		Settings:     settingsSvc,
 	}
 
 	addr := ":" + cfg.Port

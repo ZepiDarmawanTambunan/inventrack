@@ -100,6 +100,29 @@ type NotifService struct {
 	GaransiFunc func() ([]models.WarrantyAlert, error)
 	// TiketFunc memasok tiket perawatan aktif untuk pemicu jadwal.
 	TiketFunc func() ([]models.MaintenanceTicket, error)
+	// Settings (Paket Dinamis, opsional): isi notifikasi untuk empat
+	// pemicu utama dirender dari template pengaturan
+	// (notif.template_<pemicu>). Nil / template kosong → rumusan bawaan
+	// yang dihitung pemanggil (perilaku sebelum Paket Dinamis).
+	Settings *SettingsService
+}
+
+// renderIsi merender isi notifikasi satu pemicu dari template
+// pengaturan. fallback adalah rumusan bawaan (identik dengan teks
+// yang dihasilkan template bawaan) — dipakai bila Settings tidak ada.
+func (s *NotifService) renderIsi(eventType string, ctx map[string]string, fallback string) string {
+	if s.Settings == nil {
+		return fallback
+	}
+	kunci := KunciTemplateNotif(eventType)
+	if kunci == "" {
+		return fallback
+	}
+	tpl := s.Settings.Nilai(kunci)
+	if tpl == "" {
+		return fallback
+	}
+	return RenderTemplate(tpl, ctx)
 }
 
 // PastikanPengaturan membuat baris pengaturan bawaan untuk pemicu yang
@@ -199,10 +222,15 @@ func (s *NotifService) EmitPersetujuan(a *models.Approval) {
 	if s == nil {
 		return
 	}
+	isi := s.renderIsi("persetujuan_menunggu", map[string]string{
+		"judul": a.Title, "nomor": a.ApprovalNo, "pemohon": a.Applicant,
+		"jenjang": fmt.Sprint(a.Stage), "total": fmt.Sprint(a.StagesTotal),
+		"barang": a.Title, "kode": a.ApprovalNo,
+		"jumlah": fmt.Sprint(a.TotalValue),
+	}, fmt.Sprintf("%s (%s) diajukan %s — menunggu keputusan jenjang %d dari %d.",
+		a.Title, a.ApprovalNo, a.Applicant, a.Stage, a.StagesTotal))
 	_, _ = s.Emit("persetujuan_menunggu",
-		"Pengajuan "+a.Kind+" menunggu persetujuan",
-		fmt.Sprintf("%s (%s) diajukan %s — menunggu keputusan jenjang %d dari %d.",
-			a.Title, a.ApprovalNo, a.Applicant, a.Stage, a.StagesTotal),
+		"Pengajuan "+a.Kind+" menunggu persetujuan", isi,
 		"approvals", a.ApprovalNo)
 }
 
@@ -238,10 +266,12 @@ func (s *NotifService) PeriksaPemicu() error {
 	if stocks, err := s.Items.ListStocks(); err == nil {
 		for _, st := range stocks {
 			if st.Qty < st.MinQty {
-				emitBaru("stok_menipis",
-					"Stok menipis — "+st.Name,
-					fmt.Sprintf("Stok %s (%s) tersisa %d %s, di bawah minimum %d — perlu pengadaan.", st.Name, st.Code, st.Qty, st.Unit, st.MinQty),
-					"stocks", st.Code)
+				isi := s.renderIsi("stok_menipis", map[string]string{
+					"barang": st.Name, "kode": st.Code, "jumlah": fmt.Sprint(st.Qty),
+					"unit": st.Unit, "satuan": st.Unit, "minimum": fmt.Sprint(st.MinQty),
+					"tanggal": today,
+				}, fmt.Sprintf("Stok %s (%s) tersisa %d %s, di bawah minimum %d — perlu pengadaan.", st.Name, st.Code, st.Qty, st.Unit, st.MinQty))
+				emitBaru("stok_menipis", "Stok menipis — "+st.Name, isi, "stocks", st.Code)
 			}
 		}
 	}
@@ -249,10 +279,12 @@ func (s *NotifService) PeriksaPemicu() error {
 	if loans, err := s.Loans.List(); err == nil {
 		for _, l := range loans {
 			if l.Status == "Dipinjam" && l.DueDate != "" && l.DueDate < today {
-				emitBaru("peminjaman_terlambat",
-					"Peminjaman terlambat — "+l.ItemCode,
-					fmt.Sprintf("Peminjaman %s (%s oleh %s) seharusnya kembali %s dan belum dikembalikan.", l.LoanNo, l.ItemCode, l.Borrower, l.DueDate),
-					"loans", l.LoanNo)
+				isi := s.renderIsi("peminjaman_terlambat", map[string]string{
+					"kode": l.LoanNo, "nomor": l.LoanNo, "barang": l.ItemCode,
+					"peminjam": l.Borrower, "tanggal": l.DueDate,
+					"unit": l.BorrowerUnit,
+				}, fmt.Sprintf("Peminjaman %s (%s oleh %s) seharusnya kembali %s dan belum dikembalikan.", l.LoanNo, l.ItemCode, l.Borrower, l.DueDate))
+				emitBaru("peminjaman_terlambat", "Peminjaman terlambat — "+l.ItemCode, isi, "loans", l.LoanNo)
 			}
 		}
 	}
@@ -260,10 +292,12 @@ func (s *NotifService) PeriksaPemicu() error {
 	if s.GaransiFunc != nil {
 		if alerts, err := s.GaransiFunc(); err == nil {
 			for _, g := range alerts {
-				emitBaru("garansi_mendekati_habis",
-					"Garansi mendekati habis — "+g.ItemCode,
-					fmt.Sprintf("Garansi %s (%s) berakhir %s — kelompok %s (sisa %d hari).", g.ItemCode, g.ItemName, g.Until, g.Bucket, g.DaysLeft),
-					"items", g.ItemCode)
+				isi := s.renderIsi("garansi_mendekati_habis", map[string]string{
+					"kode": g.ItemCode, "barang": g.ItemName, "tanggal": g.Until,
+					"kelompok": g.Bucket, "sisa": fmt.Sprint(g.DaysLeft),
+					"jumlah": fmt.Sprint(g.DaysLeft),
+				}, fmt.Sprintf("Garansi %s (%s) berakhir %s — kelompok %s (sisa %d hari).", g.ItemCode, g.ItemName, g.Until, g.Bucket, g.DaysLeft))
+				emitBaru("garansi_mendekati_habis", "Garansi mendekati habis — "+g.ItemCode, isi, "items", g.ItemCode)
 			}
 		}
 	}

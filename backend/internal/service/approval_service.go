@@ -30,9 +30,12 @@ import (
 	"inventrack/backend/internal/util"
 )
 
-// AmbangNilaiTinggi adalah batas nilai buku total (Rp) yang membuat
-// mutasi wajib naik dua jenjang hingga Super Admin sebagai persetujuan
-// akhir. Penghapusan SELALU dua jenjang, berapa pun nilainya.
+// AmbangNilaiTinggi adalah nilai BAWAAN batas nilai buku total (Rp)
+// yang membuat mutasi naik satu jenjang tambahan hingga Super Admin
+// sebagai persetujuan akhir. Sejak Paket Dinamis nilai efektifnya
+// adalah pengaturan "approval.threshold_nilai_tinggi" yang dapat
+// diubah Super Admin — konstanta ini hanya nilai bawaannya (dan
+// cadangan bila pengaturan tak terbaca).
 const AmbangNilaiTinggi int64 = 25_000_000
 
 // ErrTerlarang: peran/identitas pemanggil melarang aksi ini (dipetakan
@@ -41,31 +44,76 @@ type ErrTerlarang struct{ Msg string }
 
 func (e ErrTerlarang) Error() string { return e.Msg }
 
-// TahapanPersetujuan menentukan jumlah jenjang satu pengajuan:
-//   - Peminjaman & Serah Terima: 1 jenjang (Pimpinan).
-//   - Mutasi: 1 jenjang; menjadi 2 jenjang bila total nilai buku barang
-//     yang dimutasi ≥ AmbangNilaiTinggi (Super Admin = persetujuan akhir).
-//   - Penghapusan: SELALU 2 jenjang (Pimpinan → Super Admin), karena aset
-//     keluar dari buku secara permanen.
-func TahapanPersetujuan(jenis string, totalNilai int64) int {
+// AturanJenjang adalah potret aturan persetujuan yang berlaku pada
+// satu momen: ambang nilai + jumlah jenjang dasar per jenis pengajuan.
+// Sejak Paket Dinamis aturan ini dibaca dari PENGATURAN
+// (SettingsService.AturanJenjang) setiap pengajuan dibuat — bukan lagi
+// konstanta. AturanBawaan mereproduksi perilaku hardcoded sebelumnya.
+type AturanJenjang struct {
+	AmbangNilaiTinggi  int64
+	JenjangPeminjaman  int
+	JenjangMutasi      int
+	JenjangPenghapusan int
+}
+
+// AturanBawaan: ambang Rp25 juta, peminjaman 1 jenjang, mutasi 1
+// jenjang, penghapusan 2 jenjang (perilaku sebelum Paket Dinamis).
+var AturanBawaan = AturanJenjang{
+	AmbangNilaiTinggi:  AmbangNilaiTinggi,
+	JenjangPeminjaman:  1,
+	JenjangMutasi:      1,
+	JenjangPenghapusan: 2,
+}
+
+// batasiJenjang menahan jumlah jenjang pada rentang sah 1–3.
+func batasiJenjang(n int) int {
+	if n < 1 {
+		return 1
+	}
+	if n > 3 {
+		return 3
+	}
+	return n
+}
+
+// TahapanDenganAturan menentukan jumlah jenjang satu pengajuan dari
+// aturan yang diberikan:
+//   - Peminjaman & Serah Terima: jenjang dasar peminjaman.
+//   - Mutasi: jenjang dasar mutasi, DITAMBAH satu jenjang (maks 3)
+//     bila total nilai buku barang yang dimutasi ≥ ambang.
+//   - Penghapusan: jenjang dasar penghapusan — aset keluar dari buku
+//     secara permanen, dan jenjang terakhirnya selalu Super Admin
+//     (lihat peranJenjangUntuk).
+func TahapanDenganAturan(jenis string, totalNilai int64, a AturanJenjang) int {
 	switch jenis {
 	case "Penghapusan":
-		return 2
+		return batasiJenjang(a.JenjangPenghapusan)
 	case "Mutasi":
-		if totalNilai >= AmbangNilaiTinggi {
-			return 2
+		n := batasiJenjang(a.JenjangMutasi)
+		if totalNilai >= a.AmbangNilaiTinggi && n < 3 {
+			n++
 		}
-		return 1
+		return n
 	default: // Peminjaman, Serah Terima
-		return 1
+		return batasiJenjang(a.JenjangPeminjaman)
 	}
 }
 
-// peranJenjang mengembalikan peran penanggung satu jenjang: jenjang
-// terakhir pada pengajuan multi-jenjang dipegang Super Admin (persetujuan
-// akhir); jenjang lain & pengajuan satu jenjang dipegang Pimpinan.
-func peranJenjang(jenjang, total int) string {
-	if total > 1 && jenjang == total {
+// TahapanPersetujuan adalah perilaku bawaan (aturan hardcoded lama) —
+// dipertahankan sebagai pembanding & dipakai tes; jalur produksi
+// memakai TahapanDenganAturan dengan aturan dari pengaturan.
+func TahapanPersetujuan(jenis string, totalNilai int64) int {
+	return TahapanDenganAturan(jenis, totalNilai, AturanBawaan)
+}
+
+// peranJenjangUntuk mengembalikan peran penanggung satu jenjang:
+// jenjang terakhir pengajuan multi-jenjang dipegang Super Admin
+// (persetujuan akhir); KHUSUS Penghapusan, jenjang terakhir selalu
+// Super Admin berapapun jumlah jenjangnya — penghapusan tidak pernah
+// tuntas tanpa persetujuan akhir Super Admin, sekalipun jumlah
+// jenjangnya disetel menjadi 1. Jenjang lain dipegang Pimpinan.
+func peranJenjangUntuk(jenis string, jenjang, total int) string {
+	if jenjang == total && (total > 1 || jenis == "Penghapusan") {
 		return models.RoleSuperAdmin
 	}
 	return models.RolePimpinan
@@ -73,9 +121,10 @@ func peranJenjang(jenjang, total int) string {
 
 // peranBolehMemutus: pada jenjang bukan-akhir, Pimpinan DAN Super Admin
 // boleh memutus (Super Admin adalah atasan jenjang); pada jenjang akhir
-// multi-jenjang, HANYA Super Admin.
+// yang menjadi persetujuan akhir (multi-jenjang, atau penghapusan)
+// HANYA Super Admin.
 func peranBolehMemutus(a *models.Approval, role string) bool {
-	if a.StagesTotal > 1 && a.Stage == a.StagesTotal {
+	if a.Stage == a.StagesTotal && (a.StagesTotal > 1 || a.Kind == "Penghapusan") {
 		return role == models.RoleSuperAdmin
 	}
 	return role == models.RolePimpinan || role == models.RoleSuperAdmin
@@ -88,6 +137,17 @@ type ApprovalEngine struct {
 	// Notif (M4, opsional): setiap pengajuan baru memicu outbox
 	// "persetujuan_menunggu". Nil aman — mesin tetap jalan tanpa notifikasi.
 	Notif *NotifService
+	// Settings (Paket Dinamis, opsional): aturan jenjang & ambang
+	// dibaca dari pengaturan. Nil → AturanBawaan (perilaku lama).
+	Settings *SettingsService
+}
+
+// aturan mengembalikan aturan jenjang efektif saat ini.
+func (e *ApprovalEngine) aturan() AturanJenjang {
+	if e.Settings != nil {
+		return e.Settings.AturanJenjang()
+	}
+	return AturanBawaan
 }
 
 func (e *ApprovalEngine) log(actor *util.Claims, action, entityID, desc string) {
@@ -106,12 +166,17 @@ func (e *ApprovalEngine) Buat(actor *util.Claims, jenis, refType string, refID i
 	if err != nil {
 		return nil, err
 	}
-	total := TahapanPersetujuan(jenis, totalNilai)
+	// POTRET ATURAN (Paket Dinamis): jumlah jenjang dihitung dari
+	// pengaturan yang berlaku SAAT pengajuan dibuat dan disimpan di
+	// baris pengajuan (StagesTotal). Perubahan pengaturan sesudahnya
+	// hanya memengaruhi pengajuan BARU — pengajuan berjalan tidak
+	// pernah dihitung ulang.
+	total := TahapanDenganAturan(jenis, totalNilai, e.aturan())
 	a := &models.Approval{
 		ApprovalNo: no, Kind: jenis, RefType: refType, RefID: refID,
 		Title: judul, ApplicantID: actor.UserID, Applicant: actor.Name,
 		ApplicantUnit: actor.UnitID, TotalValue: totalNilai,
-		Stage: 1, StagesTotal: total, CurrentRole: peranJenjang(1, total),
+		Stage: 1, StagesTotal: total, CurrentRole: peranJenjangUntuk(jenis, 1, total),
 		Status: "Menunggu",
 	}
 	id, err := e.Approvals.Insert(a)
@@ -217,7 +282,7 @@ func (e *ApprovalEngine) Putuskan(actor *util.Claims, a *models.Approval, setuju
 
 	if a.Stage < a.StagesTotal {
 		a.Stage++
-		a.CurrentRole = peranJenjang(a.Stage, a.StagesTotal)
+		a.CurrentRole = peranJenjangUntuk(a.Kind, a.Stage, a.StagesTotal)
 		if err := e.Approvals.Update(a); err != nil {
 			return HasilPutusan{}, err
 		}

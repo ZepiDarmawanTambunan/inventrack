@@ -462,6 +462,16 @@ func (s *CycleService) CheckoutLoan(actor *util.Claims, loanID int64) (*models.L
 	if err != nil {
 		return nil, err
 	}
+	// Penanda urutan menutup celah presisi cap waktu teks (detik) pada
+	// perbandingan di atas: bila pengajuan baru dibuat pada detik yang
+	// sama dengan unggahan foto siklus lama, perbandingan waktu saja
+	// dapat meloloskan bukti basi. ID bukti yang sudah dikonsumsi
+	// peminjaman lain atas barang ini tidak pernah sah lagi.
+	if wm, err := s.Loans.MaxBuktiKonsumsi(it.ID, l.ID, "checkout"); err != nil {
+		return nil, err
+	} else if ev.ID <= wm {
+		return nil, ErrValidasi{"foto kondisi keluar ini sudah dipakai peminjaman sebelumnya — unggah foto keluar baru untuk peminjaman ini"}
+	}
 	no, err := s.Basts.NextBastNo(time.Now().Year())
 	if err != nil {
 		return nil, err
@@ -516,6 +526,19 @@ func (s *CycleService) ReturnLoan(actor *util.Claims, loanID int64) (*models.Loa
 		"foto kondisi masuk untuk peminjaman ini wajib diunggah sebelum pengembalian dicatat")
 	if err != nil {
 		return nil, err
+	}
+	// Penanda urutan (sama seperti gerbang foto keluar): foto masuk sah
+	// hanya bila ID-nya melampaui bukti masuk yang sudah dikonsumsi
+	// peminjaman lain DAN bukti keluar peminjaman ini sendiri.
+	wm, err := s.Loans.MaxBuktiKonsumsi(it.ID, l.ID, "return")
+	if err != nil {
+		return nil, err
+	}
+	if l.CheckoutEvidence != nil && *l.CheckoutEvidence > wm {
+		wm = *l.CheckoutEvidence
+	}
+	if ev.ID <= wm {
+		return nil, ErrValidasi{"foto kondisi masuk ini sudah dipakai sebelumnya — unggah foto masuk baru untuk pengembalian ini"}
 	}
 	now := time.Now()
 	late := 0
