@@ -154,6 +154,28 @@ func (e *ApprovalEngine) Putuskan(actor *util.Claims, a *models.Approval, setuju
 			"Pemisahan tugas: pengusul tidak dapat menyetujui/menolak usulannya sendiri — " +
 				"keputusan dialihkan ke pemegang peran pada jenjang ini yang bukan pengusul"}
 	}
+	// Cakupan unit pemutus (temuan uji manual Fase B): pejabat yang
+	// terikat satu unit (claims.UnitID terisi) hanya boleh memutus
+	// pengajuan dari unitnya sendiri. Tanpa ini Pimpinan unit A dapat
+	// menyetujui mutasi/penghapusan unit B hanya karena perannya cocok.
+	if actor.UnitID != nil && (a.ApplicantUnit == nil || *a.ApplicantUnit != *actor.UnitID) {
+		return HasilPutusan{}, ErrTerlarang{
+			"pengajuan ini berasal dari unit lain — di luar cakupan unit Anda"}
+	}
+	// Satu orang, satu jenjang (temuan uji manual Fase B): pejabat yang
+	// sudah memutus jenjang sebelumnya tidak boleh memutus jenjang
+	// berikutnya pada pengajuan yang sama — tanpa ini satu Super Admin
+	// dapat menuntaskan penghapusan dua jenjang sendirian dan
+	// pengendalian berjenjang runtuh menjadi satu orang.
+	if acts, err := e.Approvals.ListActions(a.ID); err == nil {
+		for _, ac := range acts {
+			if ac.ActorID == actor.UserID {
+				return HasilPutusan{}, ErrTerlarang{
+					"Anda sudah memutus jenjang sebelumnya pada pengajuan ini — " +
+						"jenjang berikutnya wajib diputus pejabat yang berbeda"}
+			}
+		}
+	}
 	// Peran gabungan (M4): pemegang peran tambahan boleh memutus lewat
 	// peran keduanya — tetapi pemisahan tugas di atas sudah memeriksa
 	// IDENTITAS pengusul, jadi peran gabungan tidak pernah menjadi

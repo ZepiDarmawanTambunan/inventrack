@@ -19,9 +19,23 @@ import (
 
 const userKey = "pengguna"
 
+// UserLookup memuat ulang pengguna dari database berdasarkan ID —
+// dipakai Auth untuk memeriksa status akun pada setiap permintaan.
+type UserLookup func(userID int64) (*models.User, error)
+
 // Auth memverifikasi header "Authorization: Bearer <JWT>" dan menyimpan
 // klaim pengguna di konteks Gin. Tanpa token valid → 401.
 func Auth(jwtSecret string) gin.HandlerFunc {
+	return AuthChecked(jwtSecret, nil)
+}
+
+// AuthChecked adalah Auth + pemeriksaan akun ke database (bila lookup
+// diberikan): JWT bersifat stateless, jadi tanpa pemeriksaan ini token
+// milik pengguna yang DINONAKTIFKAN tetap berlaku sampai kedaluwarsa
+// dan perubahan peran tidak terasa sampai login ulang (temuan uji
+// manual Fase B). Dengan lookup: akun nonaktif/tidak ditemukan → 401,
+// dan peran/peran tambahan/unit pada klaim disegarkan dari database.
+func AuthChecked(jwtSecret string, lookup UserLookup) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		h := c.GetHeader("Authorization")
 		if !strings.HasPrefix(h, "Bearer ") {
@@ -34,6 +48,18 @@ func Auth(jwtSecret string) gin.HandlerFunc {
 			util.Fail(c.Writer, http.StatusUnauthorized, "token tidak valid: "+err.Error())
 			c.Abort()
 			return
+		}
+		if lookup != nil {
+			u, lerr := lookup(claims.UserID)
+			if lerr != nil || u == nil || !u.Active {
+				util.Fail(c.Writer, http.StatusUnauthorized, "akun tidak aktif atau tidak ditemukan — silakan login ulang")
+				c.Abort()
+				return
+			}
+			claims.Name = u.Name
+			claims.Role = u.Role
+			claims.ExtraRole = u.ExtraRole
+			claims.UnitID = u.UnitID
 		}
 		c.Set(userKey, claims)
 		c.Next()

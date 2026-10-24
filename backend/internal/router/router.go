@@ -31,7 +31,10 @@ func New(cfg config.Config, h *handler.Handler) *gin.Engine {
 	e.POST("/api/v1/auth/login", h.Login)
 
 	api := e.Group("/api/v1")
-	api.Use(middleware.Auth(cfg.JWTSecret), middleware.WriteGuard())
+	// AuthChecked: setiap permintaan memeriksa ulang akun ke database —
+	// pengguna nonaktif tertolak walau tokennya belum kedaluwarsa, dan
+	// perubahan peran/unit langsung berlaku tanpa menunggu login ulang.
+	api.Use(middleware.AuthChecked(cfg.JWTSecret, h.UsersRepo.FindByID), middleware.WriteGuard())
 	{
 		api.GET("/auth/me", h.Me)
 		api.GET("/dashboard", h.Dashboard)

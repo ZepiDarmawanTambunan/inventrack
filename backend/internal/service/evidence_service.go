@@ -11,6 +11,7 @@ package service
 import (
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -68,6 +69,34 @@ func (s *EvidenceService) Upload(actor *util.Claims, refType, refID, kind, asset
 		return nil, ErrValidasi{"tipe berkas tidak didukung — hanya foto (JPG/PNG/WebP) atau dokumen PDF"}
 	}
 
+	// Baca isi berkas (terbatas) untuk DUA pemeriksaan integritas yang
+	// tidak bisa dilakukan dari nama/tipe yang diklaim klien (temuan uji
+	// manual Fase B): berkas 0 byte dan berkas yang isinya tidak sesuai
+	// formatnya (mis. teks biasa diganti nama menjadi .jpg) harus ditolak
+	// — bukti semacam itu tidak membuktikan apa pun.
+	data, err := io.ReadAll(io.LimitReader(src, MaxDocBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("gagal membaca berkas bukti")
+	}
+	if len(data) == 0 {
+		return nil, ErrValidasi{"berkas kosong tidak dapat menjadi bukti"}
+	}
+	if int64(len(data)) > MaxDocBytes || (isPhoto && int64(len(data)) > MaxPhotoBytes) {
+		return nil, ErrValidasi{"ukuran berkas melebihi batas yang diizinkan"}
+	}
+	detected := http.DetectContentType(data)
+	switch {
+	case isPhoto:
+		if detected != "image/jpeg" && detected != "image/png" && detected != "image/webp" {
+			return nil, ErrValidasi{"isi berkas bukan foto yang sah (terdeteksi: " + detected + ")"}
+		}
+	case isDoc:
+		if detected != "application/pdf" && detected != "image/jpeg" && detected != "image/png" {
+			return nil, ErrValidasi{"isi berkas bukan dokumen yang sah (terdeteksi: " + detected + ")"}
+		}
+	}
+	written := int64(len(data))
+
 	if err := os.MkdirAll(s.UploadDir, 0o755); err != nil {
 		return nil, err
 	}
@@ -77,20 +106,8 @@ func (s *EvidenceService) Upload(actor *util.Claims, refType, refID, kind, asset
 	uniq := fmt.Sprintf("%d", time.Now().UnixNano()%1000000)
 	fileName := fmt.Sprintf("%s-%s-%s%s", stamp, safeKind, uniq, ext)
 	full := filepath.Join(s.UploadDir, fileName)
-	f, err := os.Create(full)
-	if err != nil {
-		return nil, err
-	}
-	written, copyErr := io.Copy(f, io.LimitReader(src, MaxDocBytes+1))
-	closeErr := f.Close()
-	if copyErr != nil || closeErr != nil {
-		_ = os.Remove(full)
+	if err := os.WriteFile(full, data, 0o644); err != nil {
 		return nil, fmt.Errorf("gagal menyimpan berkas bukti")
-	}
-	// Jaring pengaman: ukuran aktual melebihi batas dokumen terbesar.
-	if written > MaxDocBytes || (isPhoto && written > MaxPhotoBytes) {
-		_ = os.Remove(full)
-		return nil, ErrValidasi{"ukuran berkas melebihi batas yang diizinkan"}
 	}
 
 	e := &models.Evidence{
@@ -121,6 +138,22 @@ func (s *EvidenceService) Upload(actor *util.Claims, refType, refID, kind, asset
 // ditulis satu kali di service.
 func RequireKind(repo *repository.EvidenceRepo, refType, refID, kind, pesan string) (*models.Evidence, error) {
 	e, err := repo.FindKind(refType, refID, kind)
+	if err != nil {
+		return nil, err
+	}
+	if e == nil {
+		return nil, ErrValidasi{pesan}
+	}
+	return e, nil
+}
+
+// RequireKindSince adalah RequireKind dengan syarat KESEGARAN: bukti
+// harus diunggah pada/ sesudah waktu acuan. Dipakai peminjaman — foto
+// keluar siklus sebelumnya tidak boleh menggerbangi checkout siklus
+// baru, dan foto masuk lama tidak boleh menutup pengembalian baru
+// (bukti basi; temuan uji manual Fase B).
+func RequireKindSince(repo *repository.EvidenceRepo, refType, refID, kind, since, pesan string) (*models.Evidence, error) {
+	e, err := repo.FindKindSince(refType, refID, kind, since)
 	if err != nil {
 		return nil, err
 	}

@@ -129,8 +129,13 @@ done
 echo "Server uji berjalan di port $TEST_PORT (folder sementara: $TMP)"
 
 # Berkas contoh untuk unggahan bukti.
-printf 'foto-contoh' > "$TMP/foto.jpg"
-printf 'dokumen-contoh' > "$TMP/dok.pdf"
+# Berkas bukti contoh harus BERISI format yang sah (header JPEG/PDF asli):
+# sejak perbaikan Fase B, server memeriksa isi berkas (magic bytes) —
+# berkas teks yang diganti nama memang ditolak.
+printf '\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00' > "$TMP/foto.jpg"
+head -c 512 /dev/zero >> "$TMP/foto.jpg"
+printf '%%PDF-1.4 dokumen-contoh\n' > "$TMP/dok.pdf"
+head -c 256 /dev/zero >> "$TMP/dok.pdf"
 printf 'teks-biasa' > "$TMP/berkas.txt"
 dd if=/dev/zero of="$TMP/besar.jpg" bs=1M count=11 2>/dev/null
 
@@ -553,6 +558,100 @@ DOK_N="$(jqget '.data | length')"
 if [ "${DOK_N:-0}" -ge 4 ] 2>/dev/null; then ok "registry dokumen menyusun dokumen terbit (BAST/BA/BAO/laporan = $DOK_N)"; else fail "registry dokumen menyusun dokumen terbit — aktual [$DOK_N]"; fi
 req GET "/logs?limit=5" "$BAGAS"
 check_eq "log aktivitas dapat dibaca (fondasi audit trail)" "200" "$CODE"
+
+# =============================================================================
+section "S17 — Regresi perbaikan uji manual Fase B (QA manual eksploratif)"
+# =============================================================================
+# Setiap pemeriksaan di bawah mengunci satu bug yang ditemukan pengujian
+# manual eksploratif (di luar skenario bahagia) agar tidak kambuh.
+mkitem() { # $1=nilai $2=tahun -> POST /items, hasil di CODE/BODY
+  req POST /items "$BAGAS" "{\"nama\":\"Barang Uji S17\",\"kategori\":\"Elektronik & IT\",\"merk\":\"X\",\"lokasi_kode\":\"gudang-pusat\",\"penanggung_jawab\":\"Bagas\",\"kondisi\":\"Baik\",\"sumber_perolehan\":\"Pembelian\",\"nomor_seri\":\"SN-S17\",\"keadaan_seri\":\"ya\",\"foto_keseluruhan\":true,\"foto_nameplate\":true,\"status_faktur\":\"kemudian\",\"nilai_perolehan\":$1,\"tahun_perolehan\":$2}"
+}
+siap() { # $1=item_id $2=kode — unggah foto label & verifikasi agar barang dapat dipinjam
+  upload "$BAGAS" items "$2" foto_label "$2" "$TMP/foto.jpg" >/dev/null
+  req POST "/items/$1/label/verify" "$BAGAS" '{}'
+}
+mkitem -1000 2024
+check_eq "nilai perolehan negatif → 422" "422" "$CODE"
+mkitem 1000 2099
+check_eq "tahun perolehan masa depan (2099) → 422" "422" "$CODE"
+mkitem 1000 2024
+check_eq "barang uji S17 sah → 201" "201" "$CODE"
+IT17="$(jqget '.data.id')"; CD17="$(jqget '.data.kode')"
+siap "$IT17" "$CD17"
+# Over-receipt kumulatif per PO: dipesan 4 — terima 4, lalu terima lagi 1.
+upload "$BAGAS" goods_receipts PO-E2E-OVR foto_penerimaan "" "$TMP/foto.jpg" >/dev/null
+upload "$BAGAS" goods_receipts PO-E2E-OVR surat_jalan "" "$TMP/dok.pdf" >/dev/null
+req POST /goods-receipts "$BAGAS" '{"no_po":"PO-E2E-OVR","pengirim":"PT Uji","nama_barang":"Kertas A4 80 gsm","kategori":"ATK & Habis Pakai","jenis":"habis_pakai","kode_stok":"HP-ATK-001","gudang_kode":"gudang-pusat","jumlah_dipesan":4,"jumlah_diterima":4,"jumlah_ditolak":0}'
+check_eq "penerimaan pertama PO uji over-receipt → 201" "201" "$CODE"
+req POST /goods-receipts "$BAGAS" '{"no_po":"PO-E2E-OVR","pengirim":"PT Uji","nama_barang":"Kertas A4 80 gsm","kategori":"ATK & Habis Pakai","jenis":"habis_pakai","kode_stok":"HP-ATK-001","gudang_kode":"gudang-pusat","jumlah_dipesan":4,"jumlah_diterima":1,"jumlah_ditolak":0}'
+check_eq "penerimaan lanjutan melebihi sisa PO yang sama → 422" "422" "$CODE"
+# Peminjaman: tanggal lampau & bukan tanggal.
+req POST /loans "$RIZKY" "{\"item_id\":$IT17,\"peminjam\":\"Uji\",\"unit_peminjam\":\"Operasional\",\"tanggal_kembali\":\"besok\",\"keperluan\":\"uji\"}"
+check_eq "tanggal kembali bukan format tanggal → 422" "422" "$CODE"
+req POST /loans "$RIZKY" "{\"item_id\":$IT17,\"peminjam\":\"Uji\",\"unit_peminjam\":\"Operasional\",\"tanggal_kembali\":\"2027-13-45\",\"keperluan\":\"uji\"}"
+check_eq "tanggal kembali mustahil (bulan 13) → 422" "422" "$CODE"
+# Satu peminjaman aktif per barang + bukti basi antar-siklus.
+req POST /loans "$RIZKY" "{\"item_id\":$IT17,\"peminjam\":\"Siklus Satu\",\"unit_peminjam\":\"Operasional\",\"tanggal_kembali\":\"2027-01-01\",\"keperluan\":\"uji\"}"
+check_eq "pengajuan siklus 1 → 201" "201" "$CODE"
+LN1="$(jqget '.data.id')"; AP1="$(jqget '.data.pengajuan_id')"
+req POST /loans "$RIZKY" "{\"item_id\":$IT17,\"peminjam\":\"Siklus Dua\",\"unit_peminjam\":\"Operasional\",\"tanggal_kembali\":\"2027-01-01\",\"keperluan\":\"uji\"}"
+check_eq "pengajuan kedua selagi ada peminjaman aktif → 422" "422" "$CODE"
+req POST "/approvals/$AP1/decide" "$DEWI" '{"setuju":true,"catatan":"ok"}'
+upload "$BAGAS" items "$CD17" foto_keluar "$CD17" "$TMP/foto.jpg" >/dev/null
+req POST "/loans/$LN1/checkout" "$BAGAS" '{}'
+check_eq "checkout siklus 1 dengan foto segar → 200" "200" "$CODE"
+upload "$BAGAS" items "$CD17" foto_masuk "$CD17" "$TMP/foto.jpg" >/dev/null
+req POST "/loans/$LN1/return" "$BAGAS" '{}'
+check_eq "pengembalian siklus 1 → 200" "200" "$CODE"
+req POST /loans "$RIZKY" "{\"item_id\":$IT17,\"peminjam\":\"Siklus Dua\",\"unit_peminjam\":\"Operasional\",\"tanggal_kembali\":\"2027-01-01\",\"keperluan\":\"uji bukti basi\"}"
+LN2="$(jqget '.data.id')"; AP2="$(jqget '.data.pengajuan_id')"
+req POST "/approvals/$AP2/decide" "$DEWI" '{"setuju":true,"catatan":"ok"}'
+req POST "/loans/$LN2/checkout" "$BAGAS" '{}'
+check_eq "checkout siklus 2 TANPA foto keluar baru (bukti basi) → 422" "422" "$CODE"
+# Pinjam barang dalam perbaikan.
+upload "$BAGAS" items "$CD17" foto_sebelum "$CD17" "$TMP/foto.jpg" >/dev/null
+req POST /maintenance "$BAGAS" "{\"item_id\":$IT17,\"jenis\":\"perbaikan\",\"vendor_id\":1,\"deskripsi\":\"uji pinjam saat servis\",\"jadwal\":\"2026-10-25\"}"
+check_eq "buka tiket perbaikan atas barang uji → 201" "201" "$CODE"
+req POST /loans "$RIZKY" "{\"item_id\":$IT17,\"peminjam\":\"Uji\",\"unit_peminjam\":\"Operasional\",\"tanggal_kembali\":\"2027-01-01\",\"keperluan\":\"uji\"}"
+check_eq "pinjam barang DALAM PERBAIKAN → 422" "422" "$CODE"
+# Bukti: 0 byte & isi menyamar.
+: > "$TMP/nol.jpg"
+code_up="$(curl -s -o /dev/null -w '%{http_code}' -X POST "$API/evidence" -H "Authorization: Bearer $BAGAS" -F "berkas=@$TMP/nol.jpg;type=image/jpeg" -F "ref_tipe=items" -F "ref_id=$CD17" -F "jenis=foto_keluar" -F "kode_aset=$CD17")"
+check_eq "berkas bukti 0 byte → 422" "422" "$code_up"
+printf 'ini teks biasa' > "$TMP/samar.jpg"
+code_up="$(curl -s -o /dev/null -w '%{http_code}' -X POST "$API/evidence" -H "Authorization: Bearer $BAGAS" -F "berkas=@$TMP/samar.jpg;type=image/jpeg" -F "ref_tipe=items" -F "ref_id=$CD17" -F "jenis=foto_keluar" -F "kode_aset=$CD17")"
+check_eq "berkas teks menyamar .jpg → 422 (pemeriksaan isi)" "422" "$code_up"
+# Persetujuan: pimpinan lintas unit (pengajuan Sari unit Keuangan diputus
+# Pimpinan unit Operasional → 403 cakupan) — barang bebas lain dipakai.
+mkitem 2000 2024; IT17B="$(jqget '.data.id')"; CD17B="$(jqget '.data.kode')"
+siap "$IT17B" "$CD17B"
+req POST /loans "$SARI" "{\"item_id\":$IT17B,\"peminjam\":\"Uji Lintas\",\"unit_peminjam\":\"Keuangan & Umum\",\"tanggal_kembali\":\"2027-01-01\",\"keperluan\":\"uji lintas unit\"}"
+APB="$(jqget '.data.pengajuan_id')"
+req POST /users "$SA" '{"nama":"Pimpinan Ops Uji","email":"pimops-e2e@inventrack.local","kata_sandi":"inventrack123","peran":"Pimpinan / Kepala Unit","unit_id":5}'
+check_eq "SA membuat pimpinan terikat unit Operasional → 201" "201" "$CODE"
+PIMOPS="$(login pimops-e2e@inventrack.local)"
+req POST "/approvals/$APB/decide" "$PIMOPS" '{"setuju":true,"catatan":"saya pimpinan unit lain"}'
+check_eq "pimpinan unit LAIN memutus pengajuan unit Keuangan → 403" "403" "$CODE"
+req POST "/approvals/$APB/decide" "$DEWI" '{"setuju":false,"catatan":"bersihkan antrean uji"}'
+check_eq "pimpinan tanpa ikatan unit tetap dapat memutus → 200" "200" "$CODE"
+# Persetujuan: orang yang sama tidak boleh menuntaskan dua jenjang.
+mkitem 3000 2024; IT17C="$(jqget '.data.id')"; CD17C="$(jqget '.data.kode')"
+siap "$IT17C" "$CD17C"
+upload "$BAGAS" items "$CD17C" foto_kondisi_terakhir "$CD17C" "$TMP/foto.jpg" >/dev/null
+req POST /disposals "$BAGAS" "{\"item_id\":$IT17C,\"alasan\":\"Usang\",\"keterangan\":\"uji satu orang dua jenjang\"}"
+APC="$(jqget '.data.pengajuan_id')"
+req POST "/approvals/$APC/decide" "$SA" '{"setuju":true,"catatan":"SA jenjang 1"}'
+check_eq "SA memutus jenjang 1 (bukan pengusul) → 200" "200" "$CODE"
+req POST "/approvals/$APC/decide" "$SA" '{"setuju":true,"catatan":"SA jenjang 2 juga"}'
+check_eq "orang yang SAMA memutus jenjang 2 → 403" "403" "$CODE"
+req POST "/approvals/$APC/decide" "$DEWI" '{"setuju":false,"catatan":"jenjang akhir oleh orang berbeda (tolak untuk membersihkan)"}'
+# Pengguna nonaktif: token lama harus mati.
+req GET /users "$SA"
+USR_UJI_ID="$(printf '%s' "$BODY" | jq -r '.data[] | select(.email=="pimops-e2e@inventrack.local") | .id')"
+req PUT "/users/$USR_UJI_ID" "$SA" '{"nama":"Pimpinan Ops Uji","peran":"Pimpinan / Kepala Unit","aktif":false}'
+req GET /items "$PIMOPS"
+check_eq "token pengguna yang dinonaktifkan → 401" "401" "$CODE"
 
 # =============================================================================
 echo

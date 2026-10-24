@@ -72,6 +72,25 @@ func (r *EvidenceRepo) FindKind(refType, refID, kind string) (*models.Evidence, 
 	return &e, nil
 }
 
+// FindKindSince mencari bukti terbaru dengan jenis tertentu untuk satu
+// rujukan yang diunggah PADA/AU SESUDAH waktu tertentu (format
+// "2006-01-02 15:04[:05]"). Dipakai gerbang bukti peminjaman agar bukti
+// dari siklus pinjam SEBELUMNYA tidak bisa dipakai ulang (bukti basi) —
+// temuan uji manual Fase B.
+func (r *EvidenceRepo) FindKindSince(refType, refID, kind, since string) (*models.Evidence, error) {
+	var e models.Evidence
+	err := r.DB.Where("ref_type = ? AND ref_id = ? AND kind = ? AND created_at >= ?", refType, refID, kind, since).
+		Order("id DESC").First(&e).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	watermark(&e)
+	return &e, nil
+}
+
 // ListByAsset mengembalikan galeri bukti satu aset (berdasarkan kode aset).
 func (r *EvidenceRepo) ListByAsset(assetCode string) ([]models.Evidence, error) {
 	out := []models.Evidence{}
@@ -116,6 +135,33 @@ func nextNo(db *gorm.DB, table, column, prefix string, width int) (string, error
 // NextGRNo membuat nomor penerimaan berikutnya: GR-<tahun>-<urut 3 digit>.
 func (r *GRRepo) NextGRNo(year int) (string, error) {
 	return nextNo(r.DB, "goods_receipts", "gr_no", fmt.Sprintf("GR-%d-", year), 3)
+}
+
+// SumByPO menjumlahkan penerimaan untuk satu nomor PO dari SEMUA dokumen
+// penerimaan: total diterima baik, total ditolak, dan jumlah dipesan
+// menurut dokumen PERTAMA untuk PO itu (otoritatif). Dipakai penjaga
+// over-receipt: tanpa ini nomor PO yang sama dapat diterima penuh
+// berkali-kali dan stok naik berlipat (temuan uji manual Fase B).
+func (r *GRRepo) SumByPO(poNo string) (received, rejected, ordered int64, err error) {
+	var agg struct {
+		Received int64
+		Rejected int64
+	}
+	row := r.DB.Table("goods_receipts").
+		Select("COALESCE(SUM(qty_received),0) AS received, COALESCE(SUM(qty_rejected),0) AS rejected").
+		Where("po_no = ?", poNo).Row()
+	if err = row.Scan(&agg.Received, &agg.Rejected); err != nil {
+		return 0, 0, 0, err
+	}
+	var first models.GoodsReceipt
+	e := r.DB.Where("po_no = ?", poNo).Order("id ASC").First(&first).Error
+	if errors.Is(e, gorm.ErrRecordNotFound) {
+		return agg.Received, agg.Rejected, 0, nil
+	}
+	if e != nil {
+		return 0, 0, 0, e
+	}
+	return agg.Received, agg.Rejected, int64(first.QtyOrdered), nil
 }
 
 // Insert menyimpan penerimaan baru.
@@ -256,6 +302,22 @@ func (r *LoanRepo) Insert(l *models.Loan, createdByID int64) (int64, error) {
 func (r *LoanRepo) FindByID(id int64) (*models.Loan, error) {
 	var l models.Loan
 	err := r.DB.First(&l, id).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	return &l, err
+}
+
+// FindActiveByItem mencari peminjaman AKTIF (menunggu persetujuan,
+// disetujui, atau sedang keluar) untuk satu barang. Satu barang fisik
+// hanya boleh memiliki satu peminjaman aktif — tanpa penjaga ini dua
+// pengajuan dapat sama-sama disetujui dan sama-sama dikeluarkan
+// (BAST ganda; temuan uji manual Fase B).
+func (r *LoanRepo) FindActiveByItem(itemID int64) (*models.Loan, error) {
+	var l models.Loan
+	err := r.DB.Where("item_id = ? AND status IN ?", itemID,
+		[]string{"Menunggu Persetujuan", "Disetujui", "Dipinjam"}).
+		Order("id DESC").First(&l).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}

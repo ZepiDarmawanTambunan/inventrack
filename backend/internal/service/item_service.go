@@ -101,6 +101,16 @@ func validateEvidence(in CreateItemInput) error {
 	if strings.TrimSpace(in.Name) == "" {
 		return ErrValidasi{"nama barang wajib diisi"}
 	}
+	// Integritas data keuangan (temuan uji manual Fase B): nilai perolehan
+	// negatif akan mengotori total dashboard & laporan, dan tahun perolehan
+	// di luar rentang wajar merusak hitungan penyusutan. Nilai 0 tetap
+	// diizinkan (barang hibah/donasi memang bisa tanpa nilai perolehan).
+	if in.AcquisitionValue < 0 {
+		return ErrValidasi{"nilai perolehan tidak boleh negatif"}
+	}
+	if in.AcquisitionYear < 1990 || in.AcquisitionYear > time.Now().Year() {
+		return ErrValidasi{"tahun perolehan harus antara 1990 dan tahun berjalan"}
+	}
 	if !in.PhotoOverall {
 		return ErrValidasi{"foto keseluruhan barang wajib ada sebelum menyimpan"}
 	}

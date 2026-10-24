@@ -1092,15 +1092,108 @@ dari pengiriman lewat antarmuka `Pengirim`.
 - **Pengiriman WhatsApp/Email nyata belum tersambung** — belum ada
   kredensial Fonnte/SMTP; outbox mencatat status "Menunggu
   Pengiriman", bukan "terkirim" (lihat §13.4).
-- **Docker Compose belum dijalankan** di mesin pengembangan (tidak
-  ada Docker) — validasi statis & simulasi saja (lihat §14.3).
+- **Docker Compose terverifikasi hidup lewat Podman** di VM
+  pengembangan dengan deviasi khusus sandbox (rincian §15.1); daemon
+  Docker murni tetap tidak bisa menjalankan container di VM ini.
 - **Belum ada mode offline/sinkronisasi** untuk pekerjaan lapangan;
   draf opname tersimpan di server.
 - Watermark bukti masih **label metadata**, belum digambar ke piksel.
-- Token JWT tidak dapat dicabut sebelum kedaluwarsa (mitigasi: TTL
-  12 jam; mengganti `JWT_SECRET` menggugurkan semua token).
+- Token JWT sendiri stateless, tetapi sejak putaran QA (§15.2 #11)
+  setiap permintaan memeriksa ulang status akun ke DB: menonaktifkan
+  pengguna langsung mematikan aksesnya tanpa menunggu kedaluwarsa.
 - SQLite hanya penolong tes cepat; jalur resmi dev, uji & deployment
   adalah MySQL — seluruh angka verifikasi M2–M5 berasal dari MySQL
   asli.
 - Akun & kata sandi seed adalah contoh publik repo: wajib diganti
   sebelum pemakaian nyata, dan buatlah Super Admin kedua (PANDUAN §5).
+
+---
+
+## 15. Putaran QA Manual (Fase B–C): Docker Compose, Uji Eksploratif, Perbaikan
+
+Setelah M5, atas perintah pemilik repo dilakukan satu putaran QA di luar
+skenario bahagia regresi: mencoba `docker compose` sungguhan di VM
+pengembangan, lalu pengujian manual eksploratif terhadap stack native
+(MySQL asli + biner server + build production web), dan memperbaiki
+setiap bug yang terbukti.
+
+### 15.1 Docker Compose di VM pengembangan
+
+Daemon Docker murni **tidak dapat menjalankan container** di VM ini
+(`docker run` gagal di runc: `setns: operation not permitted` saat join
+mount-namespace) dan `docker pull` gagal total (TLS klien Go diblokir
+egress proxy sandbox — tanda tangan kegagalan yang sama dengan
+cloudflared/whatsmeow). Jalan keluar yang terbukti: **Podman 4.9.3 +
+crun + podman-compose 1.0.6** (di samping docker.io 29.1.3 &
+compose v2 2.40.3 yang terinstal), dengan image dasar diimpor lewat
+unduhan curl dari mirror registry lalu `podman load` (format
+docker-save klasik), dan deviasi khusus sandbox pada SALINAN uji
+(repo tidak diubah): `network_mode: host`, injeksi sertifikat CA
+egress ke tahap build, dan argumen proxy pada build.
+
+Hasilnya: **seluruh stack compose terverifikasi hidup** — MySQL
+container sehat; container API menjalankan migrasi + seed otomatis
+saat start persis seperti dirancang `cmd/server`; `GET /health` 200;
+login Super Admin berhasil; dashboard dari container menunjukkan
+angka seed kanonik (16 aset, Rp258.950.000); halaman login web 200 di
+port 3000. Setelah verifikasi, stack dimatikan (`compose down -v`)
+dan MySQL native dipulihkan. Dua catatan kejujuran: (1) image yang
+ter-build berasal dari salinan repo SEBELUM perbaikan §15.2 —
+infrastruktur compose terbukti, sedangkan pengujian perilaku memakai
+build native terbaru; (2) deviasi di atas murni kebutuhan sandbox —
+di laptop/VPS normal `docker compose up -d --build` dari repo
+berjalan tanpa semuanya itu.
+
+### 15.2 Bug yang ditemukan & diperbaiki (semua terkunci regresi S17 di `scripts/e2e.sh`)
+
+| # | Bug (kondisi sebelum) | Perbaikan |
+|---|---|---|
+| 1 | Checkout pinjaman kedua untuk barang yang sedang Dipinjam berhasil — BAST ganda untuk satu barang fisik | `CreateLoan` menolak bila barang punya peminjaman aktif (`LoanRepo.FindActiveByItem`); `CheckoutLoan` memeriksa ulang status barang saat pengeluaran |
+| 2 | Barang Dalam Perbaikan / Dihapuskan dapat diajukan pinjam | Daftar status terlarang di `CreateLoan` dilengkapi: Dipinjam, Menunggu Pelabelan, Dalam Perbaikan, Dihapuskan |
+| 3 | Tanggal kembali berupa string bebas ("besok") tersimpan & merusak hitungan terlambat | Validasi format ketat `YYYY-MM-DD` di `CreateLoan`. Tanggal lampau sengaja diizinkan (pencatatan backdating) — keterlambatan tetap terhitung |
+| 4 | Nilai perolehan negatif diterima; tahun perolehan 2099 diterima | `validateEvidence` (dipakai buat & ubah barang): nilai < 0 → 422; tahun di luar 1990..tahun berjalan → 422. Nilai 0 tetap sah (hibah) |
+| 5 | Nomor PO sama diterima penuh berkali-kali; stok naik berlipat; status PO dihitung per dokumen | `GRRepo.SumByPO` + penjaga kumulatif di `CreateReceipt`: akumulasi diterima+ditolak semua dokumen PO tidak boleh melewati jumlah dipesan dokumen pertama; sisa & status PO kini kumulatif |
+| 6 | Satu Super Admin dapat memutus kedua jenjang penghapusan sendirian | Mesin persetujuan: pejabat yang sudah memutus satu jenjang tidak boleh memutus jenjang lain pada pengajuan yang sama (`ApprovalRepo.ListActions`) |
+| 7 | Pimpinan unit A dapat memutus pengajuan unit B | Mesin persetujuan: pemutus terikat unit hanya boleh memutus pengajuan dari unitnya (`claims.UnitID` vs `ApplicantUnit`) |
+| 8 | Bukti basi: checkout/return siklus baru lolos memakai foto siklus sebelumnya | `RequireKindSince` + `EvidenceRepo.FindKindSince`: foto keluar wajib diunggah sejak pengajuan dibuat; foto masuk sejak barang keluar |
+| 9 | Berkas 0 byte diterima sebagai bukti | `EvidenceService.Upload`: isi dibaca terbatas & ditolak bila kosong |
+| 10 | Berkas teks diganti nama `.jpg` diterima sebagai foto | Pemeriksaan isi (magic bytes via `http.DetectContentType`) harus cocok keluarga formatnya |
+| 11 | Token pengguna yang dinonaktifkan tetap berlaku sampai kedaluwarsa; peran lama tetap terpakai | `middleware.AuthChecked`: setiap permintaan memuat ulang pengguna — nonaktif → 401; peran/peran tambahan/unit disegarkan dari DB. Konsekuensi: satu query tambahan per permintaan (dapat diterima pada skala aplikasi ini) |
+
+Fikstur regresi ikut diperbarui: berkas bukti contoh di `e2e.sh` kini
+berisi header JPEG/PDF asli (sebelumnya teks biasa — persis pola yang
+kini ditolak perbaikan #10).
+
+### 15.3 Yang terverifikasi BUKAN bug (sempat dicurigai, terbukti benar)
+
+Putus pengajuan yang sudah final → 422; jenjang akhir menolak Pimpinan
+dengan 403 (setelah gerbang bukti lolos); gerbang foto pemusnahan
+menolak keputusan final TANPA mengonsumsi keputusan; hapus
+kategori/ruangan yang dipakai → 422; unduh bukti yang berkas fisiknya
+hilang → 404 anggun; keterlambatan 1 hari kalender → 1 hari; finalisasi
+opname sebelum semua dicek → 422; dashboard == KIB == semesteran pada
+momen yang sama; perjalanan utuh satu barang (penerimaan → registrasi
+→ label → pinjam → servis → mutasi → penghapusan) konsisten di setiap
+langkah termasuk angka dashboard.
+
+### 15.4 Observasi yang dibiarkan (dengan alasan)
+
+- Penerimaan 0/0/0 tercatat sebagai dokumen "Belum Tuntas" — tidak
+  menggerakkan stok; berguna sebagai catatan kedatangan bertahap.
+- Dua sesi opname draf untuk lokasi sama dapat bersamaan aktif —
+  tindak lanjut selisihnya digerbangi larangan usulan penghapusan
+  ganda di mesin persetujuan.
+- Tidak ada penguncian akun setelah gagal login berulang (kredensial
+  tetap dibandingkan bcrypt; kandidat peningkatan keamanan berikutnya).
+- Sidebar menampilkan semua menu ke semua peran; otorisasi ditegakkan
+  penuh di server (403), jadi ini murni soal kerapian tampilan.
+- Keterlambatan dihitung per periode 24 jam dari tanggal jatuh tempo
+  (tengah malam), bukan selisih tanggal kalender murni — selisihnya
+  hanya terasa pada pengembalian <24 jam melewati tengah malam.
+
+### 15.5 Hasil akhir putaran
+
+Regresi gabungan: **168/168 pemeriksaan lulus** (146 lama + 22 baru di
+S17), `go build`/`go vet`/`gofmt`/`go test` bersih, `next build`
+bersih. Perbaikan diverifikasi hidup satu per satu terhadap build
+baru (bukan hanya lewat regresi).

@@ -76,6 +76,24 @@ func (s *CycleService) CreateReceipt(actor *util.Claims, in CreateReceiptInput) 
 		in.QtyReceived+in.QtyRejected > in.QtyOrdered {
 		return nil, ErrValidasi{"jumlah tidak konsisten: diterima + ditolak tidak boleh melebihi dipesan"}
 	}
+	// Penjaga over-receipt LINTAS dokumen (temuan uji manual Fase B):
+	// pemeriksaan di atas hanya berlaku per dokumen — tanpa penjumlahan
+	// kumulatif, nomor PO yang sama dapat diterima penuh berkali-kali dan
+	// stok naik berlipat. Jumlah dipesan yang otoritatif adalah dokumen
+	// pertama untuk PO ini; sisa dihitung dari akumulasi semua dokumen.
+	prevReceived, prevRejected, poOrdered, err := s.GRs.SumByPO(in.PONo)
+	if err != nil {
+		return nil, err
+	}
+	if poOrdered == 0 {
+		poOrdered = int64(in.QtyOrdered)
+	}
+	sudahMasuk := prevReceived + prevRejected
+	if sudahMasuk+int64(in.QtyReceived+in.QtyRejected) > poOrdered {
+		return nil, ErrValidasi{fmt.Sprintf(
+			"penerimaan untuk PO %s akan melebihi jumlah dipesan (%d): sudah tercatat %d, sisa tinggal %d",
+			in.PONo, poOrdered, sudahMasuk, poOrdered-sudahMasuk)}
+	}
 	// Gerbang bukti penerimaan.
 	if _, err := RequireKind(s.Evidence, "goods_receipts", in.PONo, "foto_penerimaan",
 		"foto penerimaan wajib diunggah sebelum mencatat penerimaan"); err != nil {
@@ -96,7 +114,9 @@ func (s *CycleService) CreateReceipt(actor *util.Claims, in CreateReceiptInput) 
 	if err != nil {
 		return nil, err
 	}
-	remaining := in.QtyOrdered - in.QtyReceived - in.QtyRejected
+	// Sisa & status PO kini KUMULATIF per nomor PO (bukan per dokumen):
+	// penerimaan lanjutan mengurangi sisa yang sama sampai benar-benar tuntas.
+	remaining := int(poOrdered - sudahMasuk - int64(in.QtyReceived+in.QtyRejected))
 	poStatus := "Tuntas"
 	if remaining > 0 {
 		poStatus = "Belum Tuntas"
@@ -104,7 +124,7 @@ func (s *CycleService) CreateReceipt(actor *util.Claims, in CreateReceiptInput) 
 	g := &models.GoodsReceipt{
 		GRNo: grNo, PONo: in.PONo, Sender: in.Sender, ItemName: in.ItemName,
 		Category: in.Category, Kind: in.Kind, StockCode: in.StockCode,
-		WarehouseCode: in.WarehouseCode, QtyOrdered: in.QtyOrdered,
+		WarehouseCode: in.WarehouseCode, QtyOrdered: int(poOrdered),
 		QtyReceived: in.QtyReceived, QtyRejected: in.QtyRejected,
 		QtyRemaining: remaining, POStatus: poStatus, Note: in.Note,
 		CreatedBy: actor.Name,
@@ -340,6 +360,15 @@ func (s *CycleService) CreateLoan(actor *util.Claims, in CreateLoanInput) (*mode
 	if strings.TrimSpace(in.Borrower) == "" || strings.TrimSpace(in.DueDate) == "" {
 		return nil, ErrValidasi{"peminjam dan tanggal kembali wajib diisi"}
 	}
+	// Tanggal kembali harus tanggal kalender yang SAH (temuan uji manual
+	// Fase B: string bebas seperti "besok" tersimpan apa adanya dan
+	// merusak hitungan keterlambatan secara diam-diam). Tanggal lampau
+	// sengaja DIIZINKAN: pencatatan peminjaman yang sudah berjalan
+	// (backdating) adalah pemakaian nyata, dan keterlambatannya memang
+	// harus terhitung saat pengembalian.
+	if _, err := time.Parse("2006-01-02", in.DueDate); err != nil {
+		return nil, ErrValidasi{"tanggal kembali harus berformat YYYY-MM-DD"}
+	}
 	it, err := s.Items.FindByID(in.ItemID)
 	if err != nil {
 		return nil, err
@@ -347,8 +376,19 @@ func (s *CycleService) CreateLoan(actor *util.Claims, in CreateLoanInput) (*mode
 	if it == nil {
 		return nil, ErrValidasi{"barang tidak ditemukan"}
 	}
-	if it.Status == "Dipinjam" || it.Status == "Menunggu Pelabelan" {
+	// Barang yang sedang keluar, belum berlabel, sedang diperbaiki, atau
+	// sudah dihapuskan tidak dapat dipinjam (uji manual Fase B: status
+	// Dalam Perbaikan & Dihapuskan sebelumnya lolos).
+	switch it.Status {
+	case "Dipinjam", "Menunggu Pelabelan", "Dalam Perbaikan", "Dihapuskan":
 		return nil, ErrValidasi{"barang berstatus " + it.Status + " tidak dapat dipinjam"}
+	}
+	// Satu barang fisik = satu peminjaman aktif. Tanpa penjaga ini dua
+	// pengajuan dapat sama-sama disetujui lalu sama-sama dikeluarkan.
+	if aktif, err := s.Loans.FindActiveByItem(it.ID); err != nil {
+		return nil, err
+	} else if aktif != nil {
+		return nil, ErrValidasi{"barang masih memiliki peminjaman aktif " + aktif.LoanNo + " (status: " + aktif.Status + ")"}
 	}
 	no, err := s.Loans.NextLoanNo(time.Now().Year())
 	if err != nil {
@@ -407,8 +447,18 @@ func (s *CycleService) CheckoutLoan(actor *util.Claims, loanID int64) (*models.L
 	if err != nil {
 		return nil, err
 	}
-	ev, err := RequireKind(s.Evidence, "items", it.Code, "foto_keluar",
-		"foto kondisi keluar wajib diunggah sebelum barang diserahkan ke peminjam")
+	// Cek ulang keadaan barang SAAT pengeluaran (temuan uji manual
+	// Fase B): persetujuan diberikan di masa lalu — barang bisa saja
+	// sudah keluar lewat peminjaman lain, masuk perbaikan, atau
+	// dihapuskan sejak itu. Tanpa cek ini dua BAST dapat terbit untuk
+	// satu barang fisik yang sama.
+	if it.Status == "Dipinjam" || it.Status == "Dalam Perbaikan" || it.Status == "Dihapuskan" {
+		return nil, ErrValidasi{"barang berstatus " + it.Status + " — tidak dapat dikeluarkan untuk peminjaman ini"}
+	}
+	// Foto keluar harus SEGAR: diunggah sejak pengajuan ini dibuat,
+	// bukan sisa siklus pinjam sebelumnya.
+	ev, err := RequireKindSince(s.Evidence, "items", it.Code, "foto_keluar", sejak(l.CreatedAt),
+		"foto kondisi keluar untuk peminjaman ini wajib diunggah sebelum barang diserahkan ke peminjam")
 	if err != nil {
 		return nil, err
 	}
@@ -459,8 +509,11 @@ func (s *CycleService) ReturnLoan(actor *util.Claims, loanID int64) (*models.Loa
 	if err != nil {
 		return nil, err
 	}
-	ev, err := RequireKind(s.Evidence, "items", it.Code, "foto_masuk",
-		"foto kondisi masuk wajib diunggah sebelum pengembalian dicatat")
+	// Foto masuk juga harus SEGAR: diunggah sejak barang keluar pada
+	// peminjaman ini — foto masuk siklus lama tidak membuktikan apa pun
+	// tentang pengembalian kali ini.
+	ev, err := RequireKindSince(s.Evidence, "items", it.Code, "foto_masuk", sejak(l.CheckoutAt),
+		"foto kondisi masuk untuk peminjaman ini wajib diunggah sebelum pengembalian dicatat")
 	if err != nil {
 		return nil, err
 	}
@@ -485,6 +538,16 @@ func (s *CycleService) ReturnLoan(actor *util.Claims, loanID int64) (*models.Loa
 	s.log(actor, "LOAN_RETURN", "loans", l.LoanNo,
 		fmt.Sprintf("Pengembalian %s tercatat (terlambat %d hari)", it.Code, late))
 	return s.Loans.FindByID(loanID)
+}
+
+// sejak menormalkan penanda waktu DB/aplikasi ke bentuk
+// "2006-01-02 15:04:05" agar aman dibandingkan sebagai string di SQL
+// (menangani varian dengan pemisah 'T' atau detik pecahan).
+func sejak(s string) string {
+	if len(s) > 19 {
+		s = s[:19]
+	}
+	return strings.Replace(s, "T", " ", 1)
 }
 
 // LoanDetail melengkapi peminjaman dengan bukti keluar & masuk untuk
