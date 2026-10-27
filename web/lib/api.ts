@@ -157,6 +157,21 @@ export interface Loan {
   hari_terlambat: number;
 }
 
+// sesiBerakhir menangani token kedaluwarsa/ditolak (401) secara
+// terpusat (Ronde Review): sebelumnya 401 hanya menjadi pesan error
+// abadi di halaman — pengguna terdampar dengan token mati dan harus
+// keluar manual. Kini simpanan sesi dibersihkan dan pengguna
+// diarahkan ke halaman login dengan anggun.
+export function sesiBerakhir() {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.removeItem("inventrack-auth");
+  } catch { /* abaikan */ }
+  if (!window.location.pathname.startsWith("/login")) {
+    window.location.assign("/login");
+  }
+}
+
 async function request<T>(path: string, token: string | null, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_URL}/api/v1${path}`, {
     ...init,
@@ -168,9 +183,42 @@ async function request<T>(path: string, token: string | null, init?: RequestInit
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
+    if (res.status === 401 && token) sesiBerakhir();
     throw new Error(body.error || `Permintaan gagal (${res.status})`);
   }
   return body.data as T;
+}
+
+// bukaCetak membuka dokumen cetak (BAST/BA/laporan) di tab baru
+// DENGAN token (Ronde Review): tautan <a href> polos tidak membawa
+// header Authorization, sehingga semua tombol Cetak dulu berakhir
+// pada halaman {"error":"token tidak ada — silakan login"}.
+// Dokumen diambil sebagai blob lalu dibuka; jendela kosong dibuka
+// lebih dulu (di dalam gestur klik) agar tidak diblokir popup
+// blocker. path boleh "/basts/1/print" atau lengkap "/api/v1/…"
+// (tautan_cetak dari endpoint dokumen sudah memuat prefiksnya).
+export async function bukaCetak(token: string, path: string): Promise<void> {
+  const win = typeof window !== "undefined" ? window.open("", "_blank") : null;
+  try {
+    const url = path.startsWith("/api/v1") ? `${API_URL}${path}` : `${API_URL}/api/v1${path}`;
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      if (res.status === 401) sesiBerakhir();
+      throw new Error(body.error || `Gagal membuka dokumen (${res.status})`);
+    }
+    const blob = await res.blob();
+    const objUrl = URL.createObjectURL(blob);
+    if (win) {
+      win.location.href = objUrl;
+    } else {
+      window.open(objUrl, "_blank");
+    }
+    setTimeout(() => URL.revokeObjectURL(objUrl), 60_000);
+  } catch (e) {
+    if (win) win.close();
+    throw e;
+  }
 }
 
 export const apiRoles = {
@@ -231,7 +279,10 @@ export const api = {
       body: fd,
     });
     const body = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(body.error || `Unggahan gagal (${res.status})`);
+    if (!res.ok) {
+      if (res.status === 401) sesiBerakhir();
+      throw new Error(body.error || `Unggahan gagal (${res.status})`);
+    }
     return body.data as Evidence;
   },
   evidenceByAsset: (token: string, kode: string) =>

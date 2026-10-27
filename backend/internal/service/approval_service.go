@@ -188,7 +188,7 @@ func (e *ApprovalEngine) Buat(actor *util.Claims, jenis, refType string, refID i
 		return nil, err
 	}
 	a.ID = id
-	e.log(actor, "APPROVAL_CREATE", no,
+	e.log(actor, "APPROVAL_CREATE", a.ApprovalNo,
 		fmt.Sprintf("Mengajukan %s: %s (jenjang %d dari %d — %s)", jenis, judul, 1, total, a.CurrentRole))
 	e.Notif.EmitPersetujuan(a) // M4: outbox persetujuan menunggu (nil aman)
 	return a, nil
@@ -272,10 +272,30 @@ func (e *ApprovalEngine) Putuskan(actor *util.Claims, a *models.Approval, setuju
 	a.LastDecidedBy = actor.Name
 	a.LastDecidedAt = now
 
+	// klaim menerapkan transisi keadaan pengajuan sebagai KLAIM
+	// ATOMIK pada jenjang yang dibaca pemanggil (stageHarapan): bila
+	// permintaan lain sudah memutus jenjang yang sama lebih dulu,
+	// klaim gagal — catatan keputusan barusan dibatalkan lagi dan
+	// putusan ini ditolak sebagai keputusan ganda (temuan ronde
+	// review: dua putusan akhir paralel sama-sama tercatat 200 dan
+	// jenjang akhir terputus dua kali).
+	stageHarapan := act.Stage
+	klaim := func() error {
+		ok, err := e.Approvals.UpdateBilaJenjang(a, stageHarapan)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			_ = e.Approvals.DeleteAction(act.ID)
+			return ErrValidasi{"pengajuan ini baru saja diputus pada jenjang yang sama oleh permintaan lain — keputusan ganda ditolak; muat ulang antrean"}
+		}
+		return nil
+	}
+
 	if !setuju {
 		a.Status = "Ditolak"
 		a.RejectReason = catatan
-		if err := e.Approvals.Update(a); err != nil {
+		if err := klaim(); err != nil {
 			return HasilPutusan{}, err
 		}
 		e.log(actor, "APPROVAL_REJECT", a.ApprovalNo,
@@ -286,7 +306,7 @@ func (e *ApprovalEngine) Putuskan(actor *util.Claims, a *models.Approval, setuju
 	if a.Stage < a.StagesTotal {
 		a.Stage++
 		a.CurrentRole = peranJenjangUntuk(a.Kind, a.Stage, a.StagesTotal)
-		if err := e.Approvals.Update(a); err != nil {
+		if err := klaim(); err != nil {
 			return HasilPutusan{}, err
 		}
 		e.log(actor, "APPROVAL_ADVANCE", a.ApprovalNo,
@@ -296,7 +316,7 @@ func (e *ApprovalEngine) Putuskan(actor *util.Claims, a *models.Approval, setuju
 	}
 
 	a.Status = "Disetujui"
-	if err := e.Approvals.Update(a); err != nil {
+	if err := klaim(); err != nil {
 		return HasilPutusan{}, err
 	}
 	e.log(actor, "APPROVAL_APPROVE", a.ApprovalNo,

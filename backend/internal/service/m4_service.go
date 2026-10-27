@@ -136,9 +136,9 @@ func (s *M4Service) BuatSesi(actor *util.Claims, in CreateOpnameInput) (*models.
 		return nil, err
 	}
 	sess.ID = id
-	s.log(actor, "OPNAME_CREATE", "opname", no,
+	s.log(actor, "OPNAME_CREATE", "opname", sess.OpnameNo,
 		fmt.Sprintf("Membuat sesi opname %s (%s) — cakupan %s, %d barang dalam daftar periksa; pemimpin: %s",
-			no, title, scope, len(rows), leader))
+			sess.OpnameNo, title, scope, len(rows), leader))
 	return s.DetailSesi(id)
 }
 
@@ -333,8 +333,15 @@ func (s *M4Service) FinalisasiSesi(actor *util.Claims, sessionID int64) (*models
 	raw.BANo = baNo
 	raw.FinalizedBy = actor.Name
 	raw.FinalizedAt = time.Now().Format("2006-01-02 15:04")
-	if err := s.Opname.UpdateSession(raw); err != nil {
+	// Klaim atomik Draf → Final SEBELUM tindak lanjut dibuat:
+	// finalisasi ganda bersamaan hanya dimenangkan satu; yang kalah
+	// berhenti di sini dan tidak membuat usulan penghapusan ganda.
+	menang, err := s.Opname.UpdateSessionBilaStatus(raw, "Draf")
+	if err != nil {
 		return nil, err
+	}
+	if !menang {
+		return nil, ErrValidasi{"sesi ini baru saja difinalisasi oleh permintaan lain — muat ulang daftar"}
 	}
 	s.log(actor, "OPNAME_FINAL", "opname", sess.OpnameNo,
 		fmt.Sprintf("Memfinalisasi opname %s — Berita Acara Opname %s terbit (%d barang diperiksa, %d selisih)",
@@ -387,10 +394,10 @@ func (s *M4Service) FinalisasiSesi(actor *util.Claims, sessionID int64) (*models
 		if err := s.Disposals.Update(d); err != nil {
 			return nil, err
 		}
-		followUps = append(followUps, no+" / "+a.ApprovalNo)
-		s.log(actor, "OPNAME_FOLLOWUP", "disposals", no,
+		followUps = append(followUps, d.DisposalNo+" / "+a.ApprovalNo)
+		s.log(actor, "OPNAME_FOLLOWUP", "disposals", d.DisposalNo,
 			fmt.Sprintf("Selisih opname %s untuk %s menjadi usulan penghapusan %s (pengajuan %s) — menunggu persetujuan berjenjang",
-				sess.OpnameNo, it.Code, no, a.ApprovalNo))
+				sess.OpnameNo, it.Code, d.DisposalNo, a.ApprovalNo))
 	}
 	out, err := s.DetailSesi(sessionID)
 	if err != nil {
@@ -668,6 +675,16 @@ func (s *M4Service) DaftarDokumen(actor *util.Claims) ([]models.Document, error)
 
 // ---------------- Scan QR ----------------
 
+// potongKode memangkas kode untuk pesan error: kode hasil pindai/
+// ketik dapat berisi ribuan karakter dan tidak boleh menggembungkan
+// respons error (temuan ronde review).
+func potongKode(kode string) string {
+	if len(kode) > 50 {
+		return kode[:50] + "…"
+	}
+	return kode
+}
+
 // ScanLookup mencari barang dari kode aset (payload QR label M2 =
 // kode aset persis) dan menghitung aksi cepat yang BOLEH dilakukan
 // peran pemanggil — dihitung di backend agar klien lain (aplikasi HP)
@@ -682,7 +699,7 @@ func (s *M4Service) ScanLookup(actor *util.Claims, kode string) (*models.ScanRes
 		return nil, err
 	}
 	if it == nil {
-		return nil, ErrValidasi{"kode aset tidak dikenal: " + kode}
+		return nil, ErrValidasi{"kode aset tidak dikenal: " + potongKode(kode)}
 	}
 	if ScopeOf(actor) != nil && it.UnitID != *ScopeOf(actor) {
 		return nil, ErrDiLuarCakupan
@@ -720,7 +737,7 @@ func (s *M4Service) LaporRusak(actor *util.Claims, kode, catatan string) (*model
 		return nil, err
 	}
 	if it == nil {
-		return nil, ErrValidasi{"kode aset tidak dikenal: " + kode}
+		return nil, ErrValidasi{"kode aset tidak dikenal: " + potongKode(kode)}
 	}
 	if it.Status == "Dihapuskan" {
 		return nil, ErrValidasi{"barang ini sudah dihapuskan"}

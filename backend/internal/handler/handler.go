@@ -5,6 +5,7 @@ package handler
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 
@@ -92,9 +93,15 @@ func (h *Handler) ListItems(c *gin.Context) {
 		ScopeUnitID: middleware.ScopeUnitID(cl),
 	}
 	if v := q.Get("unit_id"); v != "" {
-		if id, err := strconv.ParseInt(v, 10, 64); err == nil {
-			f.UnitID = &id
+		id, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			// Dulu nilai tak-numerik diabaikan diam-diam dan daftar
+			// tampil TANPA filter — pengguna mengira filter bekerja
+			// (temuan ronde review).
+			util.Fail(c.Writer, http.StatusBadRequest, "parameter unit_id harus berupa angka")
+			return
 		}
+		f.UnitID = &id
 	}
 	items, err := h.Items.List(f)
 	if err != nil {
@@ -171,6 +178,13 @@ func (h *Handler) UpdateItem(c *gin.Context) {
 
 // writeServiceError memetakan error service ke kode status kontrak API:
 // 422 aturan bisnis (gerbang bukti/alasan), 403 di luar cakupan, 500 sisanya.
+//
+// Cabang 500 TIDAK PERNAH menyisipkan teks error mentah ke respons:
+// teks itu dapat berisi rincian SQL persis (mis. "Error 1062 …
+// Duplicate entry … for key …") yang membocorkan struktur database
+// dan tidak dapat dipahami pengguna (temuan ronde review — kategori
+// duplikat, stok duplikat, dan checkout paralel semuanya bocor lewat
+// sini). Error aslinya dicatat di log server untuk penelusuran.
 func writeServiceError(c *gin.Context, err error) {
 	var ve service.ErrValidasi
 	var te service.ErrTerlarang
@@ -183,7 +197,10 @@ func writeServiceError(c *gin.Context, err error) {
 	case errors.Is(err, service.ErrDiLuarCakupan):
 		util.Fail(c.Writer, http.StatusForbidden, err.Error())
 	default:
-		util.Fail(c.Writer, http.StatusInternalServerError, "kesalahan server: "+err.Error())
+		slog.Error("kesalahan internal saat melayani permintaan",
+			"path", c.Request.URL.Path, "error", err)
+		util.Fail(c.Writer, http.StatusInternalServerError,
+			"kesalahan server — silakan coba lagi; bila terus berlanjut, hubungi admin")
 	}
 }
 

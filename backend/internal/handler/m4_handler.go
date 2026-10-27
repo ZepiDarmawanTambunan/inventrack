@@ -172,10 +172,39 @@ func (h *Handler) ReportDBR(c *gin.Context) {
 	util.OK(c.Writer, http.StatusOK, rep)
 }
 
+// paramsSemester membaca & memvalidasi parameter tahun/semester
+// laporan. Parameter yang HADIR tetapi tak sah ditolak 400 (temuan
+// ronde review: dulu tahun=abc/semester=3 diam-diam diganti periode
+// berjalan dan tahun=99999 diterima — label periode omong kosong
+// dapat tercetak di laporan resmi). Parameter absen → 0 (bawaan
+// periode berjalan di service).
+func paramsSemester(c *gin.Context) (int, int, bool) {
+	tahun, semester := 0, 0
+	if v, hadir := c.GetQuery("tahun"); hadir && v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 2000 || n > 2100 {
+			util.Fail(c.Writer, http.StatusBadRequest, "parameter tahun harus berupa angka 2000–2100")
+			return 0, 0, false
+		}
+		tahun = n
+	}
+	if v, hadir := c.GetQuery("semester"); hadir && v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || (n != 1 && n != 2) {
+			util.Fail(c.Writer, http.StatusBadRequest, "parameter semester harus 1 atau 2")
+			return 0, 0, false
+		}
+		semester = n
+	}
+	return tahun, semester, true
+}
+
 // ReportSemester: GET /api/v1/reports/semester?tahun=&semester=
 func (h *Handler) ReportSemester(c *gin.Context) {
-	tahun, _ := strconv.Atoi(c.Query("tahun"))
-	semester, _ := strconv.Atoi(c.Query("semester"))
+	tahun, semester, ok := paramsSemester(c)
+	if !ok {
+		return
+	}
 	rep, err := h.M4.LaporanSemesteran(middleware.User(c), tahun, semester)
 	if err != nil {
 		util.Fail(c.Writer, http.StatusInternalServerError, "gagal menyusun laporan semesteran")
@@ -259,8 +288,10 @@ func (h *Handler) PrintDBR(c *gin.Context) {
 
 // PrintSemester: GET /api/v1/reports/semester/print?tahun=&semester=
 func (h *Handler) PrintSemester(c *gin.Context) {
-	tahun, _ := strconv.Atoi(c.Query("tahun"))
-	semester, _ := strconv.Atoi(c.Query("semester"))
+	tahun, semester, ok := paramsSemester(c)
+	if !ok {
+		return
+	}
 	rep, err := h.M4.LaporanSemesteran(middleware.User(c), tahun, semester)
 	if err != nil {
 		util.Fail(c.Writer, http.StatusInternalServerError, "gagal menyusun laporan semesteran")

@@ -72,8 +72,16 @@ func (s *CycleService) CreateReceipt(actor *util.Claims, in CreateReceiptInput) 
 	if in.Kind != "habis_pakai" && in.Kind != "aset_baru" {
 		return nil, ErrValidasi{"jenis penerimaan harus habis_pakai atau aset_baru"}
 	}
-	if in.QtyOrdered <= 0 || in.QtyReceived < 0 || in.QtyRejected < 0 ||
-		in.QtyReceived+in.QtyRejected > in.QtyOrdered {
+	// Pesan dipecah per sebab (temuan ronde review: penerimaan serba
+	// nol dulu ditolak dengan pesan "melebihi dipesan" yang tidak
+	// menjelaskan masalah sebenarnya).
+	if in.QtyOrdered <= 0 {
+		return nil, ErrValidasi{"jumlah dipesan harus lebih dari 0"}
+	}
+	if in.QtyReceived < 0 || in.QtyRejected < 0 {
+		return nil, ErrValidasi{"jumlah diterima dan ditolak tidak boleh negatif"}
+	}
+	if in.QtyReceived+in.QtyRejected > in.QtyOrdered {
 		return nil, ErrValidasi{"jumlah tidak konsisten: diterima + ditolak tidak boleh melebihi dipesan"}
 	}
 	// Penjaga over-receipt LINTAS dokumen (temuan uji manual Fase B):
@@ -147,7 +155,7 @@ func (s *CycleService) CreateReceipt(actor *util.Claims, in CreateReceiptInput) 
 		return nil, err
 	}
 	g.ID = id
-	s.log(actor, "RECEIPT", "goods_receipts", grNo,
+	s.log(actor, "RECEIPT", "goods_receipts", g.GRNo,
 		fmt.Sprintf("Menerima %s (PO %s): dipesan %d, diterima baik %d, ditolak %d — status PO %s",
 			in.ItemName, in.PONo, in.QtyOrdered, in.QtyReceived, in.QtyRejected, poStatus))
 	return s.GRs.FindByID(id)
@@ -287,6 +295,14 @@ func (s *CycleService) CreateBast(actor *util.Claims, in CreateBastInput) (*mode
 	if strings.TrimSpace(in.ToParty) == "" {
 		return nil, ErrValidasi{"pihak penerima wajib diisi"}
 	}
+	// Tanggal BAST tercetak apa adanya di dokumen resmi — string
+	// tanggal tak sah ("2026-13-45", "kemarin") tidak boleh lolos
+	// tersimpan (temuan ronde review).
+	if in.BastDate != "" {
+		if _, err := time.Parse("2006-01-02", in.BastDate); err != nil {
+			return nil, ErrValidasi{"tanggal BAST harus tanggal yang sah berformat YYYY-MM-DD"}
+		}
+	}
 	it, err := s.Items.FindByID(in.ItemID)
 	if err != nil {
 		return nil, err
@@ -338,8 +354,8 @@ func (s *CycleService) CreateBast(actor *util.Claims, in CreateBastInput) (*mode
 	if err := s.Items.SetItemPlacement(it.ID, in.ToParty, locCode, unitID, status); err != nil {
 		return nil, err
 	}
-	s.log(actor, "BAST", "basts", no,
-		fmt.Sprintf("Menerbitkan BAST %s (%s) untuk %s → %s", no, in.Kind, it.Code, in.ToParty))
+	s.log(actor, "BAST", "basts", b.BastNo,
+		fmt.Sprintf("Menerbitkan BAST %s (%s) untuk %s → %s", b.BastNo, in.Kind, it.Code, in.ToParty))
 	return s.Basts.FindByID(id)
 }
 
@@ -366,8 +382,15 @@ func (s *CycleService) CreateLoan(actor *util.Claims, in CreateLoanInput) (*mode
 	// sengaja DIIZINKAN: pencatatan peminjaman yang sudah berjalan
 	// (backdating) adalah pemakaian nyata, dan keterlambatannya memang
 	// harus terhitung saat pengembalian.
-	if _, err := time.Parse("2006-01-02", in.DueDate); err != nil {
+	tglKembali, err := time.Parse("2006-01-02", in.DueDate)
+	if err != nil {
 		return nil, ErrValidasi{"tanggal kembali harus berformat YYYY-MM-DD"}
+	}
+	// Tanggal nol/sentinel ("0001-01-01") lolos Parse tetapi bukan
+	// tanggal nyata — hitungan keterlambatannya akan meledak menjadi
+	// ratusan ribu hari (temuan ronde review).
+	if tglKembali.Year() < 2000 {
+		return nil, ErrValidasi{"tanggal kembali tidak sah — periksa kembali tanggalnya"}
 	}
 	it, err := s.Items.FindByID(in.ItemID)
 	if err != nil {
@@ -409,7 +432,7 @@ func (s *CycleService) CreateLoan(actor *util.Claims, in CreateLoanInput) (*mode
 	// riwayat keputusan berlaku seragam untuk semua jenis pengajuan.
 	if s.Engine != nil {
 		a, err := s.Engine.Buat(actor, "Peminjaman", "loans", id,
-			fmt.Sprintf("Peminjaman %s (%s) untuk %s — kembali %s", it.Code, no, in.Borrower, in.DueDate),
+			fmt.Sprintf("Peminjaman %s (%s) untuk %s — kembali %s", it.Code, l.LoanNo, in.Borrower, in.DueDate),
 			util.NilaiBuku(it.AcquisitionValue, it.Category, it.AcquisitionYear, time.Now().Year()))
 		if err != nil {
 			return nil, err
@@ -419,7 +442,7 @@ func (s *CycleService) CreateLoan(actor *util.Claims, in CreateLoanInput) (*mode
 			return nil, err
 		}
 	}
-	s.log(actor, "LOAN_CREATE", "loans", no,
+	s.log(actor, "LOAN_CREATE", "loans", l.LoanNo,
 		fmt.Sprintf("Mengajukan peminjaman %s untuk %s (kembali %s)", it.Code, in.Borrower, in.DueDate))
 	return s.Loans.FindByID(id)
 }
@@ -482,21 +505,32 @@ func (s *CycleService) CheckoutLoan(actor *util.Claims, loanID int64) (*models.L
 		Note: "BAST peminjaman " + l.LoanNo, Status: "Terbit",
 		EvidenceCondition: &ev.ID, CreatedBy: actor.Name,
 	}
-	if _, err := s.Basts.Insert(b, actor.UserID); err != nil {
+	bastID, err := s.Basts.Insert(b, actor.UserID)
+	if err != nil {
 		return nil, err
+	}
+	l.Status = "Dipinjam"
+	l.BastNo = b.BastNo // nomor final dari repo (bisa hasil coba ulang)
+	l.CheckoutEvidence = &ev.ID
+	l.CheckoutAt = time.Now().Format("2006-01-02 15:04")
+	// KLAIM ATOMIK transisi Disetujui → Dipinjam: dua checkout
+	// bersamaan hanya dimenangkan satu; yang kalah menerima penolakan
+	// bersih dan BAST yang telanjur ia terbitkan dibatalkan lagi
+	// (temuan ronde review: checkout paralel meledak 500 tabrakan
+	// nomor BAST & nyaris menerbitkan dua dokumen).
+	menang, err := s.Loans.UpdateBilaStatus(l, "Disetujui")
+	if err != nil {
+		return nil, err
+	}
+	if !menang {
+		_ = s.Basts.Delete(bastID)
+		return nil, ErrValidasi{"peminjaman ini baru saja dikeluarkan oleh permintaan lain — muat ulang daftar"}
 	}
 	if err := s.Items.SetItemStatus(it.ID, "Dipinjam"); err != nil {
 		return nil, err
 	}
-	l.Status = "Dipinjam"
-	l.BastNo = no
-	l.CheckoutEvidence = &ev.ID
-	l.CheckoutAt = time.Now().Format("2006-01-02 15:04")
-	if err := s.Loans.Update(l); err != nil {
-		return nil, err
-	}
 	s.log(actor, "LOAN_CHECKOUT", "loans", l.LoanNo,
-		"Barang "+it.Code+" keluar dipinjam "+l.Borrower+" — BAST "+no+" terbit")
+		"Barang "+it.Code+" keluar dipinjam "+l.Borrower+" — BAST "+b.BastNo+" terbit")
 	return s.Loans.FindByID(loanID)
 }
 
@@ -552,8 +586,14 @@ func (s *CycleService) ReturnLoan(actor *util.Claims, loanID int64) (*models.Loa
 	l.ReturnEvidence = &ev.ID
 	l.ReturnedAt = now.Format("2006-01-02 15:04")
 	l.LateDays = late
-	if err := s.Loans.Update(l); err != nil {
+	// Klaim atomik Dipinjam → Kembali (pengembalian ganda bersamaan
+	// hanya dicatat satu kali).
+	menang, err := s.Loans.UpdateBilaStatus(l, "Dipinjam")
+	if err != nil {
 		return nil, err
+	}
+	if !menang {
+		return nil, ErrValidasi{"pengembalian ini baru saja dicatat oleh permintaan lain — muat ulang daftar"}
 	}
 	if err := s.Items.SetItemStatus(it.ID, "Tersedia"); err != nil {
 		return nil, err

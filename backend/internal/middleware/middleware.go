@@ -146,6 +146,40 @@ func RequireAnyPermission(keys ...string) gin.HandlerFunc {
 	}
 }
 
+// Keamanan memasang header keamanan dasar pada SEMUA respons
+// (Ronde Review): nosniff menutup penyelundupan tipe konten pada
+// unduhan bukti & halaman cetak; DENY mencegah pembingkaian halaman
+// cetak/API oleh situs lain; Referrer-Policy menahan kebocoran URL.
+func Keamanan() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Header("X-Content-Type-Options", "nosniff")
+		c.Header("X-Frame-Options", "DENY")
+		c.Header("Referrer-Policy", "no-referrer")
+		c.Next()
+	}
+}
+
+// BatasUkuranBody membatasi ukuran total body permintaan (Ronde
+// Review): sebelumnya body JSON 30 MB dibaca & diproses utuh dan
+// unggahan multipart raksasa tertulis ke cakram sementara sebelum
+// ditolak service. Di atas batas → 413 berpesan jelas. Batas 25 MB
+// memberi ruang di atas unggahan sah terbesar (dokumen 20 MB +
+// balutan multipart).
+func BatasUkuranBody(maks int64) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if c.Request.ContentLength > maks {
+			util.Fail(c.Writer, http.StatusRequestEntityTooLarge,
+				"ukuran permintaan melebihi batas maksimum 25 MB")
+			c.Abort()
+			return
+		}
+		if c.Request.Body != nil {
+			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maks)
+		}
+		c.Next()
+	}
+}
+
 // CORS mengizinkan frontend (origin terkonfigurasi) memanggil API dari browser.
 func CORS(origin string) gin.HandlerFunc {
 	return func(c *gin.Context) {

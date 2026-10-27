@@ -28,21 +28,45 @@ func (r *OpnameRepo) NextBANo(year int) (string, error) {
 	return nextNo(r.DB, "opname_sessions", "ba_no", "BAO-"+itoa(year)+"-", 4)
 }
 
-// Insert menyimpan sesi + seluruh baris daftar periksanya (satu transaksi).
+// Insert menyimpan sesi + seluruh baris daftar periksanya (satu
+// transaksi; nomor sesi dicoba ulang bila bertabrakan).
 func (r *OpnameRepo) Insert(s *models.OpnameSession, rows []models.OpnameItem) (int64, error) {
-	err := r.DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Create(s).Error; err != nil {
-			return err
-		}
-		for i := range rows {
-			rows[i].SessionID = s.ID
-			if err := tx.Create(&rows[i]).Error; err != nil {
-				return err
+	err := buatBernomor(
+		func() error {
+			return r.DB.Transaction(func(tx *gorm.DB) error {
+				if err := tx.Create(s).Error; err != nil {
+					return err
+				}
+				for i := range rows {
+					rows[i].SessionID = s.ID
+					if err := tx.Create(&rows[i]).Error; err != nil {
+						return err
+					}
+				}
+				return nil
+			})
+		},
+		func() error {
+			no, err := r.NextOpnameNo(tahunNomor(s.OpnameNo))
+			if err == nil {
+				s.OpnameNo = no
 			}
-		}
-		return nil
-	})
+			return err
+		})
 	return s.ID, err
+}
+
+// UpdateSessionBilaStatus adalah klaim atomik finalisasi sesi: update
+// hanya berlaku bila status baris masih statusHarapan ("Draf") —
+// finalisasi ganda bersamaan hanya dimenangkan satu permintaan.
+func (r *OpnameRepo) UpdateSessionBilaStatus(s *models.OpnameSession, statusHarapan string) (bool, error) {
+	res := r.DB.Model(&models.OpnameSession{}).
+		Where("id = ? AND status = ?", s.ID, statusHarapan).
+		Updates(map[string]any{
+			"status": s.Status, "ba_no": s.BANo,
+			"finalized_by": s.FinalizedBy, "finalized_at": s.FinalizedAt,
+		})
+	return res.RowsAffected == 1, res.Error
 }
 
 // FindByID mengambil satu sesi (tanpa daftar periksa).

@@ -20,6 +20,7 @@ export default function LabelPage() {
   const [gallery, setGallery] = useState<Evidence[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [sibuk, setSibuk] = useState(false);
   const { boleh } = useHak();
   const bolehTulis = boleh("labels.verify");
 
@@ -33,26 +34,30 @@ export default function LabelPage() {
     setSelected(it);
     setLabel(null); setGallery([]);
     if (!token) return;
-    api.labelData(token, it.id).then(setLabel).catch(() => {});
-    api.evidenceByAsset(token, it.kode).then(setGallery).catch(() => {});
+    api.labelData(token, it.id).then(setLabel).catch((e: Error) => setError(e.message));
+    api.evidenceByAsset(token, it.kode).then(setGallery).catch((e: Error) => setError(e.message));
   }
 
   async function verify() {
-    if (!token || !selected) return;
+    if (!token || !selected || sibuk) return;
+    setSibuk(true);
     try {
       const it = await api.verifyLabel(token, selected.id);
       setNotice(`${it.kode} terverifikasi — status sekarang: ${it.status}.`);
       setSelected(null); load();
     } catch (e) { setError(e instanceof Error ? e.message : "Gagal verifikasi"); }
+    finally { setSibuk(false); }
   }
 
   async function temp() {
-    if (!token || !selected) return;
+    if (!token || !selected || sibuk) return;
+    setSibuk(true);
     try {
       await api.tempLabel(token, selected.id, `Label sementara tulis tangan berkode ${selected.kode}`);
       setNotice(`Label sementara terpasang untuk ${selected.kode} — label cetak tetap wajib ditempel & diverifikasi.`);
       load();
     } catch (e) { setError(e instanceof Error ? e.message : "Gagal"); }
+    finally { setSibuk(false); }
   }
 
   return (
@@ -94,8 +99,8 @@ export default function LabelPage() {
                     label="Foto label tertempel (verifikasi)" wajib="wajib" onUploaded={() => select(selected)} />
                 </div>
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                  <button className="btn" onClick={verify}>Verifikasi → Siap Digunakan</button>
-                  <button className="btn ghost" onClick={temp}>Pasang Label Sementara</button>
+                  <button className="btn" disabled={sibuk} onClick={verify}>{sibuk ? "Memproses…" : "Verifikasi → Siap Digunakan"}</button>
+                  <button className="btn ghost" disabled={sibuk} onClick={temp}>Pasang Label Sementara</button>
                 </div>
               </>
             )}

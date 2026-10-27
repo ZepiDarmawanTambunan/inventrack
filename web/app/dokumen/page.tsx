@@ -6,7 +6,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
-import { API_URL, apiM4, type DocEntry } from "@/lib/api";
+import { apiM4, bukaCetak, type DocEntry } from "@/lib/api";
 import { useAuthStore } from "@/store/auth";
 
 export default function DokumenPage() {
@@ -48,9 +48,9 @@ export default function DokumenPage() {
                 <td>{d.judul}</td>
                 <td style={{ whiteSpace: "nowrap" }}>{d.tanggal || "—"}</td>
                 <td>
-                  <a className="btn ghost small" href={`${API_URL}${d.tautan_cetak}`} target="_blank" rel="noreferrer">
+                  <button className="btn ghost small" onClick={() => token && bukaCetak(token, d.tautan_cetak).catch((e: Error) => setError(e.message))}>
                     Cetak / PDF
-                  </a>
+                  </button>
                 </td>
               </tr>
             ))}

@@ -8,7 +8,7 @@ import { useCallback, useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
 import { useHak } from "@/lib/hak";
 import EvidenceUpload from "@/components/EvidenceUpload";
-import { api, apiM3, rp, API_URL, type Disposal, type Item } from "@/lib/api";
+import { api, apiM3, rp, bukaCetak, type Disposal, type Item } from "@/lib/api";
 import { useAuthStore } from "@/store/auth";
 
 const ALASAN = ["Rusak Berat", "Hilang", "Usang", "Tidak Ekonomis Diperbaiki", "Dijual / Lelang"];
@@ -56,9 +56,9 @@ export default function PenghapusanPage() {
                   <td>
                     <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
                       {d.no_ba_penghapusan && (
-                        <a className="btn ghost small" href={`${API_URL}/api/v1/disposals/${d.id}/print`} target="_blank" rel="noreferrer">
+                        <button className="btn ghost small" onClick={() => token && bukaCetak(token, `/disposals/${d.id}/print`).catch((e: Error) => setError(e.message))}>
                           Cetak BA
-                        </a>
+                        </button>
                       )}
                       {d.status === "Menunggu Persetujuan" && (d.alasan === "Rusak Berat" || d.alasan === "Dijual / Lelang") && token && bisa("penghapusan") && (
                         <span style={{ display: "inline-block", minWidth: 240 }}>
@@ -108,7 +108,7 @@ function DisposalForm({ token, onClose, onSaved }: {
   const set = (k: string, v: unknown) => setForm((f) => ({ ...f, [k]: v }));
   const item = items.find((i) => i.id === form.item_id);
 
-  useEffect(() => { api.items(token).then(setItems).catch(() => {}); }, [token]);
+  useEffect(() => { api.items(token).then(setItems).catch((e: Error) => setError(e.message)); }, [token]);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();

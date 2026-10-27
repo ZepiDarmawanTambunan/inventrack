@@ -26,7 +26,7 @@ export default function GudangPage() {
   const load = useCallback(() => {
     if (!token) return;
     api.stocks(token).then(setStocks).catch((e: Error) => setError(e.message));
-    api.receipts(token).then(setReceipts).catch(() => {});
+    api.receipts(token).then(setReceipts).catch((e: Error) => setError(e.message));
   }, [token]);
   useEffect(load, [load]);
 

@@ -1548,3 +1548,96 @@ lolos lalu tertolak lagi; peran baru "Kepala Gudang" + pengguna uji
 berhasil setelah dilepas; upaya melanggar anti-terkunci → 422;
 perubahan tercatat di log). Uji unit `internal/rbac` mengunci
 matriks bawaan agar tetap meniru penegakan lama.
+
+## 18. Ronde Review — UI/UX, Error Handling & Perburuan Bug (2026-10-27)
+
+Ronde ini BUKAN fitur baru: seluruh kode diperiksa ulang (inspeksi
+frontend 20 halaman + backend), lalu diserang dengan simulasi
+eksploratif di luar regresi (string ekstrem, injeksi, kirim
+ganda/paralel, tanggal tepi, paginasi & parameter sampah, unggahan
+tepi, JWT dimanipulasi, pencabutan izin di tengah sesi, snapshot
+pengaturan). Setiap temuan direproduksi dulu sebelum disebut bug.
+Hasil akhir: regresi **299/299** (259 lama + 40 pemeriksaan baru
+seksi **S21** yang mengunci semua perbaikan di bawah).
+
+### 18.1 Temuan & perbaikan — backend
+
+| # | Temuan (keparahan) | Bukti reproduksi | Perbaikan |
+|---|---|---|---|
+| B1 | **Putusan persetujuan paralel lolos dua-duanya** (tinggi) — jenjang akhir tercatat diputus dua kali oleh orang yang sama; riwayat memuat 3 keputusan untuk pengajuan 2 jenjang | Dua `POST /approvals/:id/decide` bersamaan → 200 + 200 | **Klaim atomik jenjang**: `ApprovalRepo.UpdateBilaJenjang` (UPDATE … WHERE status='Menunggu' AND stage=harapan); yang kalah klaim → catatan keputusannya dibatalkan (`DeleteAction`) dan ditolak 422 "keputusan ganda ditolak" |
+| B2 | **Error SQL mentah bocor ke klien** (tinggi) — `{"error":"kesalahan server: Error 1062 (23000): Duplicate entry …"}` pada kategori duplikat, stok duplikat, checkout balapan | Respons 500 berisi teks MySQL persis | `writeServiceError`: cabang 500 kini generik ("kesalahan server — silakan coba lagi…"), error asli hanya ke log server (`slog`) |
+| B3 | **Balapan nomor dokumen** (sedang) — semua nomor (BAST/PJ/APR/GR/BA/tiket/opname/kode aset) dibuat `MAX+1` tanpa kunci; insert bersamaan bertabrakan indeks unik | Checkout paralel → satu 200, satu 500 1062 `basts.bast_no` | Helper `repository/nomor.go` `buatBernomor`: insert yang menabrak nomor duplikat dicoba ulang dengan nomor segar (maks 5×) di semua repo bernomor |
+| B4 | **Checkout paralel** (sedang) — konsekuensi B2+B3 | Sama seperti B3 | Klaim atomik `LoanRepo.UpdateBilaStatus(…, "Disetujui")`; BAST pihak kalah dihapus lagi (kompensasi `BastRepo.Delete`); pola sama diterapkan ke pengembalian, eksekusi mutasi (`MutationRepo.UpdateBilaStatus`), dan finalisasi opname (`OpnameRepo.UpdateSessionBilaStatus`, klaim SEBELUM tindak lanjut dibuat) |
+| B5 | **Tanpa batas ukuran body** (sedang) — JSON 30 MB dibaca & diproses utuh; multipart raksasa tertulis ke cakram tmp sebelum ditolak | POST JSON 30 MB → 422 setelah diproses 0,33 dtk | Middleware `BatasUkuranBody` 25 MB: Content-Length di atas batas → **413** berpesan jelas; `MaxBytesReader` sebagai penahan belakang; unggahan memetakan `MaxBytesError` → 413 |
+| B6 | **Validasi master lolos** (sedang) — kategori bernama sama & stok berkode sama menabrak unik DB (→ B2); stok minimum −1 tersimpan | POST duplikat → 500; POST minimum −1 → 201 | Pemeriksaan duplikat lebih dulu di `SimpanKategori`/`SimpanStok` → 422 berpesan; jumlah & minimum negatif → 422 |
+| B7 | **Tanggal dokumen tak divalidasi** (sedang) — BAST bertanggal "2026-13-45" tersimpan & tercetak di dokumen resmi; tanggal kembali "0001-01-01" diterima (keterlambatan akan meledak ratusan ribu hari) | POST BAST → 201; POST loans → 201 | `CreateBast` memvalidasi tanggal kalender sah; `CreateLoan` menolak tahun < 2000 (tanggal lampau wajar tetap diizinkan — backdating sah, dibuktikan S8) |
+| B8 | **Header keamanan dasar belum ada** (rendah) | Inspeksi header respons | Middleware `Keamanan`: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` pada semua respons |
+| B9 | **Wildcard pencarian** (rendah) — `q=%` / `q=_` mengembalikan semua baris (LIKE tak terlolap) | GET /items?q=% → 16 baris | Kata kunci dilolapkan (`\`, `%`, `_`) di `ItemRepo.List` — pencarian selalu literal |
+| B10 | **Parameter diam-diam ditelan** (rendah) — `unit_id=abc` diabaikan (daftar tampil tanpa filter); parameter semester sampah (tahun=abc, semester=3, tahun=99999) diganti periode berjalan / diterima | Respons 200 menyesatkan | `unit_id` tak-numerik → 400; `paramsSemester` (dipakai JSON & cetak): tahun hadir harus 2000–2100, semester harus 1/2 → selain itu 400 |
+| B11 | **Pesan GR serba-nol menyesatkan** (rendah) — ditolak dengan pesan "melebihi dipesan" | POST GR 0/0/0 → 422 pesan salah sebab | Validasi dipecah per sebab: dipesan ≤ 0 / diterima-ditolak negatif / jumlah melebihi — masing-masing berpesan sendiri |
+| B12 | **Tipe konten bukti = klaim pengunggah** (rendah) — unduhan menyajikan tipe yang diklaim saat unggah, bukan isi sebenarnya | Unggah JPEG berklaim `image/png` → tersimpan image/png | Yang disimpan kini **hasil deteksi isi** (`http.DetectContentType`) |
+| B13 | **Enumerasi login lewat waktu** (rendah) — pesan error identik, tetapi email tak terdaftar dijawab tanpa bcrypt (jauh lebih cepat) | Inspeksi `AuthService.Login` | Banding bcrypt penyeimbang untuk jalur pengguna tak ditemukan/nonaktif |
+| B14 | **Nama barang tanpa batas** (rendah) — kolom TEXT menelan nama 5000 karakter (merusak tabel/label/dokumen) | PUT/POST nama ekstrem lolos gerbang | Maksimal 200 karakter di validasi barang (buat & ubah & registrasi) |
+| B15 | **Pesan scan menggembung** (rendah) — kode 3000 karakter dipantulkan utuh dalam pesan error | GET /scan?kode=3000 char | Kode di pesan dipangkas 50 karakter (`potongKode`) |
+
+Yang diperiksa dan ternyata **sudah benar** (ditegaskan ulang, bukan
+diubah): injeksi SQL (semua query terparameter — probe `' OR 1=1`
+tanpa efek); XSS tersimpan di halaman cetak (semua nilai lolos
+`html.EscapeString`, termasuk kop organisasi dari pengaturan);
+pemisahan tugas & satu-orang-satu-jenjang pada jalur serial; snapshot
+aturan jenjang (ambang diturunkan ke Rp1 di tengah pengajuan →
+putusan tetap 1 jenjang); pencabutan izin RBAC di tengah sesi berlaku
+seketika pada token lama; JWT kedaluwarsa/tanda tangan diubah → 401
+berpesan jelas; route tak dikenal & metode salah → 404 JSON; format
+respons error konsisten `{"error": "…"}` di semua handler; unggahan
+tepat 10 MB lolos, 10 MB+1 & 30 MB tertolak, ekstensi ganda
+(`foto.jpg.php`) tertolak, berkas kosong tertolak; mutasi massal
+berisi barang tak layak ditolak utuh dengan alasan per barang;
+finalisasi opname tanpa periksa lengkap tertolak; tutup tiket biaya
+negatif tertolak. Dua draf opname satu lokasi oleh dua pengguna
+tetap **diizinkan** (observasi lama — draf lintas shift memang
+kebutuhan nyata; finalisasi kini terklaim atomik).
+
+### 18.2 Temuan & perbaikan — frontend (UI/UX)
+
+| # | Temuan | Perbaikan |
+|---|---|---|
+| U1 | **Semua tombol Cetak rusak dari UI** (tinggi): 6 titik (BAST, mutasi, penghapusan, opname, laporan, dokumen) memakai `<a href>` polos ke endpoint ber-JWT — tab baru hanya menampilkan `{"error":"token tidak ada…"}` | Helper `bukaCetak(token, path)` di `lib/api.ts`: dokumen diambil sebagai blob DENGAN header Authorization lalu dibuka (jendela dibuka di dalam gestur klik agar lolos popup blocker; kegagalan menutup jendela & menampilkan error) |
+| U2 | **401 tidak ditangani**: token kedaluwarsa hanya menjadi pesan error abadi di halaman; `refreshMe` menelan error | `request()` & unggahan memanggil `sesiBerakhir()` pada 401 bertoken: simpanan sesi dibersihkan, pengguna diarahkan ke /login |
+| U3 | **Klik ganda pada aksi penting**: putus persetujuan, setujui/checkout/return peminjaman, eksekusi mutasi, finalisasi & tandai opname, verifikasi label, lapor rusak — semua tanpa penonaktifan saat proses | Keadaan `sibuk` per halaman: tombol nonaktif + label "Memproses…" selama permintaan berjalan (server kini juga menahan dengan klaim atomik — dua lapis) |
+| U4 | **Konfirmasi aksi berdampak belum ada** di eksekusi mutasi, finalisasi opname, dan penonaktifan pengguna (hapus master & hapus peran sudah punya) | `confirm()` bertuliskan akibatnya sebelum ketiganya berjalan |
+| U5 | **Error ditelan senyap** (`catch(() => {})`) pada ±20 pemanggilan data — termasuk daftar penerimaan Gudang & beberapa muatan utama/formulir | Semua diarahkan ke `setError` halaman masing-masing; yang tersisa hanya `video.play()` kamera |
+| U6 | **Halaman login membocorkan kredensial bawaan**: email contoh terisi otomatis + petunjuk "kata sandi default: inventrack123" | Prefill dihapus; petunjuk diganti teks netral "Masuk dengan akun yang diberikan admin Anda" (akun contoh tetap terdokumentasi di README_DEV untuk pengembangan) |
+
+### 18.3 Rekomendasi yang TIDAK diterapkan (menunggu keputusan)
+
+1. **Indikator muat (loading state) per halaman** — sebagian besar
+   halaman menampilkan teks "Belum ada …" selama data dimuat
+   (dashboard sudah punya "Memuat data…"). Seragamkan pola
+   memuat/kosong/gagal di 20 halaman — perubahan rasa, bukan cacat.
+2. **Field JSON tak dikenal** diterima diam-diam oleh
+   `ShouldBindJSON` (util `DecodeJSON` ber-`DisallowUnknownFields`
+   tidak dipakai handler). Menolaknya = 400 lebih tegas, tetapi
+   berisiko mematahkan klien lama; perlu keputusan kontrak.
+3. **Batas panjang nama/teks master lain** (vendor, ruangan, dst.)
+   belum diseragamkan dengan batas nama barang 200 karakter.
+4. **Lockout login** & batas laju percobaan masuk — tetap observasi
+   lama; tidak diimplementasikan tanpa diminta.
+
+### 18.4 Verifikasi ronde ini
+
+- `scripts/e2e.sh` seksi **S21** (40 pemeriksaan): duplikat master
+  422 tanpa jejak "1062/Duplicate entry", validasi tanggal & nama,
+  pesan GR per sebab, pencarian literal, parameter jujur, header
+  keamanan, body 28 MB → 413, pesan login anti-enumerasi, tipe bukti
+  hasil deteksi, dan dua skenario paralel (putusan akhir & checkout:
+  tepat satu 200 + satu 422, tepat satu dokumen terbit, riwayat
+  keputusan tepat satu per jenjang). Total **299/299**.
+- go build/vet/test & gofmt bersih; `tsc` & `next build` bersih.
+- Uji asap production (biner & build production, DB utama): 20/20
+  route 200, login 6 peran, alur utuh pinjam → setujui → checkout
+  (BAST terbit) → cetak lewat jalur `bukaCetak` → kembali; DB utama
+  sesudahnya dikembalikan ke seed murni (skema v6, 16 aset).
+- Batas jujur: VM tanpa browser sungguhan — perbaikan UI dibuktikan
+  lewat build + pemeriksaan chunk hasil build (`createObjectURL`
+  terbit di bundle) + uji jalur API-nya; bukan klik browser nyata.

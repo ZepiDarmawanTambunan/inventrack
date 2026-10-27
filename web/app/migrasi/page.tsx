@@ -7,7 +7,7 @@ import { useCallback, useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
 import { useHak } from "@/lib/hak";
 import EvidenceUpload from "@/components/EvidenceUpload";
-import { api, apiM3, rp, API_URL, type Item, type LocationOption, type Mutation } from "@/lib/api";
+import { api, apiM3, rp, bukaCetak, type Item, type LocationOption, type Mutation } from "@/lib/api";
 import { useAuthStore } from "@/store/auth";
 
 
@@ -28,8 +28,11 @@ export default function MigrasiPage() {
   }, [token]);
   useEffect(load, [load]);
 
+  const [sibukEksekusi, setSibukEksekusi] = useState<number | null>(null);
   async function eksekusi(m: Mutation) {
-    if (!token) return;
+    if (!token || sibukEksekusi !== null) return;
+    if (!confirm(`Eksekusi batch ${m.no_mutasi}? Seluruh barang berpindah ke lokasi tujuan dan Berita Acara Mutasi terbit — tindakan ini tidak dapat dibatalkan.`)) return;
+    setSibukEksekusi(m.id);
     setError(null);
     try {
       const hasil = await apiM3.executeMutation(token, m.id);
@@ -38,6 +41,8 @@ export default function MigrasiPage() {
       load();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Eksekusi gagal");
+    } finally {
+      setSibukEksekusi(null);
     }
   }
 
@@ -69,14 +74,14 @@ export default function MigrasiPage() {
                   <td>{m.no_ba_mutasi || "—"}</td>
                   <td>
                     <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                      <button className="btn ghost small" onClick={() => token && apiM3.mutation(token, m.id).then(setDetail).catch(() => {})}>Detail</button>
+                      <button className="btn ghost small" onClick={() => token && apiM3.mutation(token, m.id).then(setDetail).catch((e: Error) => setError(e.message))}>Detail</button>
                       {m.status === "Disetujui" && bolehEksekusi && (
-                        <button className="btn small" onClick={() => eksekusi(m)}>Eksekusi</button>
+                        <button className="btn small" disabled={sibukEksekusi !== null} onClick={() => eksekusi(m)}>{sibukEksekusi === m.id ? "Mengeksekusi…" : "Eksekusi"}</button>
                       )}
                       {m.no_ba_mutasi && (
-                        <a className="btn ghost small" href={`${API_URL}/api/v1/mutations/${m.id}/print`} target="_blank" rel="noreferrer">
+                        <button className="btn ghost small" onClick={() => token && bukaCetak(token, `/mutations/${m.id}/print`).catch((e: Error) => setError(e.message))}>
                           Cetak BA
-                        </a>
+                        </button>
                       )}
                     </div>
                   </td>
@@ -114,7 +119,7 @@ export default function MigrasiPage() {
                             kodeAset={r.kode_barang}
                             label="Foto penempatan"
                             wajib="wajib"
-                            onUploaded={() => apiM3.mutation(token, detail.id).then(setDetail).catch(() => {})}
+                            onUploaded={() => apiM3.mutation(token, detail.id).then(setDetail).catch((e: Error) => setError(e.message))}
                           />
                         </span>
                       ) : (
@@ -157,8 +162,8 @@ function MutationForm({ token, onClose, onSaved }: {
   const set = (k: string, v: unknown) => setForm((f) => ({ ...f, [k]: v }));
 
   useEffect(() => {
-    api.items(token).then(setItems).catch(() => {});
-    api.locations(token).then(setLocs).catch(() => {});
+    api.items(token).then(setItems).catch((e: Error) => setError(e.message));
+    api.locations(token).then(setLocs).catch((e: Error) => setError(e.message));
   }, [token]);
 
   async function submit(e: React.FormEvent) {

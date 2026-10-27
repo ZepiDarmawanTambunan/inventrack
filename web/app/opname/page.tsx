@@ -8,7 +8,7 @@ import { useCallback, useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
 import { useHak } from "@/lib/hak";
 import EvidenceUpload from "@/components/EvidenceUpload";
-import { API_URL, api, apiM4, type LocationOption, type OpnameSession } from "@/lib/api";
+import { api, apiM4, bukaCetak, type LocationOption, type OpnameSession } from "@/lib/api";
 import { useAuthStore } from "@/store/auth";
 
 const HASIL = ["Ditemukan", "Tidak Ditemukan", "Selisih Kondisi"];
@@ -23,6 +23,7 @@ export default function OpnamePage() {
   const [marks, setMarks] = useState<Record<number, { hasil: string; kondisi: string; catatan: string }>>({});
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [sibuk, setSibuk] = useState(false); // finalisasi/tandai sedang berjalan (cegah klik ganda)
   const { boleh: izin } = useHak();
   const boleh = izin("opname.create");
   const bolehTandai = izin("opname.mark");
@@ -35,8 +36,8 @@ export default function OpnamePage() {
 
   useEffect(() => {
     if (!token) return;
-    api.locations(token).then(setLocations).catch(() => {});
-    apiM4.master(token).then((m) => setUnits(m.unit_kerja)).catch(() => {});
+    api.locations(token).then(setLocations).catch((e: Error) => setError(e.message));
+    apiM4.master(token).then((m) => setUnits(m.unit_kerja)).catch((e: Error) => setError(e.message));
   }, [token]);
 
   async function buatSesi(e: React.FormEvent) {
@@ -66,9 +67,10 @@ export default function OpnamePage() {
   }
 
   async function tandai(itemId: number) {
-    if (!token || !detail) return;
+    if (!token || !detail || sibuk) return;
     const m = marks[itemId];
     if (!m?.hasil) return;
+    setSibuk(true);
     setError(null);
     try {
       const s = await apiM4.markOpname(token, detail.id, {
@@ -78,11 +80,15 @@ export default function OpnamePage() {
       load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Gagal menandai");
+    } finally {
+      setSibuk(false);
     }
   }
 
   async function finalisasi() {
-    if (!token || !detail) return;
+    if (!token || !detail || sibuk) return;
+    if (!confirm("Finalisasi sesi opname ini? Berita Acara Opname terbit dan sesi terkunci — hasil pemeriksaan tidak dapat diubah lagi.")) return;
+    setSibuk(true);
     setError(null);
     try {
       const s = await apiM4.finalizeOpname(token, detail.id);
@@ -94,6 +100,8 @@ export default function OpnamePage() {
       load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Finalisasi gagal");
+    } finally {
+      setSibuk(false);
     }
   }
 
@@ -164,7 +172,7 @@ export default function OpnamePage() {
                 <td style={{ whiteSpace: "nowrap" }}>
                   <button className="btn ghost small" onClick={() => buka(s.id)}>Buka</button>{" "}
                   {s.no_ba_opname && (
-                    <a className="btn ghost small" href={`${API_URL}/api/v1/opname/${s.id}/print`} target="_blank" rel="noreferrer">Cetak BA</a>
+                    <button className="btn ghost small" onClick={() => token && bukaCetak(token, `/opname/${s.id}/print`).catch((e: Error) => setError(e.message))}>Cetak BA</button>
                   )}
                 </td>
               </tr>
@@ -179,7 +187,7 @@ export default function OpnamePage() {
           <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
             <h3 style={{ margin: 0 }}>Daftar Periksa — {detail.no_opname} ({detail.status})</h3>
             {detail.status === "Draf" && izin("opname.finalize") && (
-              <button className="btn" onClick={finalisasi}>Finalisasi & Terbitkan BA Opname</button>
+              <button className="btn" disabled={sibuk} onClick={finalisasi}>{sibuk ? "Memproses…" : "Finalisasi & Terbitkan BA Opname"}</button>
             )}
           </div>
           <p className="hint">
@@ -208,7 +216,7 @@ export default function OpnamePage() {
                           </select>
                           <input aria-label="Kondisi ditemukan" placeholder="Kondisi ditemukan" value={m.kondisi}
                             onChange={(e) => setMark(r.item_id, "kondisi", e.target.value)} style={{ width: 130 }} />
-                          <button className="btn small" onClick={() => tandai(r.item_id)}>Tandai</button>
+                          <button className="btn small" disabled={sibuk} onClick={() => tandai(r.item_id)}>Tandai</button>
                         </div>
                         <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 6 }}>
                           <EvidenceUpload token={token} refTipe="opname" refId={detail.no_opname} jenis="foto_lokasi_kosong" kodeAset={r.kode_barang} label="Foto lokasi kosong" wajib="wajib-bersyarat" />

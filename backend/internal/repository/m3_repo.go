@@ -26,12 +26,46 @@ func (r *ApprovalRepo) NextApprovalNo(year int) (string, error) {
 
 func itoa(v int) string { return strconv.Itoa(v) }
 
-// Insert menyimpan pengajuan baru.
+// Insert menyimpan pengajuan baru (nomor APR dicoba ulang bila
+// bertabrakan dengan insert bersamaan).
 func (r *ApprovalRepo) Insert(a *models.Approval) (int64, error) {
-	if err := r.DB.Create(a).Error; err != nil {
+	err := buatBernomor(
+		func() error { return r.DB.Create(a).Error },
+		func() error {
+			no, err := r.NextApprovalNo(tahunNomor(a.ApprovalNo))
+			if err == nil {
+				a.ApprovalNo = no
+			}
+			return err
+		})
+	if err != nil {
 		return 0, err
 	}
 	return a.ID, nil
+}
+
+// UpdateBilaJenjang adalah KLAIM ATOMIK satu keputusan jenjang:
+// update hanya berlaku bila baris masih "Menunggu" pada jenjang yang
+// diharapkan pemanggil. Dua putusan bersamaan pada jenjang yang sama →
+// tepat satu yang mengklaim (true); sisanya false dan WAJIB ditolak
+// sebagai keputusan ganda. Menutup temuan ronde review: putusan akhir
+// paralel tercatat dua kali untuk jenjang yang sama.
+func (r *ApprovalRepo) UpdateBilaJenjang(a *models.Approval, stageHarapan int) (bool, error) {
+	res := r.DB.Model(&models.Approval{}).
+		Where("id = ? AND status = ? AND stage = ?", a.ID, "Menunggu", stageHarapan).
+		Updates(map[string]any{
+			"stage": a.Stage, "current_role": a.CurrentRole, "status": a.Status,
+			"reject_reason": a.RejectReason, "last_decided_by": a.LastDecidedBy,
+			"last_decided_at": a.LastDecidedAt,
+		})
+	return res.RowsAffected == 1, res.Error
+}
+
+// DeleteAction menghapus satu catatan keputusan — kompensasi bila
+// klaim jenjang (UpdateBilaJenjang) ternyata kalah: catatan keputusan
+// yang telanjur ditulis untuk putusan ganda dibatalkan lagi.
+func (r *ApprovalRepo) DeleteAction(id int64) error {
+	return r.DB.Delete(&models.ApprovalAction{}, id).Error
 }
 
 // FindByID mengambil satu pengajuan.
@@ -113,21 +147,44 @@ func (r *MutationRepo) NextBANo(year int) (string, error) {
 	return nextNo(r.DB, "mutations", "bast_no", "BAM-"+itoa(year)+"-", 4)
 }
 
-// Insert menyimpan batch + baris barangnya dalam satu transaksi.
+// Insert menyimpan batch + baris barangnya dalam satu transaksi
+// (nomor batch dicoba ulang di luar transaksi bila bertabrakan).
 func (r *MutationRepo) Insert(m *models.Mutation, items []models.MutationItem) (int64, error) {
-	err := r.DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Create(m).Error; err != nil {
-			return err
-		}
-		for i := range items {
-			items[i].MutationID = m.ID
-			if err := tx.Create(&items[i]).Error; err != nil {
-				return err
+	err := buatBernomor(
+		func() error {
+			return r.DB.Transaction(func(tx *gorm.DB) error {
+				if err := tx.Create(m).Error; err != nil {
+					return err
+				}
+				for i := range items {
+					items[i].MutationID = m.ID
+					if err := tx.Create(&items[i]).Error; err != nil {
+						return err
+					}
+				}
+				return nil
+			})
+		},
+		func() error {
+			no, err := r.NextMutationNo(tahunNomor(m.MutationNo))
+			if err == nil {
+				m.MutationNo = no
 			}
-		}
-		return nil
-	})
+			return err
+		})
 	return m.ID, err
+}
+
+// UpdateBilaStatus adalah klaim atomik transisi batch (eksekusi):
+// update hanya berlaku bila status baris masih statusHarapan.
+func (r *MutationRepo) UpdateBilaStatus(m *models.Mutation, statusHarapan string) (bool, error) {
+	res := r.DB.Model(&models.Mutation{}).
+		Where("id = ? AND status = ?", m.ID, statusHarapan).
+		Updates(map[string]any{
+			"status": m.Status, "approval_id": m.ApprovalID, "bast_no": m.BastNo,
+			"executed_at": m.ExecutedAt,
+		})
+	return res.RowsAffected == 1, res.Error
 }
 
 // FindByID mengambil satu batch (tanpa baris barang).
@@ -183,9 +240,19 @@ func (r *DisposalRepo) NextBANo(year int) (string, error) {
 	return nextNo(r.DB, "disposals", "ba_no", "BAH-"+itoa(year)+"-", 4)
 }
 
-// Insert menyimpan usulan penghapusan baru.
+// Insert menyimpan usulan penghapusan baru (nomor dicoba ulang bila
+// bertabrakan dengan insert bersamaan).
 func (r *DisposalRepo) Insert(d *models.Disposal) (int64, error) {
-	if err := r.DB.Create(d).Error; err != nil {
+	err := buatBernomor(
+		func() error { return r.DB.Create(d).Error },
+		func() error {
+			no, err := r.NextDisposalNo(tahunNomor(d.DisposalNo))
+			if err == nil {
+				d.DisposalNo = no
+			}
+			return err
+		})
+	if err != nil {
 		return 0, err
 	}
 	return d.ID, nil
@@ -238,9 +305,19 @@ func (r *MaintenanceRepo) NextTicketNo(year int) (string, error) {
 	return nextNo(r.DB, "maintenance_tickets", "ticket_no", "SRV-"+itoa(year)+"-", 3)
 }
 
-// Insert menyimpan tiket perawatan baru.
+// Insert menyimpan tiket perawatan baru (nomor tiket dicoba ulang
+// bila bertabrakan dengan insert bersamaan).
 func (r *MaintenanceRepo) Insert(t *models.MaintenanceTicket) (int64, error) {
-	if err := r.DB.Create(t).Error; err != nil {
+	err := buatBernomor(
+		func() error { return r.DB.Create(t).Error },
+		func() error {
+			no, err := r.NextTicketNo(tahunNomor(t.TicketNo))
+			if err == nil {
+				t.TicketNo = no
+			}
+			return err
+		})
+	if err != nil {
 		return 0, err
 	}
 	return t.ID, nil

@@ -5,6 +5,7 @@ package handler
 // Sama seperti handler M1: hanya menerjemahkan HTTP ⇄ service.
 
 import (
+	"errors"
 	"fmt"
 	"html"
 	"net/http"
@@ -27,7 +28,13 @@ func (h *Handler) UploadEvidence(c *gin.Context) {
 	cl := middleware.User(c)
 	// Batas baca formulir 22 MB (dokumen maks 20 MB + ruang metadata).
 	if err := c.Request.ParseMultipartForm(22 << 20); err != nil {
-		util.Fail(c.Writer, http.StatusBadRequest, "formulir multipart tidak valid: "+err.Error())
+		var mbe *http.MaxBytesError
+		if errors.As(err, &mbe) {
+			util.Fail(c.Writer, http.StatusRequestEntityTooLarge,
+				"ukuran unggahan melebihi batas maksimum 25 MB")
+			return
+		}
+		util.Fail(c.Writer, http.StatusBadRequest, "formulir multipart tidak valid")
 		return
 	}
 	file, header, err := c.Request.FormFile("berkas")

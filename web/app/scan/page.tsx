@@ -40,6 +40,7 @@ export default function ScanPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [kamera, setKamera] = useState(false);
   const [catatanRusak, setCatatanRusak] = useState("");
+  const [sibuk, setSibuk] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -104,13 +105,16 @@ export default function ScanPage() {
   useEffect(() => () => berhentiKamera(), []);
 
   async function laporRusak() {
-    if (!token || !hasil) return;
+    if (!token || !hasil || sibuk) return;
+    setSibuk(true);
     try {
       await apiM4.laporRusak(token, hasil.barang.kode, catatanRusak || "Dilaporkan rusak dari lapangan");
       setNotice(`Laporan rusak untuk ${hasil.barang.kode} tercatat — Admin Inventaris menerima notifikasi internal.`);
       setCatatanRusak("");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Laporan gagal");
+    } finally {
+      setSibuk(false);
     }
   }
 
@@ -172,7 +176,7 @@ export default function ScanPage() {
                 onChange={(e) => setCatatanRusak(e.target.value)}
                 style={{ flex: 1, minWidth: 200 }}
               />
-              <button className="btn small" onClick={laporRusak}>Kirim Lapor Rusak</button>
+              <button className="btn small" disabled={sibuk} onClick={laporRusak}>{sibuk ? "Mengirim…" : "Kirim Lapor Rusak"}</button>
             </div>
           )}
         </div>

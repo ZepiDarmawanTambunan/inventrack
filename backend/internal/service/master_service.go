@@ -76,6 +76,14 @@ func (s *MasterService) SimpanKategori(actor *util.Claims, c *models.Category) (
 	if c.EconomicLife <= 0 {
 		return nil, ErrValidasi{"umur ekonomis harus lebih dari 0 tahun"}
 	}
+	// Nama kategori unik di database — periksa lebih dulu agar
+	// duplikat menerima 422 yang jelas, bukan 500 berisi error SQL
+	// mentah (temuan ronde review).
+	if ada, err := s.Items.CategoryByName(c.Name); err != nil {
+		return nil, err
+	} else if ada != nil && ada.ID != c.ID {
+		return nil, ErrValidasi{"nama kategori sudah dipakai: " + c.Name}
+	}
 	if c.ID == 0 {
 		id, err := s.Items.InsertCategory(c)
 		if err != nil {
@@ -210,6 +218,22 @@ func (s *MasterService) SimpanStok(actor *util.Claims, st *models.ConsumableStoc
 	}
 	if err := wajibIsi(st.Name, "nama jenis stok wajib diisi"); err != nil {
 		return nil, err
+	}
+	// Jumlah & minimum negatif tidak bermakna (temuan ronde review:
+	// minimum -1 tersimpan apa adanya dan mengacaukan peringatan
+	// stok menipis).
+	if st.Qty < 0 {
+		return nil, ErrValidasi{"jumlah stok tidak boleh negatif"}
+	}
+	if st.MinQty < 0 {
+		return nil, ErrValidasi{"stok minimum tidak boleh negatif"}
+	}
+	// Kode stok unik di database — duplikat diperiksa lebih dulu
+	// agar pesannya jelas (bukan 500 berisi error SQL mentah).
+	if ada, err := s.Items.FindStockByCode(st.Code); err != nil {
+		return nil, err
+	} else if ada != nil && ada.ID != st.ID {
+		return nil, ErrValidasi{"kode stok sudah dipakai: " + st.Code}
 	}
 	if st.WarehouseCode != "" {
 		if loc, err := s.Items.LocationByCode(st.WarehouseCode); err != nil {

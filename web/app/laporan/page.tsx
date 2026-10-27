@@ -6,7 +6,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
-import { API_URL, apiM4, rp, type DBRRoom, type DepreciationRow, type KIBReport, type SemesterReport } from "@/lib/api";
+import { apiM4, bukaCetak, rp, type DBRRoom, type DepreciationRow, type KIBReport, type SemesterReport } from "@/lib/api";
 import { useAuthStore } from "@/store/auth";
 
 type Tab = "kib" | "dbr" | "semester" | "penyusutan";
@@ -47,7 +47,7 @@ export default function LaporanPage() {
           <h1>Laporan</h1>
           <p className="page-sub">Semua angka dihitung dari data inventaris saat laporan dibuka — tidak ada angka simpanan.</p>
         </div>
-        <a className="btn" href={`${API_URL}/api/v1${printPath}`} target="_blank" rel="noreferrer">Cetak / Simpan PDF</a>
+        <button className="btn" onClick={() => token && bukaCetak(token, printPath).catch((e: Error) => setError(e.message))}>Cetak / Simpan PDF</button>
       </div>
       {error && <div className="error">{error}</div>}
 

@@ -887,6 +887,132 @@ check_eq "S20 perubahan matriks tercatat (ROLE_PERMISSIONS)" "true" "$(jqget '[.
 check_eq "S20 pembuatan peran tercatat (ROLE_CREATE)" "true" "$(jqget '[.data[] | select(.aksi=="ROLE_CREATE")] | length >= 1')"
 
 # =============================================================================
+section "S21 — Ronde Review UI/UX, Error Handling & Perburuan Bug (2026-10-27)"
+# =============================================================================
+# Mengunci perbaikan ronde review: kebocoran error SQL mentah,
+# balapan putusan/checkout paralel, validasi tepi yang lolos, batas
+# ukuran body, header keamanan, dan kejujuran parameter.
+
+# --- Kebocoran error mentah & duplikat master ---
+req POST /master/categories "$BAGAS" '{"nama":"Elektronik & IT","prefiks_kode":"ELK","umur_ekonomis_tahun":4}'
+check_eq "S21 kategori duplikat → 422 (bukan 500)" "422" "$CODE"
+check_not_contains "S21 respons kategori duplikat tanpa error SQL mentah" "$BODY" "1062"
+check_not_contains "S21 respons kategori duplikat tanpa 'Duplicate entry'" "$BODY" "Duplicate entry"
+req POST /master/stocks "$BAGAS" '{"kode":"S21-STOK","nama":"Stok Uji S21","satuan":"pcs","jumlah":5,"minimum":1,"gudang_kode":"gudang-pusat"}'
+check_eq "S21 buat stok uji → 201" "201" "$CODE"
+req POST /master/stocks "$BAGAS" '{"kode":"S21-STOK","nama":"Stok Duplikat","satuan":"pcs","jumlah":1,"minimum":0,"gudang_kode":"gudang-pusat"}'
+check_eq "S21 stok kode duplikat → 422 (bukan 500)" "422" "$CODE"
+check_not_contains "S21 respons stok duplikat tanpa error SQL mentah" "$BODY" "Duplicate entry"
+# (Jumlah stok tidak dapat disetel lewat master — DTO handler memang
+# tidak menerima field jumlah; kuantitas hanya bergerak lewat
+# penerimaan GR yang memvalidasi >= 0. Pemeriksaan jumlah negatif
+# di SimpanStok tetap ada sebagai pertahanan service.)
+req POST /master/stocks "$BAGAS" '{"kode":"S21-NEG2","nama":"Stok Minimum Negatif","satuan":"pcs","jumlah":0,"minimum":-1,"gudang_kode":"gudang-pusat"}'
+check_eq "S21 stok minimum negatif → 422" "422" "$CODE"
+
+# --- Validasi tanggal & nama ---
+req POST /basts "$BAGAS" '{"item_id":1,"jenis":"penyerahan","dari":"Uji","kepada":"Uji","tanggal":"2026-13-45"}'
+check_eq "S21 BAST tanggal tak sah → 422" "422" "$CODE"
+check_contains "S21 pesan tanggal BAST jelas" "$BODY" "tanggal BAST harus tanggal yang sah"
+req POST /loans "$RIZKY" '{"item_id":1,"peminjam":"Rizky Pratama","unit_peminjam":"Operasional","tanggal_kembali":"0001-01-01","keperluan":"uji tanggal nol"}'
+check_eq "S21 pinjam tanggal kembali 0001-01-01 → 422" "422" "$CODE"
+check_contains "S21 pesan tanggal kembali tidak sah" "$BODY" "tanggal kembali tidak sah"
+NAMA21="$(python3 -c "print('N' * 5000)")"
+req POST /items "$BAGAS" "{\"nama\":\"$NAMA21\",\"kategori\":\"Elektronik & IT\",\"lokasi_kode\":\"r-operasional\",\"nilai_perolehan\":1,\"tahun_perolehan\":2026}"
+check_eq "S21 nama barang 5000 karakter → 422" "422" "$CODE"
+check_contains "S21 pesan nama maksimal 200 karakter" "$BODY" "maksimal 200 karakter"
+
+# --- Penerimaan serba nol: pesan sesuai sebab ---
+req POST /goods-receipts "$BAGAS" '{"no_po":"PO-S21-NOL","pengirim":"PT Uji","nama_barang":"Barang Nol","kategori":"ATK & Habis Pakai","jenis":"habis_pakai","kode_stok":"HP-ATK-001","gudang_kode":"gudang-pusat","jumlah_dipesan":0,"jumlah_diterima":0,"jumlah_ditolak":0}'
+check_eq "S21 GR serba nol → 422" "422" "$CODE"
+check_contains "S21 pesan GR nol menyebut dipesan harus > 0" "$BODY" "jumlah dipesan harus lebih dari 0"
+
+# --- Pencarian literal & parameter jujur ---
+req GET "/items?q=%25" "$SA"
+check_eq "S21 pencarian q=% bersifat literal → 0 hasil" "0" "$(jqget '.data | length')"
+req GET "/items?q=_" "$SA"
+check_eq "S21 pencarian q=_ bersifat literal → 0 hasil" "0" "$(jqget '.data | length')"
+req GET "/items?unit_id=abc" "$SA"
+check_eq "S21 unit_id tak-numerik → 400" "400" "$CODE"
+req GET "/reports/semester?semester=3" "$SA"
+check_eq "S21 semester=3 → 400" "400" "$CODE"
+req GET "/reports/semester?tahun=abc" "$SA"
+check_eq "S21 tahun=abc → 400" "400" "$CODE"
+req GET "/reports/semester?tahun=99999" "$SA"
+check_eq "S21 tahun=99999 → 400" "400" "$CODE"
+req GET "/reports/semester?tahun=2026&semester=2" "$SA"
+check_eq "S21 semester sah → 200" "200" "$CODE"
+
+# --- Header keamanan & batas ukuran body ---
+HDR21="$(curl -s -D - -o /dev/null "$API/items" -H "Authorization: Bearer $SA")"
+check_contains "S21 header X-Content-Type-Options: nosniff terpasang" "$HDR21" "X-Content-Type-Options: nosniff"
+python3 -c "import json; print(json.dumps({'nama': 'X' * 28000000, 'kategori': 'Elektronik & IT', 'lokasi_kode': 'r-operasional', 'nilai_perolehan': 1, 'tahun_perolehan': 2026}))" > "$TMP/besar.json"
+BESAR_CODE="$(curl -s -o "$TMP/besar.resp" -w '%{http_code}' -X POST "$API/items" -H "Authorization: Bearer $BAGAS" -H 'Content-Type: application/json' --data-binary @"$TMP/besar.json")"
+check_eq "S21 body JSON 28 MB → 413" "413" "$BESAR_CODE"
+check_contains "S21 pesan 413 jelas" "$(cat "$TMP/besar.resp")" "melebihi batas maksimum"
+
+# --- Login: pesan identik untuk email asing vs sandi salah ---
+req POST /auth/login "" '{"email":"asing@inventrack.local","kata_sandi":"apapun12345"}'
+ERR_ASING="$(jqget '.error')"
+req POST /auth/login "" '{"email":"bagas@inventrack.local","kata_sandi":"pasti-salah-123"}'
+check_eq "S21 pesan login email asing == sandi salah (tanpa enumerasi)" "$ERR_ASING" "$(jqget '.error')"
+
+# --- Bukti: tipe tersimpan adalah hasil deteksi isi, bukan klaim ---
+OUT21="$(curl -s -X POST "$API/evidence" -H "Authorization: Bearer $BAGAS" \
+  -F "berkas=@$TMP/foto.jpg;type=image/png" -F "ref_tipe=items" -F "ref_id=INV-ELK-0001" \
+  -F "jenis=foto_master" -F "kode_aset=INV-ELK-0001")"
+check_eq "S21 unggah JPEG berklaim PNG: tipe tersimpan image/jpeg (deteksi)" "image/jpeg" "$(printf '%s' "$OUT21" | jq -r '.data.tipe_konten // empty')"
+
+# --- Balapan putusan akhir: tepat satu yang menang ---
+req GET /items "$BAGAS"
+LOK21="$(jqget '.data[0].lokasi_kode')"
+ITEM21="{\"nama\":\"Barang Uji S21 Balapan\",\"kategori\":\"Elektronik & IT\",\"merk\":\"Uji\",\"lokasi_kode\":\"$LOK21\",\"penanggung_jawab\":\"Bagas Saputra\",\"kondisi\":\"Baik\",\"nilai_perolehan\":100000,\"tahun_perolehan\":2026,\"sumber_perolehan\":\"Pembelian 2026\",\"nomor_seri\":\"SN-S21-001\",\"keadaan_seri\":\"ya\",\"foto_keseluruhan\":true,\"foto_nameplate\":true,\"status_faktur\":\"ada\"}"
+req POST /items "$BAGAS" "$ITEM21"
+check_eq "S21 buat barang balapan putusan → 201" "201" "$CODE"
+IT21_ID="$(jqget '.data.id')"; IT21_KODE="$(jqget '.data.kode')"
+upload "$BAGAS" items "$IT21_KODE" foto_kondisi_terakhir "$IT21_KODE" "$TMP/foto.jpg" >/dev/null
+req POST /disposals "$BAGAS" "{\"item_id\":$IT21_ID,\"alasan\":\"Usang\",\"keterangan\":\"uji putusan paralel S21\"}"
+APR21="$(jqget '.data.pengajuan_id')"
+req POST "/approvals/$APR21/decide" "$DEWI" '{"setuju":true,"catatan":"jenjang 1"}'
+check_eq "S21 jenjang 1 putusan balapan → 200" "200" "$CODE"
+curl -s -X POST "$API/approvals/$APR21/decide" -H "Authorization: Bearer $SA" -H 'Content-Type: application/json' -d '{"setuju":true,"catatan":"final A"}' -o "$TMP/par21A.json" -w '%{http_code}\n' > "$TMP/par21A.code" &
+P21A=$!
+curl -s -X POST "$API/approvals/$APR21/decide" -H "Authorization: Bearer $SA" -H 'Content-Type: application/json' -d '{"setuju":true,"catatan":"final B"}' -o "$TMP/par21B.json" -w '%{http_code}\n' > "$TMP/par21B.code" &
+P21B=$!
+wait $P21A $P21B
+KODE21="$(cat "$TMP/par21A.code" "$TMP/par21B.code" | sort | tr '\n' ' ')"
+check_eq "S21 putusan akhir paralel: tepat satu 200 + satu 422" "200 422 " "$KODE21"
+check_contains "S21 putusan ganda ditolak berpesan jelas" "$(cat "$TMP/par21A.json" "$TMP/par21B.json")" "keputusan ganda ditolak"
+req GET "/approvals/$APR21" "$SA"
+check_eq "S21 riwayat keputusan pengajuan balapan tepat 2 (satu per jenjang)" "2" "$(jqget '.data.riwayat_keputusan | length')"
+check_eq "S21 status pengajuan balapan Disetujui" "Disetujui" "$(jqget '.data.status')"
+
+# --- Balapan checkout: tepat satu BAST terbit ---
+req POST /items "$BAGAS" "$ITEM21"
+check_eq "S21 buat barang balapan checkout → 201" "201" "$CODE"
+IT22_ID="$(jqget '.data.id')"; IT22_KODE="$(jqget '.data.kode')"
+upload "$BAGAS" items "$IT22_KODE" foto_label "$IT22_KODE" "$TMP/foto.jpg" >/dev/null
+req POST "/items/$IT22_ID/label/verify" "$BAGAS" '{}'
+check_eq "S21 verifikasi label barang checkout → 200 Siap Digunakan" "Siap Digunakan" "$(jqget '.data.status')"
+req POST /loans "$RIZKY" "{\"item_id\":$IT22_ID,\"peminjam\":\"Rizky Pratama\",\"unit_peminjam\":\"Operasional\",\"tanggal_kembali\":\"2026-11-20\",\"keperluan\":\"uji checkout paralel S21\"}"
+check_eq "S21 pengajuan pinjaman balapan → 201" "201" "$CODE"
+LN21="$(jqget '.data.id')"
+req POST "/loans/$LN21/approve" "$DEWI" '{"setuju":true,"catatan":"silakan"}'
+check_eq "S21 pinjaman balapan disetujui → 200" "200" "$CODE"
+upload "$BAGAS" items "$IT22_KODE" foto_keluar "$IT22_KODE" "$TMP/foto.jpg" >/dev/null
+curl -s -X POST "$API/loans/$LN21/checkout" -H "Authorization: Bearer $BAGAS" -H 'Content-Type: application/json' -d '{}' -o "$TMP/co21A.json" -w '%{http_code}\n' > "$TMP/co21A.code" &
+P22A=$!
+curl -s -X POST "$API/loans/$LN21/checkout" -H "Authorization: Bearer $BAGAS" -H 'Content-Type: application/json' -d '{}' -o "$TMP/co21B.json" -w '%{http_code}\n' > "$TMP/co21B.code" &
+P22B=$!
+wait $P22A $P22B
+KODE22="$(cat "$TMP/co21A.code" "$TMP/co21B.code" | sort | tr '\n' ' ')"
+check_eq "S21 checkout paralel: tepat satu 200 + satu 422 (bukan 500)" "200 422 " "$KODE22"
+req GET /basts "$BAGAS"
+check_eq "S21 BAST untuk barang balapan checkout tepat 1" "1" "$(jqget "[.data[] | select(.item_id==$IT22_ID)] | length")"
+req GET "/loans/$LN21" "$BAGAS"
+check_eq "S21 status pinjaman balapan Dipinjam" "Dipinjam" "$(jqget '.data.peminjaman.status')"
+
+# =============================================================================
 echo
 echo "==================================================================="
 TOTAL=$((PASS+FAIL))

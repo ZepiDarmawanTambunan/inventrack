@@ -28,14 +28,18 @@ export default function PeminjamanPage() {
   const load = useCallback(() => {
     if (!token) return;
     api.loans(token).then(setLoans).catch((e: Error) => setError(e.message));
-    api.items(token).then(setItems).catch(() => {});
+    api.items(token).then(setItems).catch((e: Error) => setError(e.message));
   }, [token]);
   useEffect(load, [load]);
 
+  const [sibuk, setSibuk] = useState(false); // satu aksi jalan pada satu waktu (cegah klik ganda checkout/return)
   async function act(fn: () => Promise<Loan>, pesan: string) {
+    if (sibuk) return;
+    setSibuk(true);
     setError(null);
     try { const l = await fn(); setNotice(`${l.no_peminjaman}: ${pesan}`); load(); }
     catch (e) { setError(e instanceof Error ? e.message : "Aksi gagal"); }
+    finally { setSibuk(false); }
   }
 
   return (
@@ -68,10 +72,10 @@ export default function PeminjamanPage() {
                     <td>{l.no_bast || "—"}</td>
                     <td>
                       <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                        <button className="btn ghost small" onClick={() => token && api.loanDetail(token, l.id).then(setDetail).catch(() => {})}>Detail</button>
+                        <button className="btn ghost small" onClick={() => token && api.loanDetail(token, l.id).then(setDetail).catch((e: Error) => setError(e.message))}>Detail</button>
                         {l.status === "Menunggu Persetujuan" && bolehSetuju && token && (
                           <>
-                            <button className="btn small" onClick={() => act(() => api.approveLoan(token, l.id, true), "disetujui")}>Setujui</button>
+                            <button className="btn small" disabled={sibuk} onClick={() => act(() => api.approveLoan(token, l.id, true), "disetujui")}>Setujui</button>
                             <button className="btn ghost small" onClick={() => {
                               const alasan = window.prompt("Alasan penolakan (wajib diisi):", "") || "";
                               act(() => api.approveLoan(token, l.id, false, alasan), "ditolak");
@@ -83,7 +87,7 @@ export default function PeminjamanPage() {
                             <span style={{ minWidth: 210 }}>
                               <EvidenceUpload token={token} refTipe="items" refId={item.kode} jenis="foto_keluar" kodeAset={item.kode} label="Foto keluar" wajib="wajib" />
                             </span>
-                            <button className="btn small" onClick={() => act(() => api.checkoutLoan(token, l.id), "barang keluar — BAST peminjaman terbit")}>Keluarkan Barang</button>
+                            <button className="btn small" disabled={sibuk} onClick={() => act(() => api.checkoutLoan(token, l.id), "barang keluar — BAST peminjaman terbit")}>{sibuk ? "Memproses…" : "Keluarkan Barang"}</button>
                           </>
                         )}
                         {l.status === "Dipinjam" && bolehKembali && token && item && (
@@ -91,7 +95,7 @@ export default function PeminjamanPage() {
                             <span style={{ minWidth: 210 }}>
                               <EvidenceUpload token={token} refTipe="items" refId={item.kode} jenis="foto_masuk" kodeAset={item.kode} label="Foto masuk" wajib="wajib" />
                             </span>
-                            <button className="btn small" onClick={() => act(() => api.returnLoan(token, l.id), "pengembalian tercatat")}>Terima Pengembalian</button>
+                            <button className="btn small" disabled={sibuk} onClick={() => act(() => api.returnLoan(token, l.id), "pengembalian tercatat")}>{sibuk ? "Memproses…" : "Terima Pengembalian"}</button>
                           </>
                         )}
                       </div>

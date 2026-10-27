@@ -46,8 +46,8 @@ export default function InventarisPage() {
 
   useEffect(() => {
     if (!token) return;
-    api.categories(token).then(setCategories).catch(() => {});
-    api.locations(token).then(setLocations).catch(() => {});
+    api.categories(token).then(setCategories).catch((e: Error) => setError(e.message));
+    api.locations(token).then(setLocations).catch((e: Error) => setError(e.message));
   }, [token]);
 
   return (

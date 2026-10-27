@@ -164,10 +164,20 @@ func (r *GRRepo) SumByPO(poNo string) (received, rejected, ordered int64, err er
 	return agg.Received, agg.Rejected, int64(first.QtyOrdered), nil
 }
 
-// Insert menyimpan penerimaan baru.
+// Insert menyimpan penerimaan baru. Nomor GR dibuat ulang & dicoba
+// lagi bila bertabrakan dengan insert bersamaan (lihat nomor.go).
 func (r *GRRepo) Insert(g *models.GoodsReceipt, createdByID int64) (int64, error) {
 	g.CreatedByID = createdByID
-	if err := r.DB.Create(g).Error; err != nil {
+	err := buatBernomor(
+		func() error { return r.DB.Create(g).Error },
+		func() error {
+			no, err := r.NextGRNo(tahunNomor(g.GRNo))
+			if err == nil {
+				g.GRNo = no
+			}
+			return err
+		})
+	if err != nil {
 		return 0, err
 	}
 	return g.ID, nil
@@ -253,13 +263,31 @@ func (r *BastRepo) NextBastNo(year int) (string, error) {
 	return nextNo(r.DB, "basts", "bast_no", fmt.Sprintf("BAST-%d-", year), 4)
 }
 
-// Insert menyimpan BAST baru.
+// Insert menyimpan BAST baru (nomor dicoba ulang bila bertabrakan —
+// temuan balapan checkout paralel ronde review: dua BAST berebut nomor
+// yang sama, satu meledak 1062).
 func (r *BastRepo) Insert(b *models.Bast, createdByID int64) (int64, error) {
 	b.CreatedByID = createdByID
-	if err := r.DB.Create(b).Error; err != nil {
+	err := buatBernomor(
+		func() error { return r.DB.Create(b).Error },
+		func() error {
+			no, err := r.NextBastNo(tahunNomor(b.BastNo))
+			if err == nil {
+				b.BastNo = no
+			}
+			return err
+		})
+	if err != nil {
 		return 0, err
 	}
 	return b.ID, nil
+}
+
+// Delete menghapus satu BAST — dipakai sebagai kompensasi checkout:
+// BAST yang telanjur terbit untuk checkout yang kalah klaim status
+// pinjaman dibatalkan lagi agar tidak ada dokumen yatim.
+func (r *BastRepo) Delete(id int64) error {
+	return r.DB.Delete(&models.Bast{}, id).Error
 }
 
 // FindByID mengambil satu BAST.
@@ -289,10 +317,20 @@ func (r *LoanRepo) NextLoanNo(year int) (string, error) {
 	return nextNo(r.DB, "loans", "loan_no", fmt.Sprintf("PJ-%d-", year), 3)
 }
 
-// Insert menyimpan pengajuan peminjaman baru.
+// Insert menyimpan pengajuan peminjaman baru (nomor PJ dicoba ulang
+// bila bertabrakan dengan insert bersamaan).
 func (r *LoanRepo) Insert(l *models.Loan, createdByID int64) (int64, error) {
 	l.CreatedByID = createdByID
-	if err := r.DB.Create(l).Error; err != nil {
+	err := buatBernomor(
+		func() error { return r.DB.Create(l).Error },
+		func() error {
+			no, err := r.NextLoanNo(tahunNomor(l.LoanNo))
+			if err == nil {
+				l.LoanNo = no
+			}
+			return err
+		})
+	if err != nil {
 		return 0, err
 	}
 	return l.ID, nil
@@ -343,6 +381,21 @@ func (r *LoanRepo) MaxBuktiKonsumsi(itemID, excludeLoanID int64, kolom string) (
 		return 0, err
 	}
 	return terbesar, nil
+}
+
+// UpdateBilaStatus adalah klaim atomik transisi peminjaman
+// (checkout/pengembalian): update hanya berlaku bila status baris
+// masih statusHarapan — dua checkout bersamaan hanya dimenangkan
+// satu; sisanya ditolak bersih, bukan 500 (temuan ronde review).
+func (r *LoanRepo) UpdateBilaStatus(l *models.Loan, statusHarapan string) (bool, error) {
+	res := r.DB.Model(&models.Loan{}).
+		Where("id = ? AND status = ?", l.ID, statusHarapan).
+		Updates(map[string]any{
+			"status": l.Status, "approved_by": l.ApprovedBy, "bast_no": l.BastNo, "approval_id": l.ApprovalID,
+			"checkout_evidence_id": l.CheckoutEvidence, "return_evidence_id": l.ReturnEvidence,
+			"checkout_at": l.CheckoutAt, "returned_at": l.ReturnedAt, "late_days": l.LateDays,
+		})
+	return res.RowsAffected == 1, res.Error
 }
 
 // List mengembalikan semua peminjaman, terbaru lebih dulu.

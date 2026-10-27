@@ -19,6 +19,7 @@ export default function PersetujuanPage() {
   const [catatan, setCatatan] = useState<Record<number, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [sibuk, setSibuk] = useState<number | null>(null); // id pengajuan yang sedang diputus (cegah klik ganda)
   const { boleh } = useHak();
   const bolehPutus = boleh("approvals.decide") || boleh("approvals.decide_final");
 
@@ -29,7 +30,8 @@ export default function PersetujuanPage() {
   useEffect(load, [load]);
 
   async function putus(a: Approval, setuju: boolean) {
-    if (!token) return;
+    if (!token || sibuk !== null) return;
+    setSibuk(a.id);
     setError(null);
     try {
       const hasil = await apiM3.decideApproval(token, a.id, setuju, catatan[a.id] || "");
@@ -42,6 +44,8 @@ export default function PersetujuanPage() {
       load();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Keputusan gagal");
+    } finally {
+      setSibuk(null);
     }
   }
 
@@ -91,11 +95,11 @@ export default function PersetujuanPage() {
                             onChange={(e) => setCatatan((c) => ({ ...c, [a.id]: e.target.value }))}
                             style={{ minWidth: 170 }}
                           />
-                          <button className="btn small" onClick={() => putus(a, true)}>Setujui</button>
-                          <button className="btn ghost small" onClick={() => putus(a, false)}>Tolak</button>
+                          <button className="btn small" disabled={sibuk !== null} onClick={() => putus(a, true)}>{sibuk === a.id ? "Memproses…" : "Setujui"}</button>
+                          <button className="btn ghost small" disabled={sibuk !== null} onClick={() => putus(a, false)}>Tolak</button>
                         </div>
                       ) : (
-                        <button className="btn ghost small" onClick={() => token && apiM3.approval(token, a.id).then(setDetail).catch(() => {})}>
+                        <button className="btn ghost small" onClick={() => token && apiM3.approval(token, a.id).then(setDetail).catch((e: Error) => setError(e.message))}>
                           Riwayat
                         </button>
                       )}

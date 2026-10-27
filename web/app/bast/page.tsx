@@ -8,7 +8,7 @@ import { useCallback, useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
 import { useHak } from "@/lib/hak";
 import EvidenceUpload from "@/components/EvidenceUpload";
-import { API_URL, api, type Bast, type Item, type LocationOption } from "@/lib/api";
+import { api, bukaCetak, type Bast, type Item, type LocationOption } from "@/lib/api";
 import { useAuthStore } from "@/store/auth";
 
 
@@ -26,8 +26,8 @@ export default function BastPage() {
   const load = useCallback(() => {
     if (!token) return;
     api.basts(token).then(setBasts).catch((e: Error) => setError(e.message));
-    api.items(token).then(setItems).catch(() => {});
-    api.locations(token).then(setLocations).catch(() => {});
+    api.items(token).then(setItems).catch((e: Error) => setError(e.message));
+    api.locations(token).then(setLocations).catch((e: Error) => setError(e.message));
   }, [token]);
   useEffect(load, [load]);
 
@@ -53,7 +53,7 @@ export default function BastPage() {
                   <td>{b.kode_barang}</td><td>{b.jenis}</td>
                   <td>{b.dari} → {b.kepada}</td><td>{b.tanggal}</td>
                   <td><span className="badge">{b.status}</span></td>
-                  <td><a className="btn ghost small" href={`${API_URL}/api/v1/basts/${b.id}/print`} target="_blank" rel="noreferrer">Cetak</a></td>
+                  <td><button className="btn ghost small" onClick={() => token && bukaCetak(token, `/basts/${b.id}/print`).catch((e: Error) => setError(e.message))}>Cetak</button></td>
                 </tr>
               ))}
               {basts.length === 0 && <tr><td colSpan={7} className="hint">Belum ada BAST terbit.</td></tr>}

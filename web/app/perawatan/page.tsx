@@ -37,9 +37,9 @@ export default function PerawatanPage() {
   const load = useCallback(() => {
     if (!token) return;
     apiM3.tickets(token).then(setTickets).catch((e: Error) => setError(e.message));
-    apiM3.warranty(token).then(setGaransi).catch(() => {});
-    apiM3.maintenanceCosts(token).then(setBiaya).catch(() => {});
-    api.items(token).then(setItems).catch(() => {});
+    apiM3.warranty(token).then(setGaransi).catch((e: Error) => setError(e.message));
+    apiM3.maintenanceCosts(token).then(setBiaya).catch((e: Error) => setError(e.message));
+    api.items(token).then(setItems).catch((e: Error) => setError(e.message));
   }, [token]);
   useEffect(load, [load]);
 
@@ -174,7 +174,7 @@ function TicketForm({ token, items, onClose, onSaved }: {
   const set = (k: string, v: unknown) => setForm((f) => ({ ...f, [k]: v }));
   const item = items.find((i) => i.id === form.item_id);
 
-  useEffect(() => { apiM3.vendors(token).then(setVendors).catch(() => {}); }, [token]);
+  useEffect(() => { apiM3.vendors(token).then(setVendors).catch((e: Error) => setError(e.message)); }, [token]);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();

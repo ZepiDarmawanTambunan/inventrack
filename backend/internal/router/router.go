@@ -31,7 +31,8 @@ import (
 func New(cfg config.Config, h *handler.Handler) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	e := gin.New()
-	e.Use(gin.Logger(), gin.Recovery(), middleware.CORS(cfg.AllowOrigins))
+	e.Use(gin.Logger(), gin.Recovery(), middleware.Keamanan(),
+		middleware.BatasUkuranBody(25<<20), middleware.CORS(cfg.AllowOrigins))
 
 	e.GET("/api/v1/health", h.Health)
 	e.POST("/api/v1/auth/login", h.Login)

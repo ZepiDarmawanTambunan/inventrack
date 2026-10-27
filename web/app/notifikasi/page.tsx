@@ -26,7 +26,7 @@ export default function NotifikasiPage() {
   const load = useCallback(() => {
     if (!token) return;
     apiM4.notifications(token).then(setList).catch((e: Error) => setError(e.message));
-    apiM4.notifSettings(token).then(setSettings).catch(() => {});
+    apiM4.notifSettings(token).then(setSettings).catch((e: Error) => setError(e.message));
   }, [token]);
   useEffect(load, [load]);
 

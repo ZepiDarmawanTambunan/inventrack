@@ -255,7 +255,7 @@ func (s *M3Service) BuatMutasi(actor *util.Claims, in CreateMutationInput) (*mod
 	}
 	m.ID = id
 	a, err := s.Engine.Buat(actor, "Mutasi", "mutations", id,
-		fmt.Sprintf("%s (%s) — %s", title, no, strings.Join(judulBarang, ", ")), total)
+		fmt.Sprintf("%s (%s) — %s", title, m.MutationNo, strings.Join(judulBarang, ", ")), total)
 	if err != nil {
 		return nil, err
 	}
@@ -263,8 +263,8 @@ func (s *M3Service) BuatMutasi(actor *util.Claims, in CreateMutationInput) (*mod
 	if err := s.Mutations.Update(m); err != nil {
 		return nil, err
 	}
-	s.log(actor, "MUTATION_CREATE", "mutations", no,
-		fmt.Sprintf("Membuat batch mutasi %s: %d barang → %s (nilai buku total Rp%d) — menunggu persetujuan", no, len(rows), loc.Name, total))
+	s.log(actor, "MUTATION_CREATE", "mutations", m.MutationNo,
+		fmt.Sprintf("Membuat batch mutasi %s: %d barang → %s (nilai buku total Rp%d) — menunggu persetujuan", m.MutationNo, len(rows), loc.Name, total))
 	return s.DetailMutasi(id)
 }
 
@@ -374,8 +374,15 @@ func (s *M3Service) EksekusiMutasi(actor *util.Claims, mutationID int64) (*model
 	m.Status = "Dieksekusi"
 	m.BastNo = baNo
 	m.ExecutedAt = time.Now().Format("2006-01-02 15:04")
-	if err := s.Mutations.Update(m); err != nil {
+	// Klaim atomik Disetujui → Dieksekusi: eksekusi ganda bersamaan
+	// hanya dicatat satu kali; yang kalah ditolak bersih (perpindahan
+	// barangnya sendiri idempoten — tujuan yang sama).
+	menang, err := s.Mutations.UpdateBilaStatus(m, "Disetujui")
+	if err != nil {
 		return nil, err
+	}
+	if !menang {
+		return nil, ErrValidasi{"batch mutasi ini baru saja dieksekusi oleh permintaan lain — muat ulang daftar"}
 	}
 	s.log(actor, "MUTATION_EXECUTE", "mutations", m.MutationNo,
 		fmt.Sprintf("Mengeksekusi batch mutasi %s — Berita Acara Mutasi %s terbit (%d barang → %s)", m.MutationNo, baNo, len(rows), loc.Name))
@@ -460,7 +467,7 @@ func (s *M3Service) UsulkanPenghapusan(actor *util.Claims, in CreateDisposalInpu
 	if err := s.Disposals.Update(d); err != nil {
 		return nil, err
 	}
-	s.log(actor, "DISPOSAL_CREATE", "disposals", no,
+	s.log(actor, "DISPOSAL_CREATE", "disposals", d.DisposalNo,
 		fmt.Sprintf("Mengusulkan penghapusan %s (%s) — nilai buku Rp%d; menunggu persetujuan dua jenjang", it.Code, in.Reason, buku))
 	return s.detailDisposal(d)
 }
@@ -568,8 +575,8 @@ func (s *M3Service) BukaTiket(actor *util.Claims, in CreateTicketInput) (*models
 	if err := s.Items.SetItemStatus(it.ID, "Dalam Perbaikan"); err != nil {
 		return nil, err
 	}
-	s.log(actor, "MAINTENANCE_OPEN", "maintenance", no,
-		fmt.Sprintf("Membuka tiket %s (%s) untuk %s — vendor: %s; status barang menjadi Dalam Perbaikan", no, in.Kind, it.Code, vendorName))
+	s.log(actor, "MAINTENANCE_OPEN", "maintenance", t.TicketNo,
+		fmt.Sprintf("Membuka tiket %s (%s) untuk %s — vendor: %s; status barang menjadi Dalam Perbaikan", t.TicketNo, in.Kind, it.Code, vendorName))
 	t.ID = id
 	t.ItemName = it.Name
 	return t, nil

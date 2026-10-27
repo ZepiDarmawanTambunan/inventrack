@@ -56,7 +56,12 @@ func (r *ItemRepo) List(f ItemFilter) ([]models.Item, error) {
 		q = q.Where("items.location_code = ?", f.Location)
 	}
 	if f.Search != "" {
-		like := "%" + f.Search + "%"
+		// Karakter % dan _ pada kata kunci adalah WILDCARD LIKE —
+		// tanpa pelolosan, mencari "%" mengembalikan SEMUA baris
+		// (temuan ronde review). Lolapkan agar pencarian selalu
+		// literal; MySQL memakai backslash sebagai escape bawaan LIKE.
+		aman := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(f.Search)
+		like := "%" + aman + "%"
 		q = q.Where("items.name LIKE ? OR items.code LIKE ? OR items.brand LIKE ? OR items.custodian LIKE ?",
 			like, like, like, like)
 	}
@@ -118,10 +123,27 @@ func (r *ItemRepo) MaxCodeSuffix(prefix string) (int, error) {
 	return max, nil
 }
 
-// Insert menyimpan barang baru dan mengembalikan ID-nya.
+// Insert menyimpan barang baru dan mengembalikan ID-nya. Kode aset
+// dibuat dari MAX urut + 1 sehingga dua pembuatan bersamaan dapat
+// berebut kode yang sama — tabrakan indeks unik kode dicoba ulang
+// dengan urut terbaru (lihat nomor.go).
 func (r *ItemRepo) Insert(it *models.Item, categoryID int64) (int64, error) {
 	it.CategoryID = categoryID
-	if err := r.DB.Create(it).Error; err != nil {
+	err := buatBernomor(
+		func() error { return r.DB.Create(it).Error },
+		func() error {
+			bagian := strings.Split(it.Code, "-")
+			if len(bagian) != 3 {
+				return fmt.Errorf("format kode aset tidak dikenal: %s", it.Code)
+			}
+			maks, err := r.MaxCodeSuffix(bagian[1])
+			if err != nil {
+				return err
+			}
+			it.Code = fmt.Sprintf("INV-%s-%04d", bagian[1], maks+1)
+			return nil
+		})
+	if err != nil {
 		return 0, err
 	}
 	return it.ID, nil

@@ -101,6 +101,12 @@ func validateEvidence(in CreateItemInput) error {
 	if strings.TrimSpace(in.Name) == "" {
 		return ErrValidasi{"nama barang wajib diisi"}
 	}
+	// Nama tanpa batas panjang merusak keterbacaan tabel, label, dan
+	// dokumen cetak (kolom nama adalah TEXT — string ribuan karakter
+	// tersimpan apa adanya; temuan ronde review).
+	if len([]rune(in.Name)) > 200 {
+		return ErrValidasi{"nama barang maksimal 200 karakter"}
+	}
 	// Integritas data keuangan (temuan uji manual Fase B): nilai perolehan
 	// negatif akan mengotori total dashboard & laporan, dan tahun perolehan
 	// di luar rentang wajar merusak hitungan penyusutan. Nilai 0 tetap

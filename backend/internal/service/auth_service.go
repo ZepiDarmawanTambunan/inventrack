@@ -30,6 +30,13 @@ type LoginResult struct {
 	User  *models.User `json:"user"`
 }
 
+// hashPenyeimbang adalah hash bcrypt sekali-pakai untuk menyamakan
+// WAKTU respons login: tanpa ini, email tak terdaftar dijawab jauh
+// lebih cepat daripada sandi salah (bcrypt dilewati), sehingga
+// penyerang dapat menebak email mana yang terdaftar dari waktu
+// respons walau pesan errornya identik (temuan ronde review).
+var hashPenyeimbang, _ = bcrypt.GenerateFromPassword([]byte("penyeimbang-waktu-login"), bcrypt.DefaultCost)
+
 // Login memverifikasi email + kata sandi (bcrypt) dan menerbitkan JWT.
 func (s *AuthService) Login(email, password string) (*LoginResult, error) {
 	u, err := s.Users.FindByEmail(email)
@@ -37,6 +44,7 @@ func (s *AuthService) Login(email, password string) (*LoginResult, error) {
 		return nil, err
 	}
 	if u == nil || !u.Active {
+		_ = bcrypt.CompareHashAndPassword(hashPenyeimbang, []byte(password))
 		return nil, ErrKredensial
 	}
 	if bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)) != nil {

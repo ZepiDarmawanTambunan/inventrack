@@ -118,7 +118,11 @@ func (s *EvidenceService) Upload(actor *util.Claims, refType, refID, kind, asset
 
 	e := &models.Evidence{
 		RefType: refType, RefID: refID, Kind: kind, FileName: origName,
-		FilePath: fileName, ContentType: contentType, SizeBytes: written,
+		// Tipe konten yang disimpan adalah HASIL DETEKSI isi berkas,
+		// bukan klaim pengunggah (temuan ronde review): unduhan
+		// menyajikan tipe ini apa adanya, jadi klaim palsu tidak boleh
+		// menjadi tipe sajian.
+		FilePath: fileName, ContentType: detected, SizeBytes: written,
 		AssetCode: assetCode, Note: note, UploadedBy: actor.Name,
 	}
 	id, err := s.Evidence.Insert(e, actor.UserID)

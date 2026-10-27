@@ -8,7 +8,7 @@ import { useAuthStore } from "@/store/auth";
 export default function LoginPage() {
   const router = useRouter();
   const { login, loading, error } = useAuthStore();
-  const [email, setEmail] = useState("bagas@inventrack.local");
+  const [email, setEmail] = useState("");
   const [sandi, setSandi] = useState("");
 
   async function onSubmit(e: React.FormEvent) {
@@ -28,7 +28,7 @@ export default function LoginPage() {
         </div>
         <h1 style={{ fontSize: 20, margin: "0 0 4px" }}>Masuk</h1>
         <p className="hint" style={{ marginTop: 0 }}>
-          Gunakan akun contoh dari README_DEV (kata sandi default: inventrack123).
+          Masuk dengan akun yang diberikan admin Anda.
         </p>
         {error && <div className="error">{error}</div>}
         <div className="field">

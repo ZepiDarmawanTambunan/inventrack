@@ -41,10 +41,10 @@ export default function OrganisasiPage() {
     if (!token) return;
     apiM4.master(token).then(setMaster).catch((e: Error) => setError(e.message));
     if (boleh("users.manage")) {
-      apiM4.users(token).then(setUsers).catch(() => {});
+      apiM4.users(token).then(setUsers).catch((e: Error) => setError(e.message));
     }
     if (boleh("roles.manage")) {
-      apiRoles.list(token).then((r) => setDaftarPeran(r.peran.map((x) => x.nama))).catch(() => {});
+      apiRoles.list(token).then((r) => setDaftarPeran(r.peran.map((x) => x.nama))).catch((e: Error) => setError(e.message));
     }
   }, [token, user]);
   useEffect(load, [load]);
@@ -65,6 +65,7 @@ export default function OrganisasiPage() {
 
   async function toggleAktif(u: UserAdmin) {
     if (!token) return;
+    if (u.aktif && !confirm(`Nonaktifkan pengguna ${u.nama}? Ia tidak dapat masuk lagi sampai diaktifkan kembali.`)) return;
     try {
       await apiM4.updateUser(token, u.id, {
         email: u.email, peran: u.peran, peran_tambahan: u.peran_tambahan || "",
