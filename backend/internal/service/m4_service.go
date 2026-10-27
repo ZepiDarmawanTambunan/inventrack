@@ -125,7 +125,10 @@ func (s *M4Service) BuatSesi(actor *util.Claims, in CreateOpnameInput) (*models.
 		AuditDate: date, LeaderName: leader, Status: "Draf",
 		CreatedBy: actor.Name,
 	}
-	if actor.Role == models.RoleAuditor {
+	// Pemimpin sesi dicatat dari pembuat yang memegang izin memimpin
+	// opname (bawaan: Auditor sebagai pemimpin audit) — atribusi,
+	// bukan penegakan.
+	if actorHas(actor, "opname.finalize") {
 		sess.LeaderID = &actor.UserID
 	}
 	id, err := s.Opname.Insert(sess, rows)
@@ -139,14 +142,11 @@ func (s *M4Service) BuatSesi(actor *util.Claims, in CreateOpnameInput) (*models.
 	return s.DetailSesi(id)
 }
 
-// ScopeOf mengekstrak cakupan unit pemanggil (Admin Unit & Pegawai
-// terbatas unitnya) — aturan yang sama dengan middleware.ScopeUnitID,
-// dinyatakan ulang di sini agar service M4 mandiri.
+// ScopeOf mengekstrak cakupan unit pemanggil — sejak RBAC dinamis
+// memakai sifat cakupan peran dari database (claims.Scope), sama
+// seperti middleware.ScopeUnitID, lewat helper bersama scopedUnit.
 func ScopeOf(actor *util.Claims) *int64 {
-	if actor.Role == models.RoleAdminUnit || actor.Role == models.RolePegawai {
-		return actor.UnitID
-	}
-	return nil
+	return scopedUnit(actor)
 }
 
 // DetailSesi memuat sesi + daftar periksa (nama barang terisi) + ringkasan.
@@ -688,25 +688,23 @@ func (s *M4Service) ScanLookup(actor *util.Claims, kode string) (*models.ScanRes
 		return nil, ErrDiLuarCakupan
 	}
 	res := &models.ScanResult{Item: s.ItemSvc.Enrich(it), Actions: []string{"detail"}}
-	peran := actor.Role
-	bolehPinjam := peran == models.RolePegawai || peran == models.RoleSuperAdmin ||
-		peran == models.RoleAdminInventaris || peran == models.RoleAdminUnit
-	if bolehPinjam && it.Status != "Dihapuskan" && it.Status != "Dipinjam" {
+	// Aksi cepat dihitung dari IZIN efektif pemanggil (RBAC dinamis),
+	// bukan lagi daftar nama peran: memberi/mencabut izin di matriks
+	// langsung mengubah aksi yang ditawarkan halaman Scan.
+	if actorHas(actor, "loans.create") && it.Status != "Dihapuskan" && it.Status != "Dipinjam" {
 		res.Actions = append(res.Actions, "ajukan_pinjam")
 	}
-	if peran != models.RoleAuditor && it.Status != "Dihapuskan" {
+	if actorHas(actor, "scan.report") && it.Status != "Dihapuskan" {
 		res.Actions = append(res.Actions, "lapor_rusak")
 	}
 	if sess, err := s.Opname.ActiveDraftForItem(it.ID); err == nil && sess != nil {
-		if peran == models.RoleAuditor || peran == models.RoleSuperAdmin ||
-			peran == models.RoleAdminInventaris || peran == models.RoleAdminUnit {
+		if actorHas(actor, "opname.mark") {
 			res.Actions = append(res.Actions, "tandai_opname")
 			res.OpnameID = sess.ID
 			res.OpnameNo = sess.OpnameNo
 		}
 	}
-	if it.Status == "Menunggu Pelabelan" &&
-		(peran == models.RoleSuperAdmin || peran == models.RoleAdminInventaris || peran == models.RoleAdminUnit) {
+	if it.Status == "Menunggu Pelabelan" && actorHas(actor, "labels.verify") {
 		res.Actions = append(res.Actions, "verifikasi_label")
 	}
 	return res, nil

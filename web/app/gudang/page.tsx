@@ -7,11 +7,11 @@
 
 import { useCallback, useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
+import { useHak } from "@/lib/hak";
 import EvidenceUpload from "@/components/EvidenceUpload";
 import { api, type GoodsReceipt, type Stock } from "@/lib/api";
 import { useAuthStore } from "@/store/auth";
 
-const BOLEH_TULIS = ["Super Admin", "Admin Inventaris", "Admin Unit"];
 
 export default function GudangPage() {
   const { token, user } = useAuthStore();
@@ -20,7 +20,8 @@ export default function GudangPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
-  const bolehTulis = !!user && BOLEH_TULIS.includes(user.peran);
+  const { boleh } = useHak();
+  const bolehTulis = boleh("receipts.create");
 
   const load = useCallback(() => {
     if (!token) return;
@@ -76,7 +77,7 @@ export default function GudangPage() {
                   <td><span className="badge">{g.status_po}</span>
                     {g.status_po === "Belum Tuntas" && <span className="hint"> · sisa {g.jumlah_sisa} menyusul</span>}</td>
                   <td>
-                    {g.jenis === "aset_baru" && g.jumlah_terdaftar < g.jumlah_diterima && bolehTulis ? (
+                    {g.jenis === "aset_baru" && g.jumlah_terdaftar < g.jumlah_diterima && boleh("receipts.register") ? (
                       <RegisterButton token={token!} gr={g} onDone={(kode) => { setNotice(`Aset terdaftar dari ${g.no_gr}: ${kode} — status Menunggu Pelabelan.`); load(); }} onError={setError} />
                     ) : g.jenis === "aset_baru" ? <span className="hint">Terdaftar {g.jumlah_terdaftar}/{g.jumlah_diterima}</span> : <span className="hint">Stok bertambah</span>}
                   </td>

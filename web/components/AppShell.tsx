@@ -1,44 +1,96 @@
 // Shell aplikasi: sidebar sesuai prototipe InvenTrack + area konten.
-// Sejak M4 seluruh menu prototipe AKTIF — tidak ada lagi placeholder:
-// setiap entri sidebar adalah halaman modul yang nyata.
+//
+// Sejak RBAC dinamis, sidebar DISARING hak_akses efektif dari server
+// (user.hak_akses.menu): menu yang tidak termasuk pembagian izin peran
+// pengguna tidak ditampilkan. Penjaga rute sisi tampilan: membuka URL
+// menu di luar hak → diarahkan ke /dashboard dengan pemberitahuan
+// anggun. Ini murni cermin tampilan — penegakan sesungguhnya tetap
+// di server (403 per endpoint).
 "use client";
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useAuthStore } from "@/store/auth";
 
+// `kunci` harus sama persis dengan kunci menu katalog izin server
+// (rbac.MenuKeys di backend) dan segmen pertama path halamannya.
 const MENU = [
-  { href: "/dashboard", label: "Dashboard" },
-  { href: "/inventaris", label: "Data Inventaris" },
-  { href: "/denah", label: "Denah & Ruangan" },
-  { href: "/gudang", label: "Gudang" },
-  { href: "/label", label: "Label & Cetak" },
-  { href: "/scan", label: "Scan QR" },
-  { href: "/bast", label: "Serah Terima / BAST" },
-  { href: "/peminjaman", label: "Peminjaman" },
-  { href: "/persetujuan", label: "Persetujuan" },
-  { href: "/migrasi", label: "Migrasi / Mutasi" },
-  { href: "/penghapusan", label: "Penghapusan" },
-  { href: "/perawatan", label: "Perawatan & Servis" },
-  { href: "/opname", label: "Audit / Stock Opname" },
-  { href: "/laporan", label: "Laporan" },
-  { href: "/dokumen", label: "Dokumen" },
-  { href: "/notifikasi", label: "Notifikasi" },
-  { href: "/master", label: "Data Master" },
-  { href: "/organisasi", label: "Organisasi & Unit" },
-  { href: "/pengaturan", label: "Pengaturan" },
+  { kunci: "dashboard", href: "/dashboard", label: "Dashboard" },
+  { kunci: "inventaris", href: "/inventaris", label: "Data Inventaris" },
+  { kunci: "denah", href: "/denah", label: "Denah & Ruangan" },
+  { kunci: "gudang", href: "/gudang", label: "Gudang" },
+  { kunci: "label", href: "/label", label: "Label & Cetak" },
+  { kunci: "scan", href: "/scan", label: "Scan QR" },
+  { kunci: "bast", href: "/bast", label: "Serah Terima / BAST" },
+  { kunci: "peminjaman", href: "/peminjaman", label: "Peminjaman" },
+  { kunci: "persetujuan", href: "/persetujuan", label: "Persetujuan" },
+  { kunci: "migrasi", href: "/migrasi", label: "Migrasi / Mutasi" },
+  { kunci: "penghapusan", href: "/penghapusan", label: "Penghapusan" },
+  { kunci: "perawatan", href: "/perawatan", label: "Perawatan & Servis" },
+  { kunci: "opname", href: "/opname", label: "Audit / Stock Opname" },
+  { kunci: "laporan", href: "/laporan", label: "Laporan" },
+  { kunci: "dokumen", href: "/dokumen", label: "Dokumen" },
+  { kunci: "notifikasi", href: "/notifikasi", label: "Notifikasi" },
+  { kunci: "master", href: "/master", label: "Data Master" },
+  { kunci: "organisasi", href: "/organisasi", label: "Organisasi & Unit" },
+  { kunci: "pengaturan", href: "/pengaturan", label: "Pengaturan" },
 ];
+
+const FLASH_KEY = "inventrack-flash";
 
 export default function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, token, logout } = useAuthStore();
+  const { user, token, logout, refreshMe } = useAuthStore();
+  const [flash, setFlash] = useState<string | null>(null);
+
+  const menuHak = user?.hak_akses?.menu;
+  // Fallback aman: hak belum dimuat → hanya Dashboard yang ditampilkan
+  // (jangan pernah menampilkan semua menu lalu mencabutnya).
+  const menuTampil = MENU.filter((m) =>
+    menuHak ? menuHak.includes(m.kunci) : m.kunci === "dashboard"
+  );
 
   // Penjaga sisi klien: belum login → kembali ke halaman login.
   useEffect(() => {
     if (!token) router.replace("/login");
   }, [token, router]);
+
+  // Segarkan profil & hak akses saat sesi dimuat: perubahan peran /
+  // pembagian izin dari Super Admin berlaku tanpa login ulang.
+  useEffect(() => {
+    if (token) void refreshMe();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token]);
+
+  // Penjaga rute tampilan: URL di luar hak akses → /dashboard + pesan.
+  useEffect(() => {
+    if (!token || !menuHak || !pathname) return;
+    if (pathname === "/dashboard") return;
+    const segmen = pathname.split("/")[1];
+    const entri = MENU.find((m) => m.href === `/${segmen}`);
+    if (entri && !menuHak.includes(entri.kunci)) {
+      try {
+        sessionStorage.setItem(
+          FLASH_KEY,
+          `Menu "${entri.label}" tidak termasuk hak akses peran Anda.`
+        );
+      } catch { /* abaikan */ }
+      router.replace("/dashboard");
+    }
+  }, [token, menuHak, pathname, router]);
+
+  // Tampilkan pemberitahuan sekali setelah pengalihan.
+  useEffect(() => {
+    try {
+      const f = sessionStorage.getItem(FLASH_KEY);
+      if (f) {
+        setFlash(f);
+        sessionStorage.removeItem(FLASH_KEY);
+      }
+    } catch { /* abaikan */ }
+  }, [pathname]);
 
   if (!token) return null;
 
@@ -53,7 +105,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
           </div>
         </div>
         <nav>
-          {MENU.map((m) => (
+          {menuTampil.map((m) => (
             <Link
               key={m.href}
               href={m.href}
@@ -80,7 +132,15 @@ export default function AppShell({ children }: { children: ReactNode }) {
           </button>
         </div>
       </aside>
-      <main className="content">{children}</main>
+      <main className="content">
+        {flash && (
+          <div className="card" style={{ borderColor: "#d97706", background: "#fffbeb", marginBottom: 12 }}>
+            <p style={{ margin: 0 }}>🔒 {flash}</p>
+            <button className="btn ghost small" onClick={() => setFlash(null)}>Tutup</button>
+          </div>
+        )}
+        {children}
+      </main>
     </div>
   );
 }

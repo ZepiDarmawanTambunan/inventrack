@@ -59,7 +59,15 @@ func main() {
 	}
 
 	// Rakit lapisan: repository (GORM) → service → handler (Gin).
-	userRepo := &repository.UserRepo{DB: gdb}
+	roleRepo := &repository.RoleRepo{DB: gdb}
+	userRepo := &repository.UserRepo{DB: gdb, Roles: roleRepo}
+	// RBAC dinamis: lengkapi peran bawaan yang belum ada di tabel
+	// roles (database lama dari sebelum migrasi 000006) tanpa menimpa
+	// pembagian yang sudah diubah Super Admin.
+	if err := roleRepo.EnsureDefaults(); err != nil {
+		slog.Error("gagal memastikan peran bawaan", "error", err)
+		os.Exit(1)
+	}
 	itemRepo := &repository.ItemRepo{DB: gdb}
 	logRepo := &repository.LogRepo{DB: gdb}
 	evidenceRepo := &repository.EvidenceRepo{DB: gdb}
@@ -107,7 +115,7 @@ func main() {
 	}
 	masterSvc := &service.MasterService{
 		Master: masterRepo, Items: itemRepo, Users: userRepo,
-		Vendors: vendorRepo, Logs: logRepo,
+		Vendors: vendorRepo, Logs: logRepo, Roles: roleRepo,
 	}
 	h := &handler.Handler{
 		Auth:         &service.AuthService{Users: userRepo, Logs: logRepo, JWTSecret: cfg.JWTSecret, JWTTTL: cfg.JWTTTLHours},
@@ -131,6 +139,7 @@ func main() {
 		Master:       masterSvc,
 		Notif:        notifSvc,
 		Settings:     settingsSvc,
+		RolesSvc:     &service.RoleService{Roles: roleRepo, Logs: logRepo},
 	}
 
 	addr := ":" + cfg.Port

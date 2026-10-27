@@ -27,6 +27,13 @@ type Claims struct {
 	UnitID    *int64 `json:"unit_id,omitempty"` // nil = cakupan semua unit
 	Exp       int64  `json:"exp"`
 	Iat       int64  `json:"iat"`
+	// RBAC dinamis — TIDAK ikut ditandatangani di dalam JWT (nilainya
+	// harus selalu segar dari database): AuthChecked mengisinya dari
+	// baris pengguna terbaru pada setiap request. Permissions nil
+	// berarti "belum dimuat" → pemeriksaan izin jatuh ke matriks
+	// bawaan menurut nama peran (lihat rbac.Has).
+	Permissions []string `json:"-"`
+	Scope       string   `json:"-"` // cakupan data peran utama: semua_unit | unit_sendiri
 }
 
 func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }

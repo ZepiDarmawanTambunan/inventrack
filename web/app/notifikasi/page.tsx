@@ -8,10 +8,10 @@
 
 import { useCallback, useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
+import { useHak } from "@/lib/hak";
 import { apiM4, type Notif, type NotifSetting } from "@/lib/api";
 import { useAuthStore } from "@/store/auth";
 
-const BOLEH_ATUR = ["Super Admin", "Admin Inventaris"];
 const KANAL = ["internal", "whatsapp", "email"];
 
 export default function NotifikasiPage() {
@@ -20,7 +20,8 @@ export default function NotifikasiPage() {
   const [settings, setSettings] = useState<NotifSetting[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const bolehAtur = !!user && BOLEH_ATUR.includes(user.peran);
+  const { boleh } = useHak();
+  const bolehAtur = boleh("notifications.manage");
 
   const load = useCallback(() => {
     if (!token) return;

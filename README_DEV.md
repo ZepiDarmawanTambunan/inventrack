@@ -36,6 +36,21 @@ konsistensi env; Compose kini membaca `.env` di akar repo), serta
 dokumentasi final — **PANDUAN.md** untuk menjalankan aplikasi &
 dokumen ini diselaraskan.
 
+**RBAC Dinamis (migrasi 000006)**: hak akses kini dikelola Super
+Admin dari aplikasi — katalog izin didefinisikan di kode
+(`backend/internal/rbac`), pembagian izin per peran tersimpan di
+tabel `roles`/`role_permissions` dan diubah lewat Pengaturan →
+Peran & Hak Akses (API `GET|POST /roles`, `PUT /roles/:nama`,
+`PUT /roles/:nama/permissions`, `DELETE /roles/:nama`, gerbang izin
+`roles.manage`). Penegakan per route memakai izin
+(`RequirePermission`), dimuat segar per request lewat AuthChecked —
+perubahan berlaku tanpa login ulang. `GET /auth/me` memaparkan
+`hak_akses {menu, aksi}`; frontend menyaring sidebar/rute/tombol
+darinya (helper `web/lib/hak.ts`). Invarian yang tetap hardcoded &
+terdokumentasi: pemisahan tugas per identitas, anti-terkunci Super
+Admin, dan cakupan unit yang tidak dapat dilampaui izin. Uraian
+lengkap + tabel screening: PENJELASAN_KODE.md bab 17.
+
 Penjelasan arsitektur & kode: baca **PENJELASAN_KODE.md** di folder ini.
 Panduan menjalankan untuk pengguna/pemilik: baca **PANDUAN.md**.
 
@@ -48,7 +63,7 @@ inventrack/
 │   └── migrations/  # berkas migrasi .sql berversi (satu-satunya sumber skema)
 ├── web/         # Next.js + zustand, port 3000
 ├── scripts/
-│   └── e2e.sh   # regresi gabungan M1–M5 + Paket Dinamis (205 cek)
+│   └── e2e.sh   # regresi gabungan M1–M5 + Paket Dinamis + RBAC (259 cek)
 ├── docker-compose.yml
 ├── Makefile     # make migrate | seed | run-api | run-web | test
 ├── PANDUAN.md       # panduan menjalankan (lokal, Docker, HP, backup, migrasi baru)
@@ -140,11 +155,11 @@ curl http://localhost:8080/api/v1/health
 curl -X POST http://localhost:8080/api/v1/auth/login \
   -d '{"email":"bagas@inventrack.local","kata_sandi":"inventrack123"}'
 cd backend && go test ./...   # termasuk tes nilai buku kanonik
-go run ./cmd/migrate version  # versi skema saat ini (terakhir: 5)
+go run ./cmd/migrate version  # versi skema saat ini (terakhir: 6)
 
-# Regresi gabungan penuh M1–M5 + Paket Dinamis (database uji
-# inventrack_test, dikembalikan ke seed murni sesudahnya —
-# 205 pemeriksaan):
+# Regresi gabungan penuh M1–M5 + Paket Dinamis + RBAC Dinamis
+# (database uji inventrack_test, dikembalikan ke seed murni
+# sesudahnya — 259 pemeriksaan):
 bash scripts/e2e.sh
 ```
 

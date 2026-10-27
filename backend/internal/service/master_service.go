@@ -28,6 +28,25 @@ type MasterService struct {
 	Users   *repository.UserRepo
 	Vendors *repository.VendorRepo
 	Logs    *repository.LogRepo
+	// Roles (RBAC dinamis, opsional): validasi nama peran pengguna
+	// membaca tabel roles di database — peran baru buatan Super
+	// Admin langsung sah untuk pengguna. Nil → daftar bawaan.
+	Roles *repository.RoleRepo
+}
+
+// peranSah memeriksa nama peran ke tabel roles (jatuh ke daftar
+// bawaan enam peran bila repo peran tidak terpasang / tabel kosong).
+func (s *MasterService) peranSah(nama string) bool {
+	if nama == "" {
+		return false
+	}
+	if s.Roles != nil {
+		if ok, err := s.Roles.Exists(nama); err == nil && ok {
+			return true
+		}
+		// Baris belum ada di DB (database lama): daftar bawaan tetap sah.
+	}
+	return DaftarPeranSah[nama]
 }
 
 func (s *MasterService) log(actor *util.Claims, action, entity, entityID, desc string) {
@@ -442,7 +461,9 @@ func (s *MasterService) HapusZona(actor *util.Claims, id int64) error {
 
 // ---------- Manajemen pengguna (Super Admin) ----------
 
-// DaftarPeranSah adalah enam peran InvenTrack.
+// DaftarPeranSah adalah enam peran bawaan InvenTrack — sejak RBAC
+// dinamis hanya menjadi jalan pintas aman; sumber kebenaran nama
+// peran adalah tabel roles (lihat peranSah).
 var DaftarPeranSah = map[string]bool{
 	models.RoleSuperAdmin: true, models.RoleAdminInventaris: true,
 	models.RolePimpinan: true, models.RoleAdminUnit: true,
@@ -484,10 +505,10 @@ func (s *MasterService) BuatPengguna(actor *util.Claims, in CreateUserInput) (*m
 	if len(in.Password) < 8 {
 		return nil, ErrValidasi{"kata sandi minimal 8 karakter"}
 	}
-	if !DaftarPeranSah[in.Role] {
+	if !s.peranSah(in.Role) {
 		return nil, ErrValidasi{"peran tidak dikenal: " + in.Role}
 	}
-	if in.ExtraRole != "" && !DaftarPeranSah[in.ExtraRole] {
+	if in.ExtraRole != "" && !s.peranSah(in.ExtraRole) {
 		return nil, ErrValidasi{"peran tambahan tidak dikenal: " + in.ExtraRole}
 	}
 	if existing, err := s.Users.FindByEmail(in.Email); err != nil {
@@ -535,12 +556,12 @@ func (s *MasterService) UbahPengguna(actor *util.Claims, id int64, in UpdateUser
 		u.Name = in.Name
 	}
 	if in.Role != "" {
-		if !DaftarPeranSah[in.Role] {
+		if !s.peranSah(in.Role) {
 			return nil, ErrValidasi{"peran tidak dikenal: " + in.Role}
 		}
 		u.Role = in.Role
 	}
-	if !DaftarPeranSah[in.ExtraRole] && in.ExtraRole != "" {
+	if !s.peranSah(in.ExtraRole) && in.ExtraRole != "" {
 		return nil, ErrValidasi{"peran tambahan tidak dikenal: " + in.ExtraRole}
 	}
 	u.ExtraRole = in.ExtraRole

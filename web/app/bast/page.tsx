@@ -6,11 +6,11 @@
 
 import { useCallback, useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
+import { useHak } from "@/lib/hak";
 import EvidenceUpload from "@/components/EvidenceUpload";
 import { API_URL, api, type Bast, type Item, type LocationOption } from "@/lib/api";
 import { useAuthStore } from "@/store/auth";
 
-const BOLEH_TULIS = ["Super Admin", "Admin Inventaris", "Admin Unit"];
 
 export default function BastPage() {
   const { token, user } = useAuthStore();
@@ -20,7 +20,8 @@ export default function BastPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
-  const bolehTulis = !!user && BOLEH_TULIS.includes(user.peran);
+  const { boleh } = useHak();
+  const bolehTulis = boleh("basts.create");
 
   const load = useCallback(() => {
     if (!token) return;

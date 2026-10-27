@@ -8,7 +8,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
-import { apiM4, type MasterData, type UserAdmin } from "@/lib/api";
+import { useHak } from "@/lib/hak";
+import { apiM4, apiRoles, type MasterData, type UserAdmin } from "@/lib/api";
 import { useAuthStore } from "@/store/auth";
 
 const PERAN = ["Super Admin", "Admin Inventaris", "Pimpinan / Kepala Unit", "Admin Unit", "Auditor", "Pegawai"];
@@ -27,15 +28,23 @@ export default function OrganisasiPage() {
   const [master, setMaster] = useState<MasterData | null>(null);
   const [users, setUsers] = useState<UserAdmin[]>([]);
   const [form, setForm] = useState({ nama: "", email: "", kata_sandi: "", peran: "Pegawai", peran_tambahan: "", unit_id: 0 });
+  // Daftar peran untuk pilihan pengguna: sejak RBAC dinamis dibaca
+  // dari database (peran buatan Super Admin ikut muncul); tanpa izin
+  // roles.manage, enam peran bawaan menjadi cadangan tampilannya.
+  const [daftarPeran, setDaftarPeran] = useState<string[]>(PERAN);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const isSA = user?.peran === "Super Admin";
+  const { boleh } = useHak();
+  const isSA = boleh("users.manage");
 
   const load = useCallback(() => {
     if (!token) return;
     apiM4.master(token).then(setMaster).catch((e: Error) => setError(e.message));
-    if (user?.peran === "Super Admin") {
+    if (boleh("users.manage")) {
       apiM4.users(token).then(setUsers).catch(() => {});
+    }
+    if (boleh("roles.manage")) {
+      apiRoles.list(token).then((r) => setDaftarPeran(r.peran.map((x) => x.nama))).catch(() => {});
     }
   }, [token, user]);
   useEffect(load, [load]);
@@ -128,12 +137,12 @@ export default function OrganisasiPage() {
                 <input id="usr-sandi" required type="password" value={form.kata_sandi} onChange={(e) => setForm({ ...form, kata_sandi: e.target.value })} /></div>
               <div className="field"><label htmlFor="usr-peran">Peran utama</label>
                 <select id="usr-peran" value={form.peran} onChange={(e) => setForm({ ...form, peran: e.target.value })}>
-                  {PERAN.map((p) => <option key={p} value={p}>{p}</option>)}
+                  {daftarPeran.map((p) => <option key={p} value={p}>{p}</option>)}
                 </select></div>
               <div className="field"><label htmlFor="usr-tambah">Peran tambahan (opsional)</label>
                 <select id="usr-tambah" value={form.peran_tambahan} onChange={(e) => setForm({ ...form, peran_tambahan: e.target.value })}>
                   <option value="">— tidak ada —</option>
-                  {PERAN.map((p) => <option key={p} value={p}>{p}</option>)}
+                  {daftarPeran.map((p) => <option key={p} value={p}>{p}</option>)}
                 </select></div>
               <div className="field"><label htmlFor="usr-unit">Unit kerja</label>
                 <select id="usr-unit" value={form.unit_id} onChange={(e) => setForm({ ...form, unit_id: Number(e.target.value) })}>

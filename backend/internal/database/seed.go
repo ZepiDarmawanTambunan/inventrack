@@ -5,6 +5,9 @@ import (
 	"fmt"
 
 	"golang.org/x/crypto/bcrypt"
+
+	"inventrack/backend/internal/models"
+	"inventrack/backend/internal/rbac"
 )
 
 // SeedPassword adalah kata sandi default semua akun contoh.
@@ -32,6 +35,28 @@ func Seed(db *sql.DB) error {
 		}
 		id, _ := res.LastInsertId()
 		return id, nil
+	}
+
+	// Peran & pembagian izin (RBAC dinamis, migrasi 000006): enam
+	// peran bawaan dengan matriks bawaan kode (rbac.DefaultMatrix) —
+	// sesudah seed, pembagian hidup di tabel ini dan dapat diubah
+	// Super Admin dari aplikasi.
+	labels := map[string]string{
+		models.RoleSuperAdmin: "Super Admin", models.RoleAdminInventaris: "Admin Inventaris",
+		models.RolePimpinan: "Pimpinan / Kepala Unit", models.RoleAdminUnit: "Admin Unit",
+		models.RoleAuditor: "Auditor", models.RolePegawai: "Pegawai",
+	}
+	for i, nama := range rbac.BuiltinRoles {
+		rid, err := exec("INSERT INTO roles (name, label, scope, is_system, sort_order) VALUES (?, ?, ?, 1, ?)",
+			nama, labels[nama], rbac.BuiltinScope[nama], (i+1)*10)
+		if err != nil {
+			return err
+		}
+		for _, p := range rbac.DefaultMatrix[nama] {
+			if _, err := exec("INSERT INTO role_permissions (role_id, permission_key) VALUES (?, ?)", rid, p); err != nil {
+				return err
+			}
+		}
 	}
 
 	orgID, err := exec("INSERT INTO organizations (name) VALUES (?)", "PT Nusantara Karya")

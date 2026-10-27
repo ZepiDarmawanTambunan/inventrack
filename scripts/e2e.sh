@@ -104,7 +104,7 @@ reset_db() {
 
 echo "Reset database uji ke seed murni…"
 reset_db
-check_eq "skema database uji di versi terakhir (5)" "5" "$(schema_version)"
+check_eq "skema database uji di versi terakhir (6)" "6" "$(schema_version)"
 
 PORT="$TEST_PORT" JWT_SECRET="$JWT_SECRET_E2E" UPLOAD_DIR="$UPLOADS" \
   CORS_ORIGIN="http://localhost:3000" SEED=false \
@@ -764,6 +764,127 @@ req GET /reports/kib/print "$BAGAS"
 check_contains "cetak KIB kembali memakai kop bawaan" "$BODY" "PT Nusantara Karya"
 req GET /logs "$SA"
 check_eq "perubahan pengaturan tercatat di log aktivitas (SETTINGS_UPDATE)" "true" "$(jqget '[.data[] | select(.aksi=="SETTINGS_UPDATE")] | length >= 1')"
+
+# =============================================================================
+section "S19 — Hak akses per peran di /auth/me (tampilan per role)"
+# =============================================================================
+me_menu() { req GET /auth/me "$1"; jqget '.data.hak_akses.menu | join(",")'; }
+me_aksi() { req GET /auth/me "$1"; jqget '.data.hak_akses.aksi | join(",")'; }
+
+check_eq "S19 menu Pegawai tersempit (6 menu)" "dashboard,inventaris,denah,scan,peminjaman,notifikasi" "$(me_menu "$RIZKY")"
+check_contains "S19 aksi Pegawai memuat loans.create" "$(me_aksi "$RIZKY")" "loans.create"
+check_not_contains "S19 aksi Pegawai tanpa approvals.decide" "$(me_aksi "$RIZKY")" "approvals.decide"
+check_not_contains "S19 aksi Pegawai tanpa items.create" "$(me_aksi "$RIZKY")" "items.create"
+
+check_eq "S19 menu Auditor 17 (tanpa master & pengaturan)" "17" "$(req GET /auth/me "$ANDI"; jqget '.data.hak_akses.menu | length')"
+check_not_contains "S19 aksi Auditor tanpa items.create" "$(me_aksi "$ANDI")" "items.create"
+check_not_contains "S19 aksi Auditor tanpa loans.create" "$(me_aksi "$ANDI")" "loans.create"
+check_not_contains "S19 aksi Auditor tanpa maintenance.create" "$(me_aksi "$ANDI")" "maintenance.create"
+check_contains "S19 aksi Auditor memuat opname.finalize" "$(me_aksi "$ANDI")" "opname.finalize"
+
+check_contains "S19 aksi Admin Unit memuat items.create" "$(me_aksi "$SARI")" "items.create"
+check_not_contains "S19 aksi Admin Unit tanpa settings.update" "$(me_aksi "$SARI")" "settings.update"
+check_not_contains "S19 aksi Admin Unit tanpa users.manage" "$(me_aksi "$SARI")" "users.manage"
+
+check_not_contains "S19 menu Pimpinan tanpa master" "$(me_menu "$DEWI")" "master"
+check_not_contains "S19 menu Pimpinan tanpa pengaturan" "$(me_menu "$DEWI")" "pengaturan"
+check_contains "S19 aksi Pimpinan memuat approvals.decide" "$(me_aksi "$DEWI")" "approvals.decide"
+check_not_contains "S19 aksi Pimpinan tanpa approvals.decide_final" "$(me_aksi "$DEWI")" "approvals.decide_final"
+
+check_eq "S19 menu Admin Inventaris lengkap 19" "19" "$(req GET /auth/me "$BAGAS"; jqget '.data.hak_akses.menu | length')"
+check_contains "S19 aksi Admin Inventaris memuat master.manage" "$(me_aksi "$BAGAS")" "master.manage"
+check_not_contains "S19 aksi Admin Inventaris tanpa settings.update" "$(me_aksi "$BAGAS")" "settings.update"
+check_not_contains "S19 aksi Admin Inventaris tanpa roles.manage" "$(me_aksi "$BAGAS")" "roles.manage"
+
+check_eq "S19 menu Super Admin lengkap 19" "19" "$(req GET /auth/me "$SA"; jqget '.data.hak_akses.menu | length')"
+check_contains "S19 aksi Super Admin memuat roles.manage" "$(me_aksi "$SA")" "roles.manage"
+check_contains "S19 aksi Super Admin memuat settings.update" "$(me_aksi "$SA")" "settings.update"
+
+# Peran tambahan = gabungan: Sari + Pimpinan → izin memutus muncul.
+req GET /users "$SA"
+SARI_ID="$(jqget '.data[] | select(.email=="sari@inventrack.local") | .id')"
+SARI_UNIT="$(jqget '.data[] | select(.email=="sari@inventrack.local") | .unit_id')"
+req PUT "/users/$SARI_ID" "$SA" "{\"nama\":\"Sari Wulandari\",\"peran\":\"Admin Unit\",\"peran_tambahan\":\"Pimpinan / Kepala Unit\",\"unit_id\":$SARI_UNIT,\"aktif\":true}"
+check_eq "S19 beri peran tambahan Pimpinan ke Sari → 200" "200" "$CODE"
+check_contains "S19 /me Sari kini memuat approvals.decide (gabungan)" "$(me_aksi "$SARI")" "approvals.decide"
+req PUT "/users/$SARI_ID" "$SA" "{\"nama\":\"Sari Wulandari\",\"peran\":\"Admin Unit\",\"peran_tambahan\":\"\",\"unit_id\":$SARI_UNIT,\"aktif\":true}"
+check_eq "S19 kembalikan peran tambahan Sari → 200" "200" "$CODE"
+check_not_contains "S19 /me Sari kembali tanpa approvals.decide" "$(me_aksi "$SARI")" "approvals.decide"
+
+# =============================================================================
+section "S20 — RBAC dinamis: matriks diubah dari API, berlaku seketika"
+# =============================================================================
+req GET /roles "$SA"
+check_eq "S20 GET /roles untuk Super Admin → 200" "200" "$CODE"
+check_eq "S20 enam peran bawaan terdaftar" "6" "$(jqget '.data.peran | length')"
+check_contains "S20 katalog izin memuat items.create" "$BODY" "items.create"
+AU_MATRIKS="$(jqget '.data.peran[] | select(.nama=="Admin Unit") | .izin')"
+req GET /roles "$BAGAS"
+check_eq "S20 GET /roles untuk non-Super-Admin → 403" "403" "$CODE"
+
+# (b) Cabut items.create dari Admin Unit → Sari langsung tertolak.
+AU_TANPA_CREATE="$(printf '%s' "$AU_MATRIKS" | jq -c '[.[] | select(. != "items.create")]')"
+req PUT "/roles/Admin%20Unit/permissions" "$SA" "{\"izin\":$AU_TANPA_CREATE}"
+check_eq "S20 cabut items.create Admin Unit → 200" "200" "$CODE"
+req POST /items "$SARI" '{"nama":"X"}'
+check_eq "S20 POST /items Sari setelah izin dicabut → 403 (tanpa login ulang)" "403" "$CODE"
+check_not_contains "S20 /me Sari menyusut (tanpa items.create)" "$(me_aksi "$SARI")" "items.create"
+req PUT "/roles/Admin%20Unit/permissions" "$SA" "{\"izin\":$AU_MATRIKS}"
+check_eq "S20 kembalikan matriks Admin Unit → 200" "200" "$CODE"
+req GET /items "$SARI"
+SARI_LOK="$(jqget '.data[0].lokasi_kode')"
+ITEM_SARI="{\"nama\":\"Barang Uji S20 Sari\",\"kategori\":\"Elektronik & IT\",\"merk\":\"Uji\",\"lokasi_kode\":\"$SARI_LOK\",\"penanggung_jawab\":\"Sari Wulandari\",\"kondisi\":\"Baik\",\"nilai_perolehan\":100000,\"tahun_perolehan\":2026,\"sumber_perolehan\":\"Pembelian 2026\",\"nomor_seri\":\"SN-S20-001\",\"keadaan_seri\":\"ya\",\"foto_keseluruhan\":true,\"foto_nameplate\":true,\"status_faktur\":\"ada\"}"
+req POST /items "$SARI" "$ITEM_SARI"
+check_eq "S20 POST /items Sari pulih setelah izin dikembalikan → 201" "201" "$CODE"
+
+# (c) Beri Pegawai menu laporan → endpoint laporan lolos; cabut → tertolak.
+req GET /roles "$SA"
+PG_MATRIKS="$(jqget '.data.peran[] | select(.nama=="Pegawai") | .izin')"
+PG_TAMBAH="$(printf '%s' "$PG_MATRIKS" | jq -c '. + ["menu.laporan"]')"
+req PUT "/roles/Pegawai/permissions" "$SA" "{\"izin\":$PG_TAMBAH}"
+check_eq "S20 beri Pegawai menu.laporan → 200" "200" "$CODE"
+req GET /reports/kib "$RIZKY"
+check_eq "S20 GET /reports/kib Rizky setelah diberi menu → 200" "200" "$CODE"
+req PUT "/roles/Pegawai/permissions" "$SA" "{\"izin\":$PG_MATRIKS}"
+check_eq "S20 cabut lagi menu.laporan Pegawai → 200" "200" "$CODE"
+req GET /reports/kib "$RIZKY"
+check_eq "S20 GET /reports/kib Rizky setelah dicabut → 403" "403" "$CODE"
+
+# (d) Peran baru Kepala Gudang + pengguna uji → hanya izinnya yang berlaku.
+req POST /roles "$SA" '{"nama":"Kepala Gudang","label":"Kepala Gudang","cakupan":"semua_unit","izin":["menu.dashboard","menu.inventaris","menu.gudang","receipts.create","receipts.register"]}'
+check_eq "S20 buat peran Kepala Gudang → 201" "201" "$CODE"
+req POST /users "$SA" '{"nama":"Uji Kepala Gudang","email":"kg@inventrack.local","kata_sandi":"inventrack123","peran":"Kepala Gudang","unit_id":2}'
+check_eq "S20 buat pengguna berperan Kepala Gudang → 201" "201" "$CODE"
+KG_ID="$(jqget '.data.id')"
+req DELETE "/roles/Kepala%20Gudang" "$SA"
+check_eq "S20 hapus peran yang sedang dipakai → 422 berpengaman" "422" "$CODE"
+KG="$(login kg@inventrack.local)"
+check_eq "S20 menu Kepala Gudang hanya bagiannya" "dashboard,inventaris,gudang" "$(me_menu "$KG")"
+req GET /goods-receipts "$KG"
+check_eq "S20 Kepala Gudang membaca penerimaan → 200" "200" "$CODE"
+req GET /settings "$KG"
+check_eq "S20 Kepala Gudang membaca pengaturan → 403" "403" "$CODE"
+req POST /items "$KG" '{"nama":"X"}'
+check_eq "S20 Kepala Gudang membuat barang → 403" "403" "$CODE"
+req PUT "/users/$KG_ID" "$SA" '{"nama":"Uji Kepala Gudang","peran":"Pegawai","unit_id":2,"aktif":false}'
+check_eq "S20 pindahkan & nonaktifkan pengguna uji → 200" "200" "$CODE"
+req DELETE "/roles/Kepala%20Gudang" "$SA"
+check_eq "S20 hapus peran setelah tak terpakai → 200" "200" "$CODE"
+
+# (e) Pengaman anti-terkunci & peran sistem.
+req GET /roles "$SA"
+SA_TANPA_INTI="$(jqget '.data.peran[] | select(.nama=="Super Admin") | .izin' | jq -c '[.[] | select(. != "roles.manage")]')"
+req PUT "/roles/Super%20Admin/permissions" "$SA" "{\"izin\":$SA_TANPA_INTI}"
+check_eq "S20 cabut izin inti Super Admin → 422 anti-terkunci" "422" "$CODE"
+req PUT "/roles/Super%20Admin" "$SA" '{"label":"Super Admin","cakupan":"unit_sendiri"}'
+check_eq "S20 ubah cakupan Super Admin → 422 terkunci" "422" "$CODE"
+req DELETE "/roles/Auditor" "$SA"
+check_eq "S20 hapus peran sistem → 422 berpengaman" "422" "$CODE"
+
+# (f) Perubahan matriks tercatat di log aktivitas.
+req GET /logs "$SA"
+check_eq "S20 perubahan matriks tercatat (ROLE_PERMISSIONS)" "true" "$(jqget '[.data[] | select(.aksi=="ROLE_PERMISSIONS")] | length >= 1')"
+check_eq "S20 pembuatan peran tercatat (ROLE_CREATE)" "true" "$(jqget '[.data[] | select(.aksi=="ROLE_CREATE")] | length >= 1')"
 
 # =============================================================================
 echo

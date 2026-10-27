@@ -6,11 +6,11 @@
 
 import { useCallback, useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
+import { useHak } from "@/lib/hak";
 import EvidenceUpload from "@/components/EvidenceUpload";
 import { api, type Evidence, type Item } from "@/lib/api";
 import { useAuthStore } from "@/store/auth";
 
-const BOLEH_TULIS = ["Super Admin", "Admin Inventaris", "Admin Unit"];
 
 export default function LabelPage() {
   const { token, user } = useAuthStore();
@@ -20,7 +20,8 @@ export default function LabelPage() {
   const [gallery, setGallery] = useState<Evidence[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const bolehTulis = !!user && BOLEH_TULIS.includes(user.peran);
+  const { boleh } = useHak();
+  const bolehTulis = boleh("labels.verify");
 
   const load = useCallback(() => {
     if (!token) return;

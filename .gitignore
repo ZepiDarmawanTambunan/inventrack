@@ -9,3 +9,4 @@ backend/inventrack-migrate
 backend/inventrack-seed
 .DS_Store
 uploads/
+*.tsbuildinfo

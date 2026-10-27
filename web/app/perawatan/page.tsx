@@ -6,6 +6,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
+import { useHak } from "@/lib/hak";
 import EvidenceUpload from "@/components/EvidenceUpload";
 import {
   api, apiM3, rp, type Item, type MaintenanceCost, type MaintenanceTicket,
@@ -13,7 +14,6 @@ import {
 } from "@/lib/api";
 import { useAuthStore } from "@/store/auth";
 
-const BOLEH_TULIS = ["Super Admin", "Admin Inventaris", "Admin Unit"];
 const JENIS: Record<string, string> = {
   servis_berkala: "Servis Berkala",
   kalibrasi: "Kalibrasi",
@@ -31,7 +31,8 @@ export default function PerawatanPage() {
   const [biayaTutup, setBiayaTutup] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const bolehTulis = !!user && BOLEH_TULIS.includes(user.peran);
+  const { boleh } = useHak();
+  const bolehTulis = boleh("maintenance.create");
 
   const load = useCallback(() => {
     if (!token) return;
@@ -97,7 +98,7 @@ export default function PerawatanPage() {
                   <td><span className="badge">{t.status}</span></td>
                   <td>{t.biaya ? rp(t.biaya) : "—"}</td>
                   <td>
-                    {t.status === "Dalam Perbaikan" && bolehTulis && (
+                    {t.status === "Dalam Perbaikan" && boleh("maintenance.close") && (
                       <button className="btn small" onClick={() => { setTutupId(t.id); setBiayaTutup(""); }}>
                         Tutup Tiket
                       </button>

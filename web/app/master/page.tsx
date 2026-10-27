@@ -7,13 +7,13 @@
 
 import { useCallback, useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
+import { useHak } from "@/lib/hak";
 import { apiM4, type MasterData } from "@/lib/api";
 import { useAuthStore } from "@/store/auth";
 
 type FieldDef = { key: string; label: string; type?: "text" | "number" | "select"; options?: { value: string; label: string }[] };
 type Row = Record<string, string | number | undefined>;
 
-const BOLEH_TULIS = ["Super Admin", "Admin Inventaris"];
 
 function MasterSection({
   title, slug, rows, fields, display, onChanged, boleh, prefill,
@@ -118,7 +118,8 @@ export default function MasterPage() {
   const { token, user } = useAuthStore();
   const [data, setData] = useState<MasterData | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const boleh = !!user && BOLEH_TULIS.includes(user.peran);
+  const { boleh: izin } = useHak();
+  const boleh = izin("master.manage");
 
   const load = useCallback(() => {
     if (!token) return;

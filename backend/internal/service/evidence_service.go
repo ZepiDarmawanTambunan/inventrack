@@ -47,6 +47,12 @@ func (s *EvidenceService) Upload(actor *util.Claims, refType, refID, kind, asset
 	if strings.TrimSpace(kind) == "" || strings.TrimSpace(refID) == "" {
 		return nil, ErrValidasi{"jenis bukti dan ref_id wajib diisi"}
 	}
+	// RBAC dinamis: pemegang evidence.upload_opname SAJA (bawaan:
+	// Auditor) hanya boleh mengunggah bukti untuk opname — route
+	// menerima kedua izin, pembedaan jenisnya ditegakkan di sini.
+	if !actorHas(actor, "evidence.upload") && actorHas(actor, "evidence.upload_opname") && refType != "opname" {
+		return nil, ErrTerlarang{"izin bukti Anda khusus opname — bukti modul lain tidak dapat diunggah"}
+	}
 	ext := strings.ToLower(filepath.Ext(origName))
 	isPhoto := strings.HasPrefix(contentType, "image/")
 	isDoc := contentType == "application/pdf" || ext == ".pdf"

@@ -9,6 +9,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import AppShell from "@/components/AppShell";
+import { useHak } from "@/lib/hak";
+import RolesAdmin from "@/components/RolesAdmin";
 import { apiSettings, rp, type SettingItem } from "@/lib/api";
 import { useAuthStore } from "@/store/auth";
 
@@ -38,7 +40,8 @@ export default function PengaturanPage() {
   const [terlarang, setTerlarang] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [simpan, setSimpan] = useState<string | null>(null);
-  const superAdmin = user?.peran === "Super Admin";
+  const { boleh } = useHak();
+  const superAdmin = boleh("settings.update");
 
   const load = useCallback(() => {
     if (!token) return;
@@ -224,6 +227,7 @@ export default function PengaturanPage() {
           ))}
         </>
       )}
+      {boleh("roles.manage") && <div style={{ marginTop: 16 }}><RolesAdmin /></div>}
     </AppShell>
   );
 }

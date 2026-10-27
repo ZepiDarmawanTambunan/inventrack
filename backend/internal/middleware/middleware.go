@@ -1,5 +1,7 @@
 // Package middleware berisi penjaga gerbang HTTP versi Gin: autentikasi
-// JWT, otorisasi peran, aturan read-only Auditor, dan CORS.
+// JWT (akun + izin efektif dimuat ulang per request dari database),
+// otorisasi berbasis IZIN katalog rbac (RBAC dinamis — bukan lagi
+// nama peran), dan CORS.
 //
 // Cakupan unit ditegakkan DUA lapis:
 //  1. di sini — klaim unit_id dari token disimpan di gin.Context;
@@ -14,6 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"inventrack/backend/internal/models"
+	"inventrack/backend/internal/rbac"
 	"inventrack/backend/internal/util"
 )
 
@@ -60,6 +63,11 @@ func AuthChecked(jwtSecret string, lookup UserLookup) gin.HandlerFunc {
 			claims.Role = u.Role
 			claims.ExtraRole = u.ExtraRole
 			claims.UnitID = u.UnitID
+			// RBAC dinamis: izin efektif & cakupan disegarkan dari
+			// database pada SETIAP request — perubahan matriks oleh
+			// Super Admin berlaku seketika, tanpa login ulang.
+			claims.Permissions = u.Permissions
+			claims.Scope = u.RoleScope
 		}
 		c.Set(userKey, claims)
 		c.Next()
@@ -76,31 +84,45 @@ func User(c *gin.Context) *util.Claims {
 	return claims
 }
 
-// ScopeUnitID mengembalikan cakupan unit yang wajib diterapkan ke query:
-// hanya Admin Unit & Pegawai yang dibatasi ke unitnya sendiri;
-// peran lain (Super Admin, Admin Inventaris, Pimpinan, Auditor) melihat semua unit.
+// ScopeUnitID mengembalikan cakupan unit yang wajib diterapkan ke
+// query. Sejak RBAC dinamis, cakupan adalah sifat PERAN di database
+// (roles.scope milik peran UTAMA pengguna): "unit_sendiri" → data
+// terfilter ke unit pengguna; "semua_unit" → tanpa filter. Peran
+// tambahan memberi izin aksi, BUKAN wilayah — cakupan tidak pernah
+// melebar/melebar oleh izin (invarian keselamatan).
+// Jalan pintas aman: klaim tanpa Scope (token lama / konstruksi tes)
+// memakai cakupan bawaan menurut nama peran.
 func ScopeUnitID(c *util.Claims) *int64 {
 	if c == nil {
 		return nil
 	}
-	if c.Role == models.RoleAdminUnit || c.Role == models.RolePegawai {
+	scope := c.Scope
+	if scope == "" {
+		scope = rbac.BuiltinScope[c.Role]
+	}
+	if scope == "unit_sendiri" {
 		return c.UnitID
 	}
 	return nil
 }
 
-// RequireRoles membatasi route hanya untuk peran tertentu → selain itu 403.
-func RequireRoles(roles ...string) gin.HandlerFunc {
-	allowed := map[string]bool{}
-	for _, r := range roles {
-		allowed[r] = true
+// HasPermission memeriksa izin efektif klaim (dari database via
+// AuthChecked; jatuh ke matriks bawaan bila belum dimuat).
+func HasPermission(c *util.Claims, key string) bool {
+	if c == nil {
+		return false
 	}
+	return rbac.Has(c.Permissions, c.Role, c.ExtraRole, key)
+}
+
+// RequirePermission membatasi route hanya untuk pemegang izin
+// tertentu → selain itu 403. Inilah pengganti RequireRoles sejak
+// RBAC dinamis: yang diperiksa izin, bukan nama peran, sehingga
+// Super Admin dapat mengatur ulang pembagian tanpa mengubah kode.
+func RequirePermission(key string) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		u := User(c)
-		// Peran gabungan (M4): peran tambahan pengguna di unit kecil
-		// juga diakui untuk otorisasi route.
-		if u == nil || (!allowed[u.Role] && !allowed[u.ExtraRole]) {
-			util.Fail(c.Writer, http.StatusForbidden, "peran Anda tidak berhak melakukan aksi ini")
+		if !HasPermission(User(c), key) {
+			util.Fail(c.Writer, http.StatusForbidden, "peran Anda tidak memiliki izin untuk aksi ini ("+key+")")
 			c.Abort()
 			return
 		}
@@ -108,38 +130,19 @@ func RequireRoles(roles ...string) gin.HandlerFunc {
 	}
 }
 
-// WriteGuard menolak semua metode tulis (POST/PUT/PATCH/DELETE) untuk Auditor.
-// Auditor bersifat read-only di seluruh sistem — ini penegakannya.
-// SATU pengecualian yang disengaja (M4): modul Stock Opname memang
-// DIPIMPIN Auditor — menulis sesi & hasil periksa opname adalah tugas
-// pemeriksaannya, bukan mengubah data master/transaksi. Jalur /opname
-// dikecualikan dari guard ini; route-nya sendiri tetap membatasi peran.
-func WriteGuard() gin.HandlerFunc {
+// RequireAnyPermission mengizinkan route bila pemanggil memegang
+// SALAH SATU izin (mis. unggah bukti umum / bukti khusus opname).
+func RequireAnyPermission(keys ...string) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead && c.Request.Method != http.MethodOptions {
-			if strings.HasPrefix(c.Request.URL.Path, "/api/v1/opname") {
+		u := User(c)
+		for _, k := range keys {
+			if HasPermission(u, k) {
 				c.Next()
 				return
 			}
-			// Unggah bukti UNTUK opname (ref_tipe=opname) juga bagian dari
-			// memimpin audit — tanpa ini gerbang foto lokasi kosong tidak
-			// akan pernah bisa dipenuhi Auditor. Bukti modul lain tetap
-			// tertutup bagi Auditor.
-			if u := User(c); u != nil && u.Role == models.RoleAuditor &&
-				c.Request.Method == http.MethodPost && c.Request.URL.Path == "/api/v1/evidence" {
-				if err := c.Request.ParseMultipartForm(32 << 20); err == nil &&
-					c.Request.FormValue("ref_tipe") == "opname" {
-					c.Next()
-					return
-				}
-			}
-			if u := User(c); u != nil && u.Role == models.RoleAuditor {
-				util.Fail(c.Writer, http.StatusForbidden, "Auditor hanya dapat membaca data (read-only)")
-				c.Abort()
-				return
-			}
 		}
-		c.Next()
+		util.Fail(c.Writer, http.StatusForbidden, "peran Anda tidak memiliki izin untuk aksi ini")
+		c.Abort()
 	}
 }
 

@@ -6,11 +6,11 @@
 
 import { useCallback, useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
+import { useHak } from "@/lib/hak";
 import EvidenceUpload from "@/components/EvidenceUpload";
 import { API_URL, api, apiM4, type LocationOption, type OpnameSession } from "@/lib/api";
 import { useAuthStore } from "@/store/auth";
 
-const BOLEH_OPNAME = ["Super Admin", "Admin Inventaris", "Admin Unit", "Auditor"];
 const HASIL = ["Ditemukan", "Tidak Ditemukan", "Selisih Kondisi"];
 
 export default function OpnamePage() {
@@ -23,7 +23,9 @@ export default function OpnamePage() {
   const [marks, setMarks] = useState<Record<number, { hasil: string; kondisi: string; catatan: string }>>({});
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const boleh = !!user && BOLEH_OPNAME.includes(user.peran);
+  const { boleh: izin } = useHak();
+  const boleh = izin("opname.create");
+  const bolehTandai = izin("opname.mark");
 
   const load = useCallback(() => {
     if (!token) return;
@@ -176,7 +178,7 @@ export default function OpnamePage() {
         <div className="card">
           <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
             <h3 style={{ margin: 0 }}>Daftar Periksa — {detail.no_opname} ({detail.status})</h3>
-            {detail.status === "Draf" && boleh && (
+            {detail.status === "Draf" && izin("opname.finalize") && (
               <button className="btn" onClick={finalisasi}>Finalisasi & Terbitkan BA Opname</button>
             )}
           </div>
@@ -186,7 +188,7 @@ export default function OpnamePage() {
             {detail.tindak_lanjut?.length ? <> · Tindak lanjut: {detail.tindak_lanjut.join(", ")}</> : null}
           </p>
           <div className="table-wrap"><table>
-            <thead><tr><th>Kode</th><th>Barang</th><th>Lokasi Tercatat</th><th>Hasil Saat Ini</th><th>Diperiksa Oleh</th>{detail.status === "Draf" && boleh && <th>Tandai Hasil</th>}</tr></thead>
+            <thead><tr><th>Kode</th><th>Barang</th><th>Lokasi Tercatat</th><th>Hasil Saat Ini</th><th>Diperiksa Oleh</th>{detail.status === "Draf" && bolehTandai && <th>Tandai Hasil</th>}</tr></thead>
             <tbody>
               {(detail.daftar_periksa || []).map((r) => {
                 const m = marks[r.item_id] || { hasil: "", kondisi: "", catatan: "" };
@@ -197,7 +199,7 @@ export default function OpnamePage() {
                     <td>{r.lokasi_kode}</td>
                     <td><span className="badge">{r.hasil}</span>{r.kondisi_ditemukan && <><br /><span className="hint">kondisi: {r.kondisi_ditemukan}</span></>}</td>
                     <td>{r.diperiksa_oleh || "—"}</td>
-                    {detail.status === "Draf" && boleh && (
+                    {detail.status === "Draf" && bolehTandai && (
                       <td>
                         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "end" }}>
                           <select aria-label="Hasil periksa" value={m.hasil} onChange={(e) => setMark(r.item_id, "hasil", e.target.value)}>

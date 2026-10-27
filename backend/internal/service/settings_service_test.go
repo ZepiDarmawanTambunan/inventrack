@@ -113,7 +113,7 @@ func TestParseDaftarHari(t *testing.T) {
 
 // Aturan dari pengaturan: jenjang pengajuan baru mengikuti setelan,
 // termasuk aturan aman penghapusan (jenjang akhir Super Admin) yang
-// tercermin lewat peranJenjangUntuk & peranBolehMemutus.
+// tercermin lewat peranJenjangUntuk (label) & izinBolehMemutus.
 func TestTahapanDenganAturanPengaturan(t *testing.T) {
 	kustom := AturanJenjang{AmbangNilaiTinggi: 1_000_000, JenjangPeminjaman: 2, JenjangMutasi: 2, JenjangPenghapusan: 3}
 	kasus := []struct {

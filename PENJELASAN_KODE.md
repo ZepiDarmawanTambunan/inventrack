@@ -1409,3 +1409,142 @@ regresi hijau dua kali beruntun.
   dibantu `podman start` manual setelah MySQL sehat — kelemahan
   perkakas sandbox, bukan compose file repo (di Docker asli,
   `depends_on: service_healthy` dihormati penuh).
+
+## 17. RBAC Dinamis — Tampilan per Role & Hak Akses yang Dikelola Super Admin
+
+### 17.1 Masalah yang diperbaiki & keputusan arsitektur
+
+Sebelumnya ada dua kekurangan yang saling terkait: (1) sidebar
+frontend merender 19 menu yang sama untuk semua peran (penolakan
+baru terasa sebagai 403 dari server), dan (2) seluruh penjagaan
+peran di backend berbentuk daftar nama peran yang menempel di kode
+(middleware `RequireRoles`, `WriteGuard` read-only Auditor, dan
+pemeriksaan nama peran di service) — mengubah siapa boleh apa
+berarti mengubah kode & men-deploy ulang.
+
+Sejak bab ini, arsitekturnya **RBAC dinamis penuh**:
+
+- **Katalog izin didefinisikan di kode** (`backend/internal/rbac`):
+  kode adalah satu-satunya pihak yang tahu izin apa saja yang ada —
+  19 izin menu (`menu.dashboard` … `menu.pengaturan`, urutannya sama
+  dengan sidebar) dan izin aksi per modul (`items.create`,
+  `receipts.register`, `labels.verify`, `loans.approve`,
+  `approvals.decide`, `approvals.decide_final`, `mutations.execute`,
+  `opname.finalize`, `master.manage`, `users.manage`,
+  `roles.manage`, `settings.view`, `settings.update`,
+  `notifications.manage`, `logs.view`, `scan.report`,
+  `evidence.upload`, `evidence.upload_opname`, dst.). Setiap izin
+  punya label Bahasa Indonesia & kelompok untuk editor matriks.
+- **Pembagian izin per peran tersimpan di database** (migrasi
+  `000006_rbac_dinamis`): tabel `roles` (nama unik, label, cakupan
+  `semua_unit`/`unit_sendiri`, penanda `is_system`, urutan) dan
+  `role_permissions` (role_id × permission_key). Super Admin
+  mengubah pembagian dari Pengaturan → Peran & Hak Akses — tanpa
+  menyentuh kode.
+- **Penegakan dimuat per request**: `AuthChecked` sudah memuat ulang
+  pengguna dari DB pada setiap permintaan; kini muatan itu termasuk
+  izin efektif (gabungan peran utama + peran tambahan) dan cakupan
+  peran utama. Perubahan matriks berlaku **seketika, tanpa login
+  ulang dan tanpa cache** — tidak ada cache agar tidak ada jendela
+  ketidakkonsistenan yang harus dijelaskan.
+- **Sumber kebenaran tunggal di server**: `GET /auth/me` (dan
+  respons login) memaparkan `hak_akses: {menu: [...], aksi: [...]}`
+  hasil hitungan server dari DB. Frontend hanya *mencerminkan*:
+  sidebar disaring, rute di luar hak dialihkan ke Dashboard dengan
+  pemberitahuan, tombol disembunyikan memakai kunci aksi yang sama
+  (helper `web/lib/hak.ts`: `bisa(menu)` / `boleh(aksi)`). Frontend
+  yang dimanipulasi tetap mentok di 403 server — tampilan adalah UX,
+  bukan benteng.
+
+### 17.2 Matriks bawaan (nilai default migrasi 000006)
+
+Matriks bawaan **persis meniru penegakan era hardcoded** — regresi
+lama wajib hijau sebelum perilaku dinamis apa pun dibuktikan.
+Ringkasan (menu = boleh melihat; aksi kunci):
+
+| Peran | Menu | Aksi khas | Cakupan |
+|---|---|---|---|
+| Super Admin | 19 (semua) | semua aksi + `users.manage`, `roles.manage`, `settings.update` | semua unit |
+| Admin Inventaris | 19 (semua) | pencatat penuh (barang, penerimaan, label, BAST, pinjam keluar/masuk, mutasi+eksekusi, penghapusan usulan, perawatan, opname), `master.manage`, `notifications.manage`, `settings.view` — **tanpa** memutus persetujuan & tanpa kelola pengguna/peran/pengaturan | semua unit |
+| Pimpinan / Kepala Unit | 16 (tanpa label, master, pengaturan) | `loans.approve`, `approvals.decide` (bukan `decide_final`), `settings.view`, `logs.view` | semua unit (pemutusan diikat unit pemutus di service) |
+| Admin Unit | 17 (tanpa master, pengaturan) | sama seperti pencatat Admin Inventaris pada wilayahnya | **unit sendiri** |
+| Auditor | 17 (tanpa master, pengaturan) | **hanya** `opname.create/mark/finalize` + `evidence.upload_opname` + `logs.view` — baca-saja di semua modul lain | semua unit |
+| Pegawai | 6 (dashboard, inventaris, denah, scan, peminjaman, notifikasi) | `loans.create`, `scan.report` | **unit sendiri** |
+
+Dua penyimpangan sadar dari perilaku lama, keduanya *pelonggaran
+tampilan yang server izinkan secara sah* dan tercatat di sini:
+(1) menu Organisasi kini terlihat Admin Inventaris (endpoint
+`GET /master`-nya memang selalu boleh diaksesnya; seksi pengguna di
+dalamnya tetap digerbang `users.manage`); (2) Pegawai kini melihat
+menu Inventaris/Denah — endpoint bacanya memang selalu terbuka
+untuknya dengan cakupan unit dari server. Tidak ada menu/aksi yang
+ditampilkan tetapi server tolak, dan tidak ada akses sah yang
+disembunyikan.
+
+### 17.3 Hasil screening — semua pemeriksaan peran hardcoded
+
+| Lokasi | Sebelumnya | Sesudahnya / alasan tetap |
+|---|---|---|
+| `middleware.RequireRoles` (13 grup route) | daftar nama peran per grup | **dihapus** → `RequirePermission(izin)` per route; baca per modul digerbang izin `menu.<modul>` yang sama dengan sidebar |
+| `middleware.WriteGuard` (Auditor read-only global) | nama peran "Auditor" memblokir semua tulis | **dihapus** — read-only kini *muncul alami* dari matriks: peran tanpa izin aksi memang tidak bisa menulis; Auditor tetap bisa opname & unggah bukti opname karena izinnya memang itu |
+| `router` GET /users | RequireRoles(Super Admin) | `users.manage` |
+| `router` PUT /settings | RequireRoles(Super Admin) | `settings.update`; GET settings → `settings.view` |
+| `router` master tulis | RequireRoles(SA, Admin Inventaris) | `master.manage` |
+| `router` POST /evidence | lolos untuk semua penulis | `RequireAnyPermission(evidence.upload, evidence.upload_opname)` + service menolak bukti non-opname bagi pemegang izin opname saja |
+| `approval_service.Putusan` | `peranBolehMemutus(nama peran)` per jenjang | izin: jenjang biasa `approvals.decide`, jenjang akhir `approvals.decide_final`; nama peran pada jenjang kini hanya **label tampil** (`peranJenjangUntuk`) |
+| `middleware.ScopeUnitID` + `item_service` (3 titik) + `m4.ScopeOf` | cek nama "Admin Unit"/"Pegawai" | sifat **cakupan peran dari DB** (`unit_sendiri`) via klaim `Scope` / helper `scopedUnit` — peran tambahan tidak memperluas wilayah |
+| `m4_service` aksi cepat Scan | daftar nama peran per aksi | dihitung dari izin: `loans.create`, `scan.report`, `opname.mark`, `labels.verify` |
+| `m4_service` pemimpin opname | `Role == Auditor` | atribusi dari izin `opname.finalize` |
+| `master_service` validasi peran pengguna | konstanta `DaftarPeranSah` 6 peran | membaca **tabel roles** (peran baru langsung sah); konstanta tinggal sebagai jalan pintas aman |
+| `notif_service` "lihat semua" | `Role == Super Admin` | izin `roles.manage` (sifat yang sama pada matriks bawaan) |
+| `notif_service` penargetan penerima per nama peran | — | **tetap** — itu *penargetan pesan*, bukan penegakan; menggantinya berarti mengubah makna notifikasi |
+| Frontend: 13 halaman `BOLEH_TULIS/BOLEH_*` berbasis nama peran | daftar peran per halaman | kunci aksi lewat `useHak().boleh(...)`; `AppShell` menyaring 19 menu dari `hak_akses`; Organisasi memuat daftar peran dari API |
+
+### 17.4 Invarian yang SENGAJA tidak didinamiskan
+
+1. **Pemisahan tugas per identitas** — pengusul tidak pernah dapat
+   memutus usulannya sendiri dan satu orang hanya memutus satu
+   jenjang, apa pun izinnya. Ini aturan integritas, bukan pembagian
+   hak; mematikannya dari pengaturan akan merusak jejak audit.
+2. **Anti-terkunci Super Admin** — peran Super Admin adalah peran
+   sistem: izin inti `roles.manage`, `users.manage`,
+   `settings.update` tidak dapat dicabut (upaya → 422 beralasan),
+   cakupannya tidak dapat diubah, perannya tidak dapat dihapus;
+   peran sistem lain tidak dapat dihapus; peran yang sedang dipakai
+   pengguna tidak dapat dihapus (422 berpengaman). Tanpa ini, satu
+   kesalahan centang mengunci semua orang dari sistem.
+3. **Cakupan tidak dapat dilampaui izin** — izin memberi *aksi*,
+   cakupan memberi *wilayah*; keduanya harus lulus. Cakupan mengikuti
+   peran **utama**; peran tambahan hanya menambah izin, tidak pernah
+   memperluas wilayah.
+
+### 17.5 API & cara memakai
+
+- `GET /api/v1/roles` (izin `roles.manage`) → katalog izin berlabel
+  berkelompok + daftar peran, matriksnya, dan jumlah pengguna.
+- `POST /api/v1/roles`, `PUT /api/v1/roles/:nama` (label/cakupan),
+  `PUT /api/v1/roles/:nama/permissions` (ganti matriks),
+  `DELETE /api/v1/roles/:nama` — semua tercatat di log aktivitas
+  (`ROLE_CREATE/ROLE_UPDATE/ROLE_PERMISSIONS/ROLE_DELETE`).
+- **Menambah peran**: Pengaturan → Peran & Hak Akses → Buat Peran
+  Baru (mulai tanpa izin) → centang izinnya → tetapkan ke pengguna
+  lewat Organisasi & Unit (dropdown peran membaca tabel roles).
+- **Menambah izin baru** (pengembang): tambahkan entri katalog di
+  `internal/rbac/rbac.go`, gerbang route/servicenya, kunci aksinya
+  di frontend — izin langsung muncul di editor matriks; pembagian
+  awalnya diatur lewat matriks bawaan/`DefaultMatrix` untuk peran
+  bawaan dan dari UI untuk seterusnya.
+
+### 17.6 Verifikasi
+
+Regresi `scripts/e2e.sh` bertambah dua seksi: **S19** (27 pemeriksaan
+— `/auth/me` keenam peran sesuai matriks termasuk tersempitnya
+Pegawai dan baca-sajanya Auditor, serta gabungan peran tambahan
+Sari+Pimpinan) dan **S20** (27 pemeriksaan — perilaku dinamis:
+cabut `items.create` Admin Unit → POST Sari 403 seketika & pulih
+saat dikembalikan; beri Pegawai `menu.laporan` → endpoint laporan
+lolos lalu tertolak lagi; peran baru "Kepala Gudang" + pengguna uji
+→ hanya izinnya yang berlaku, hapus berpengaman saat terpakai lalu
+berhasil setelah dilepas; upaya melanggar anti-terkunci → 422;
+perubahan tercatat di log). Uji unit `internal/rbac` mengunci
+matriks bawaan agar tetap meniru penegakan lama.

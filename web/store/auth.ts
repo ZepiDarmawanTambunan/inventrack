@@ -10,12 +10,16 @@ interface AuthState {
   loading: boolean;
   error: string | null;
   login: (email: string, kata_sandi: string) => Promise<boolean>;
+  /** Muat ulang profil + hak_akses efektif dari server (/auth/me) —
+   *  dipakai AppShell saat sesi dimuat agar perubahan peran/izin dari
+   *  Super Admin langsung tercermin di tampilan tanpa login ulang. */
+  refreshMe: () => Promise<void>;
   logout: () => void;
 }
 
 export const useAuthStore = create<AuthState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       token: null,
       user: null,
       loading: false,
@@ -33,6 +37,16 @@ export const useAuthStore = create<AuthState>()(
             error: e instanceof Error ? e.message : "Login gagal",
           });
           return false;
+        }
+      },
+      refreshMe: async () => {
+        const { token } = get();
+        if (!token) return;
+        try {
+          const user = await api.me(token);
+          set({ user });
+        } catch {
+          /* sesi kedaluwarsa ditangani penjaga halaman lain */
         }
       },
       logout: () => set({ token: null, user: null, error: null }),

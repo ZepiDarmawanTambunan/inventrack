@@ -239,7 +239,9 @@ func (s *NotifService) EmitPersetujuan(a *models.Approval) {
 // Sebelum memuat, pemicu berkala diperiksa (PeriksaPemicu).
 func (s *NotifService) DaftarUntuk(actor *util.Claims, limit int) ([]models.Notification, error) {
 	_ = s.PeriksaPemicu()
-	all := actor.Role == models.RoleSuperAdmin
+	// "Lihat semua notifikasi" kini sifat izin roles.manage
+	// (bawaan hanya Super Admin) — bukan lagi nama peran.
+	all := actorHas(actor, "roles.manage")
 	return s.Repo.ListFor(actor.Role, actor.UserID, all, limit)
 }
 

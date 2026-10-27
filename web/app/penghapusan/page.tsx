@@ -6,11 +6,11 @@
 
 import { useCallback, useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
+import { useHak } from "@/lib/hak";
 import EvidenceUpload from "@/components/EvidenceUpload";
 import { api, apiM3, rp, API_URL, type Disposal, type Item } from "@/lib/api";
 import { useAuthStore } from "@/store/auth";
 
-const BOLEH_TULIS = ["Super Admin", "Admin Inventaris", "Admin Unit"];
 const ALASAN = ["Rusak Berat", "Hilang", "Usang", "Tidak Ekonomis Diperbaiki", "Dijual / Lelang"];
 
 export default function PenghapusanPage() {
@@ -19,7 +19,8 @@ export default function PenghapusanPage() {
   const [showForm, setShowForm] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const bolehTulis = !!user && BOLEH_TULIS.includes(user.peran);
+  const { boleh, bisa } = useHak();
+  const bolehTulis = boleh("disposals.create");
 
   const load = useCallback(() => {
     if (!token) return;
@@ -59,7 +60,7 @@ export default function PenghapusanPage() {
                           Cetak BA
                         </a>
                       )}
-                      {d.status === "Menunggu Persetujuan" && (d.alasan === "Rusak Berat" || d.alasan === "Dijual / Lelang") && token && bolehTulis && (
+                      {d.status === "Menunggu Persetujuan" && (d.alasan === "Rusak Berat" || d.alasan === "Dijual / Lelang") && token && bisa("penghapusan") && (
                         <span style={{ display: "inline-block", minWidth: 240 }}>
                           <EvidenceUpload
                             token={token}

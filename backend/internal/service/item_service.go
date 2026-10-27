@@ -152,13 +152,15 @@ func (s *ItemService) create(actor *util.Claims, in CreateItemInput, grRef strin
 	if loc == nil {
 		return nil, ErrValidasi{"lokasi tidak dikenal: " + in.LocationCode}
 	}
-	// Admin Unit hanya boleh mencatat barang untuk unitnya sendiri.
+	// Pengguna bercakupan unit_sendiri hanya boleh mencatat barang
+	// untuk unitnya sendiri (RBAC dinamis: sifat peran, bukan nama).
 	unitID := loc.UnitID
-	if actor.Role == models.RoleAdminUnit {
-		if actor.UnitID == nil || loc.UnitID != *actor.UnitID {
+	if actorScoped(actor) {
+		su := scopedUnit(actor)
+		if su == nil || loc.UnitID != *su {
 			return nil, ErrDiLuarCakupan
 		}
-		unitID = *actor.UnitID
+		unitID = *su
 	}
 	maxSuffix, err := s.Items.MaxCodeSuffix(cat.CodePrefix)
 	if err != nil {
@@ -233,8 +235,11 @@ func (s *ItemService) Update(actor *util.Claims, id int64, in UpdateItemInput) (
 	if old == nil {
 		return nil, nil
 	}
-	if actor.Role == models.RoleAdminUnit && (actor.UnitID == nil || old.UnitID != *actor.UnitID) {
-		return nil, ErrDiLuarCakupan
+	if actorScoped(actor) {
+		su := scopedUnit(actor)
+		if su == nil || old.UnitID != *su {
+			return nil, ErrDiLuarCakupan
+		}
 	}
 	cat, err := s.Items.CategoryByName(in.Category)
 	if err != nil {
@@ -291,8 +296,8 @@ func (s *ItemService) Update(actor *util.Claims, id int64, in UpdateItemInput) (
 	upd.Brand = in.Brand
 	upd.LocationCode = in.LocationCode
 	upd.UnitID = loc.UnitID
-	if actor.Role == models.RoleAdminUnit && actor.UnitID != nil {
-		upd.UnitID = *actor.UnitID
+	if su := scopedUnit(actor); su != nil {
+		upd.UnitID = *su
 	}
 	upd.Custodian = in.Custodian
 	upd.Condition = effCondition

@@ -8,12 +8,13 @@ import { useCallback, useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
 import { api, rp, type Evidence, type Item, type LocationOption } from "@/lib/api";
 import { useAuthStore } from "@/store/auth";
+import { useHak } from "@/lib/hak";
 
-const BOLEH_TULIS = ["Super Admin", "Admin Inventaris", "Admin Unit"];
 const STATUS = ["Digunakan", "Tersedia", "Dipinjam", "Perbaikan", "Disimpan", "Menunggu Pelabelan"];
 
 export default function InventarisPage() {
   const { token, user } = useAuthStore();
+  const { boleh } = useHak();
   const [items, setItems] = useState<Item[]>([]);
   const [q, setQ] = useState("");
   const [kategori, setKategori] = useState("");
@@ -56,7 +57,7 @@ export default function InventarisPage() {
           <h1>Data Inventaris</h1>
           <p className="page-sub">Seluruh barang tercatat beserta lokasi & penanggung jawabnya.</p>
         </div>
-        {user && BOLEH_TULIS.includes(user.peran) && (
+        {boleh("items.create") && (
           <button className="btn" onClick={() => setShowForm(true)}>+ Tambah Barang Lama</button>
         )}
       </div>

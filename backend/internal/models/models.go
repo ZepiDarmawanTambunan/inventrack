@@ -18,6 +18,31 @@ const (
 	RolePegawai         = "Pegawai"
 )
 
+// HakAkses adalah ringkasan izin efektif pengguna untuk frontend
+// (RBAC dinamis): menu yang boleh ditampilkan + aksi yang boleh
+// dilakukan. Dihitung server dari tabel roles/role_permissions —
+// frontend hanya menyaring tampilan, penegakan tetap di server.
+type HakAkses struct {
+	Menu []string `json:"menu"`
+	Aksi []string `json:"aksi"`
+}
+
+// Role adalah satu peran dalam tabel roles (RBAC dinamis, migrasi
+// 000006). Name adalah nilai yang disimpan di users.role (teks).
+type Role struct {
+	ID          int64    `gorm:"column:id;primaryKey" json:"id"`
+	Name        string   `gorm:"column:name" json:"nama"`
+	Label       string   `gorm:"column:label" json:"label"`
+	Scope       string   `gorm:"column:scope" json:"cakupan"` // semua_unit | unit_sendiri
+	IsSystem    bool     `gorm:"column:is_system" json:"sistem"`
+	SortOrder   int      `gorm:"column:sort_order" json:"urutan"`
+	Permissions []string `gorm:"-" json:"izin,omitempty"`            // diisi dari role_permissions
+	UserCount   int      `gorm:"-" json:"jumlah_pengguna,omitempty"` // pengisi ringkasan API peran
+}
+
+// TableName memetakan Role ke tabel roles.
+func (Role) TableName() string { return "roles" }
+
 // User adalah pengguna aplikasi. PasswordHash tidak pernah dikirim ke frontend.
 type User struct {
 	ID           int64  `gorm:"column:id;primaryKey" json:"id"`
@@ -29,6 +54,11 @@ type User struct {
 	UnitID       *int64 `gorm:"column:unit_id" json:"unit_id,omitempty"`           // nil = semua unit
 	UnitName     string `gorm:"column:unit_name;->" json:"unit_kerja,omitempty"`
 	Active       bool   `gorm:"column:active" json:"aktif"`
+	// RBAC dinamis (bukan kolom users — diisi UserRepo dari tabel
+	// roles/role_permissions pada setiap pemuatan pengguna):
+	Permissions []string  `gorm:"-" json:"-"` // izin efektif gabungan peran utama + tambahan
+	RoleScope   string    `gorm:"-" json:"-"` // cakupan data peran UTAMA (semua_unit | unit_sendiri)
+	HakAkses    *HakAkses `gorm:"-" json:"hak_akses,omitempty"`
 }
 
 // TableName memetakan User ke tabel users.

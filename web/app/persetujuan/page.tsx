@@ -7,10 +7,10 @@
 
 import { useCallback, useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
+import { useHak } from "@/lib/hak";
 import { apiM3, rp, type Approval } from "@/lib/api";
 import { useAuthStore } from "@/store/auth";
 
-const BOLEH_PUTUS = ["Super Admin", "Pimpinan / Kepala Unit"];
 
 export default function PersetujuanPage() {
   const { token, user } = useAuthStore();
@@ -19,7 +19,8 @@ export default function PersetujuanPage() {
   const [catatan, setCatatan] = useState<Record<number, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const bolehPutus = !!user && BOLEH_PUTUS.includes(user.peran);
+  const { boleh } = useHak();
+  const bolehPutus = boleh("approvals.decide") || boleh("approvals.decide_final");
 
   const load = useCallback(() => {
     if (!token) return;

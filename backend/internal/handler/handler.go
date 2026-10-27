@@ -39,6 +39,8 @@ type Handler struct {
 	Notif  *service.NotifService
 	// Paket Dinamis — pengaturan yang dapat diubah Super Admin.
 	Settings *service.SettingsService
+	// RBAC Dinamis — pengelolaan peran & hak akses oleh Super Admin.
+	RolesSvc *service.RoleService
 }
 
 // Health: pemeriksaan sederhana bahwa server hidup.

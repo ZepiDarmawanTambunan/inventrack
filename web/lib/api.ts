@@ -13,6 +13,24 @@ export interface User {
   unit_id?: number;
   unit_kerja?: string;
   aktif: boolean;
+  /** Hak akses efektif dari server (RBAC dinamis): kunci menu & aksi. */
+  hak_akses?: { menu: string[]; aksi: string[] };
+}
+
+/** Peran & matriks izinnya (RBAC dinamis, dikelola Super Admin). */
+export interface RoleInfo {
+  id: number;
+  nama: string;
+  label: string;
+  cakupan: string; // semua_unit | unit_sendiri
+  sistem: boolean;
+  izin: string[];
+  jumlah_pengguna: number;
+}
+export interface IzinKatalog {
+  kunci: string;
+  label: string;
+  grup: string;
 }
 
 export interface Item {
@@ -154,6 +172,25 @@ async function request<T>(path: string, token: string | null, init?: RequestInit
   }
   return body.data as T;
 }
+
+export const apiRoles = {
+  list: (token: string) =>
+    request<{ katalog: IzinKatalog[]; peran: RoleInfo[] }>("/roles", token),
+  create: (token: string, body: { nama: string; label: string; cakupan: string; izin: string[] }) =>
+    request<RoleInfo>("/roles", token, { method: "POST", body: JSON.stringify(body) }),
+  update: (token: string, nama: string, body: { label: string; cakupan: string }) =>
+    request<RoleInfo>(`/roles/${encodeURIComponent(nama)}`, token, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  setPermissions: (token: string, nama: string, izin: string[]) =>
+    request<RoleInfo>(`/roles/${encodeURIComponent(nama)}/permissions`, token, {
+      method: "PUT",
+      body: JSON.stringify({ izin }),
+    }),
+  remove: (token: string, nama: string) =>
+    request<{ terhapus: string }>(`/roles/${encodeURIComponent(nama)}`, token, { method: "DELETE" }),
+};
 
 export const api = {
   login: (email: string, kata_sandi: string) =>

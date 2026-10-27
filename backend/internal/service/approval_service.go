@@ -119,15 +119,19 @@ func peranJenjangUntuk(jenis string, jenjang, total int) string {
 	return models.RolePimpinan
 }
 
-// peranBolehMemutus: pada jenjang bukan-akhir, Pimpinan DAN Super Admin
-// boleh memutus (Super Admin adalah atasan jenjang); pada jenjang akhir
+// izinBolehMemutus (RBAC dinamis): sejak pembagian izin hidup di
+// database, penanggung jenjang dinyatakan sebagai IZIN, bukan nama
+// peran — jenjang biasa mensyaratkan approvals.decide; jenjang akhir
 // yang menjadi persetujuan akhir (multi-jenjang, atau penghapusan)
-// HANYA Super Admin.
-func peranBolehMemutus(a *models.Approval, role string) bool {
+// mensyaratkan approvals.decide_final. Pada matriks bawaan ini persis
+// perilaku lama: Pimpinan memegang decide, Super Admin memegang
+// keduanya. Nama peran pada CurrentRole kini hanya LABEL tampil
+// jenjang (peranJenjangUntuk), bukan penegakan.
+func izinBolehMemutus(a *models.Approval, actor *util.Claims) bool {
 	if a.Stage == a.StagesTotal && (a.StagesTotal > 1 || a.Kind == "Penghapusan") {
-		return role == models.RoleSuperAdmin
+		return actorHas(actor, "approvals.decide_final")
 	}
-	return role == models.RolePimpinan || role == models.RoleSuperAdmin
+	return actorHas(actor, "approvals.decide")
 }
 
 // ApprovalEngine menjalankan mesin jenjang di atas ApprovalRepo.
@@ -241,14 +245,13 @@ func (e *ApprovalEngine) Putuskan(actor *util.Claims, a *models.Approval, setuju
 			}
 		}
 	}
-	// Peran gabungan (M4): pemegang peran tambahan boleh memutus lewat
-	// peran keduanya — tetapi pemisahan tugas di atas sudah memeriksa
-	// IDENTITAS pengusul, jadi peran gabungan tidak pernah menjadi
-	// jalan menyetujui usulan sendiri.
-	if !peranBolehMemutus(a, actor.Role) &&
-		!(actor.ExtraRole != "" && peranBolehMemutus(a, actor.ExtraRole)) {
+	// Izin gabungan (peran utama + tambahan, dari database) menentukan
+	// boleh/tidaknya memutus — tetapi pemisahan tugas di atas sudah
+	// memeriksa IDENTITAS pengusul, jadi izin gabungan tidak pernah
+	// menjadi jalan menyetujui usulan sendiri.
+	if !izinBolehMemutus(a, actor) {
 		return HasilPutusan{}, ErrTerlarang{
-			"jenjang ini tanggung jawab " + a.CurrentRole + " — peran Anda (" + actor.Role + ") tidak dapat memutusnya"}
+			"jenjang ini tanggung jawab " + a.CurrentRole + " — peran Anda (" + actor.Role + ") tidak memiliki izin memutusnya"}
 	}
 	if !setuju && catatan == "" {
 		return HasilPutusan{}, ErrValidasi{"alasan penolakan wajib diisi"}

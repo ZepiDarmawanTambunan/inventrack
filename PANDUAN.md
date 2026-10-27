@@ -230,7 +230,40 @@ Aktivitas (kunci: nilai lama → nilai baru). Nilai bawaan persis sama
 dengan perilaku aplikasi sebelum fitur ini ada, jadi membiarkan semua
 pengaturan apa adanya adalah pilihan yang sah.
 
-## 10. Batas jujur aplikasi saat ini
+## 10. Peran & hak akses dinamis (RBAC)
+
+Sejak migrasi skema 000006, **siapa boleh melihat menu apa dan
+melakukan aksi apa diatur dari aplikasi** — bukan lagi menempel di
+kode. Di menu **Pengaturan → Peran & Hak Akses** (hanya Super Admin):
+
+- Setiap **peran** punya *cakupan* (semua unit / unit sendiri) dan
+  daftar **izin** (menu yang terlihat + aksi yang boleh dilakukan).
+  Centang/uncentang izin lalu simpan — perubahan berlaku **seketika**
+  untuk semua pengguna peran itu, tanpa mereka login ulang.
+- **Buat peran baru**: beri nama & cakupan (mulai tanpa izin),
+  centang izinnya, lalu tetapkan ke pengguna lewat menu Organisasi
+  & Unit — pilihan perannya membaca daftar ini.
+- **Pengaman anti-terkunci**: peran Super Admin tidak dapat dicabut
+  izin intinya (kelola peran, kelola pengguna, ubah pengaturan),
+  tidak dapat diubah cakupannya, dan tidak dapat dihapus; peran
+  bawaan lain tidak dapat dihapus; peran yang sedang dipakai
+  pengguna tidak dapat dihapus. Upaya melanggar ditolak dengan
+  alasan yang jelas.
+- Yang **selalu berlaku** dan tidak dapat dimatikan dari sini:
+  pemisahan tugas (pengusul tidak boleh menyetujui usulannya
+  sendiri) dan cakupan unit (izin membuka aksi, cakupan membatasi
+  wilayah — peran tambahan menambah izin, tidak memperluas wilayah).
+- Tampilan mengikuti hak: menu di luar hak tidak muncul di sidebar,
+  tombol aksi yang tidak diizinkan disembunyikan, dan membuka alamat
+  menu terlarang mengarahkan ke Dashboard dengan pemberitahuan.
+  Server tetap penegak sesungguhnya (403) — tampilan hanya cermin.
+- Setiap perubahan peran tercatat di Log Aktivitas.
+
+Enam peran bawaan terpasang dengan pembagian yang sama seperti
+perilaku aplikasi sebelumnya; membiarkannya apa adanya adalah
+pilihan yang sah.
+
+## 11. Batas jujur aplikasi saat ini
 
 - **Notifikasi WhatsApp/Email BELUM terkirim nyata.** Mesin notifikasi
   bekerja sebagai *outbox tercatat*: kanal internal langsung tampil di

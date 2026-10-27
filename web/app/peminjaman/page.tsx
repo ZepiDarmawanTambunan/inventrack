@@ -6,13 +6,11 @@
 
 import { useCallback, useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
+import { useHak } from "@/lib/hak";
 import EvidenceUpload from "@/components/EvidenceUpload";
 import { api, type Evidence, type Item, type Loan } from "@/lib/api";
 import { useAuthStore } from "@/store/auth";
 
-const BOLEH_TULIS = ["Super Admin", "Admin Inventaris", "Admin Unit"];
-const BOLEH_AJUKAN = [...BOLEH_TULIS, "Pegawai"];
-const BOLEH_SETUJU = ["Super Admin", "Pimpinan / Kepala Unit"];
 
 export default function PeminjamanPage() {
   const { token, user } = useAuthStore();
@@ -22,8 +20,10 @@ export default function PeminjamanPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
-  const bolehTulis = !!user && BOLEH_TULIS.includes(user.peran);
-  const bolehSetuju = !!user && BOLEH_SETUJU.includes(user.peran);
+  const { boleh } = useHak();
+  const bolehKeluar = boleh("loans.checkout");
+  const bolehKembali = boleh("loans.return");
+  const bolehSetuju = boleh("loans.approve");
 
   const load = useCallback(() => {
     if (!token) return;
@@ -45,7 +45,7 @@ export default function PeminjamanPage() {
           <h1>Peminjaman & Pengembalian</h1>
           <p className="page-sub">Pinjam pakai sementara dengan persetujuan pimpinan dan bukti foto keluar–masuk.</p>
         </div>
-        {!!user && BOLEH_AJUKAN.includes(user.peran) && (
+        {boleh("loans.create") && (
           <button className="btn" onClick={() => setShowForm(true)}>+ Ajukan Peminjaman</button>
         )}
       </div>
@@ -78,7 +78,7 @@ export default function PeminjamanPage() {
                             }}>Tolak</button>
                           </>
                         )}
-                        {l.status === "Disetujui" && bolehTulis && token && item && (
+                        {l.status === "Disetujui" && bolehKeluar && token && item && (
                           <>
                             <span style={{ minWidth: 210 }}>
                               <EvidenceUpload token={token} refTipe="items" refId={item.kode} jenis="foto_keluar" kodeAset={item.kode} label="Foto keluar" wajib="wajib" />
@@ -86,7 +86,7 @@ export default function PeminjamanPage() {
                             <button className="btn small" onClick={() => act(() => api.checkoutLoan(token, l.id), "barang keluar — BAST peminjaman terbit")}>Keluarkan Barang</button>
                           </>
                         )}
-                        {l.status === "Dipinjam" && bolehTulis && token && item && (
+                        {l.status === "Dipinjam" && bolehKembali && token && item && (
                           <>
                             <span style={{ minWidth: 210 }}>
                               <EvidenceUpload token={token} refTipe="items" refId={item.kode} jenis="foto_masuk" kodeAset={item.kode} label="Foto masuk" wajib="wajib" />

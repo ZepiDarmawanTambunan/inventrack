@@ -5,11 +5,11 @@
 
 import { useCallback, useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
+import { useHak } from "@/lib/hak";
 import EvidenceUpload from "@/components/EvidenceUpload";
 import { api, apiM3, rp, API_URL, type Item, type LocationOption, type Mutation } from "@/lib/api";
 import { useAuthStore } from "@/store/auth";
 
-const BOLEH_TULIS = ["Super Admin", "Admin Inventaris", "Admin Unit"];
 
 export default function MigrasiPage() {
   const { token, user } = useAuthStore();
@@ -18,7 +18,9 @@ export default function MigrasiPage() {
   const [showForm, setShowForm] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const bolehTulis = !!user && BOLEH_TULIS.includes(user.peran);
+  const { boleh } = useHak();
+  const bolehTulis = boleh("mutations.create");
+  const bolehEksekusi = boleh("mutations.execute");
 
   const load = useCallback(() => {
     if (!token) return;
@@ -68,7 +70,7 @@ export default function MigrasiPage() {
                   <td>
                     <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                       <button className="btn ghost small" onClick={() => token && apiM3.mutation(token, m.id).then(setDetail).catch(() => {})}>Detail</button>
-                      {m.status === "Disetujui" && bolehTulis && (
+                      {m.status === "Disetujui" && bolehEksekusi && (
                         <button className="btn small" onClick={() => eksekusi(m)}>Eksekusi</button>
                       )}
                       {m.no_ba_mutasi && (
@@ -102,7 +104,7 @@ export default function MigrasiPage() {
                     <td>
                       {r.bukti_verifikasi_id ? (
                         <span className="badge">✓ terunggah</span>
-                      ) : detail.status === "Disetujui" && bolehTulis ? (
+                      ) : detail.status === "Disetujui" && bolehEksekusi ? (
                         <span style={{ display: "inline-block", minWidth: 240 }}>
                           <EvidenceUpload
                             token={token}
