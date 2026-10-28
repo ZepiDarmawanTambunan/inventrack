@@ -43,11 +43,11 @@ export default function PenghapusanPage() {
       <div className="card">
         <div className="table-wrap">
           <table>
-            <thead><tr><th>No Usulan</th><th>Barang</th><th>Alasan</th><th>Nilai Buku</th><th>Status</th><th>BA Penghapusan</th><th>Aksi</th></tr></thead>
+            <thead><tr><th className="kol-kode">No Usulan</th><th>Barang</th><th>Alasan</th><th>Nilai Buku</th><th>Status</th><th>BA Penghapusan</th><th>Aksi</th></tr></thead>
             <tbody>
               {list.map((d) => (
                 <tr key={d.id}>
-                  <td style={{ fontFamily: "monospace", fontSize: 12.5 }}>{d.no_usulan}</td>
+                  <td className="kol-kode">{d.no_usulan}</td>
                   <td>{d.kode_barang}<br /><span className="hint">{d.nama_barang}</span></td>
                   <td>{d.alasan}<br /><span className="hint">{d.keterangan || ""}</span></td>
                   <td>{rp(d.nilai_buku)}</td>
@@ -123,6 +123,7 @@ function DisposalForm({ token, onClose, onSaved }: {
   return (
     <div className="modal-back">
       <form className="modal" onSubmit={submit} noValidate>
+        <button type="button" className="modal-x" aria-label="Tutup" onClick={onClose}>×</button>
         <h3 style={{ marginTop: 0 }}>Usulkan Penghapusan Aset</h3>
         <p className="hint">Foto kondisi terakhir wajib diunggah dulu untuk barang yang dipilih — tanpa itu usulan ditolak sistem.</p>
         {error && <div className="error">{error}</div>}
@@ -154,7 +155,7 @@ function DisposalForm({ token, onClose, onSaved }: {
         </div>
         <div className="field"><label htmlFor="d-ket">Keterangan / kronologi</label>
           <input id="d-ket" value={form.keterangan} onChange={(e) => set("keterangan", e.target.value)} placeholder="cth. Hidrolik rusak; biaya perbaikan melebihi nilai buku" /></div>
-        <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}>
+        <div className="modal-actions">
           <button type="button" className="btn ghost" onClick={onClose}>Batal</button>
           <button className="btn" disabled={saving}>{saving ? "Mengirim…" : "Kirim Usulan"}</button>
         </div>

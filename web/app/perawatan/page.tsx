@@ -86,11 +86,11 @@ export default function PerawatanPage() {
       <div className="card" style={{ marginBottom: 14 }}>
         <div className="table-wrap">
           <table>
-            <thead><tr><th>No Tiket</th><th>Barang</th><th>Jenis</th><th>Vendor</th><th>Jadwal</th><th>Status</th><th>Biaya</th><th>Aksi</th></tr></thead>
+            <thead><tr><th className="kol-kode">No Tiket</th><th>Barang</th><th>Jenis</th><th>Vendor</th><th>Jadwal</th><th>Status</th><th>Biaya</th><th>Aksi</th></tr></thead>
             <tbody>
               {tickets.map((t) => (
                 <tr key={t.id}>
-                  <td style={{ fontFamily: "monospace", fontSize: 12.5 }}>{t.no_tiket}</td>
+                  <td className="kol-kode">{t.no_tiket}</td>
                   <td>{t.kode_barang}<br /><span className="hint">{t.nama_barang}</span></td>
                   <td>{JENIS[t.jenis] || t.jenis}</td>
                   <td>{t.vendor || "—"}</td>
@@ -189,6 +189,7 @@ function TicketForm({ token, items, onClose, onSaved }: {
   return (
     <div className="modal-back">
       <form className="modal" onSubmit={submit} noValidate>
+        <button type="button" className="modal-x" aria-label="Tutup" onClick={onClose}>×</button>
         <h3 style={{ marginTop: 0 }}>Buka Tiket Perawatan</h3>
         <p className="hint">Foto sebelum (kondisi awal) wajib diunggah dulu untuk barang yang dipilih.</p>
         {error && <div className="error">{error}</div>}
@@ -217,7 +218,7 @@ function TicketForm({ token, items, onClose, onSaved }: {
           <div className="field"><label htmlFor="t-desk">Deskripsi kerusakan / pekerjaan</label>
             <input id="t-desk" value={form.deskripsi} onChange={(e) => set("deskripsi", e.target.value)} /></div>
         </div>
-        <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}>
+        <div className="modal-actions">
           <button type="button" className="btn ghost" onClick={onClose}>Batal</button>
           <button className="btn" disabled={saving}>{saving ? "Menyimpan…" : "Buka Tiket"}</button>
         </div>

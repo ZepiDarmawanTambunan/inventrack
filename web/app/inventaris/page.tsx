@@ -96,12 +96,12 @@ export default function InventarisPage() {
         <div className="table-wrap">
           <table>
             <thead>
-              <tr><th>Kode</th><th>Barang</th><th>Kategori</th><th>Lokasi / Unit</th><th>Penanggung Jawab</th><th>Kondisi</th><th>Status</th><th>Nilai Buku</th><th></th></tr>
+              <tr><th className="kol-kode">Kode</th><th>Barang</th><th>Kategori</th><th>Lokasi / Unit</th><th>Penanggung Jawab</th><th>Kondisi</th><th>Status</th><th>Nilai Buku</th><th></th></tr>
             </thead>
             <tbody>
               {items.map((i) => (
                 <tr key={i.id}>
-                  <td style={{ fontFamily: "monospace", fontSize: 12.5 }}>{i.kode}</td>
+                  <td className="kol-kode">{i.kode}</td>
                   <td><b>{i.nama}</b><br /><span className="hint">{i.merk}</span></td>
                   <td>{i.kategori}</td>
                   <td>{i.lokasi}<br /><span className="hint">{i.unit_kerja}</span></td>
@@ -124,6 +124,7 @@ export default function InventarisPage() {
       {detail && (
         <div className="modal-back">
           <div className="modal">
+            <button type="button" className="modal-x" aria-label="Tutup" onClick={() => setDetail(null)}>×</button>
             <h3 style={{ marginTop: 0 }}>Detail Barang — {detail.kode}</h3>
             <p><b>{detail.nama}</b> · {detail.kategori} · {detail.merk}</p>
             <p className="hint">Lokasi: {detail.lokasi} ({detail.unit_kerja}) · Penanggung jawab: {detail.penanggung_jawab} · Status: {detail.status} · Nilai buku: {rp(detail.nilai_buku)}</p>
@@ -135,7 +136,7 @@ export default function InventarisPage() {
                 <b>{e.jenis}</b> — {e.nama_berkas}<br /><span className="hint">Watermark: {e.watermark}</span>
               </div>
             ))}
-            <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 12 }}>
+            <div className="modal-actions">
               <button className="btn ghost" onClick={() => setDetail(null)}>Tutup</button>
             </div>
           </div>
@@ -203,6 +204,7 @@ function TambahBarangForm({
   return (
     <div className="modal-back">
       <form className="modal" onSubmit={submit} noValidate>
+        <button type="button" className="modal-x" aria-label="Tutup" onClick={onClose}>×</button>
         <h3 style={{ marginTop: 0 }}>Tambah Barang — Barang Lama</h3>
         <p className="hint">Khusus barang lama / inventarisasi awal yang fisiknya sudah ada di lokasi. Kode inventaris dibuat otomatis; status awal: Menunggu Pelabelan.</p>
         {error && <div className="error">{error}</div>}
@@ -266,7 +268,7 @@ function TambahBarangForm({
           </label>
         </div>
         <p className="hint">Untuk jalur barang lama ini bukti dicatat sebagai penanda petugas (perilaku M1 yang dipertahankan); unggahan berkas bukti asli dipakai pada alur M2 (penerimaan, BAST, label, peminjaman). Foto label aset tidak diminta di sini — label baru ada setelah barang tersimpan.</p>
-        <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}>
+        <div className="modal-actions">
           <button type="button" className="btn ghost" onClick={onClose}>Batal</button>
           <button className="btn" disabled={saving}>{saving ? "Menyimpan…" : "Simpan Barang"}</button>
         </div>

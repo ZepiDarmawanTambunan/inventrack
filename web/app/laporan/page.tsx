@@ -67,11 +67,11 @@ export default function LaporanPage() {
               </select></div>
           </div>
           <div className="table-wrap"><table>
-            <thead><tr><th>Kode</th><th>Nama</th><th>Kategori</th><th>Merk</th><th>Tahun</th><th>Sumber</th><th>Nilai Perolehan</th><th>Nilai Buku</th><th>Kondisi</th><th>Lokasi</th></tr></thead>
+            <thead><tr><th className="kol-kode">Kode</th><th>Nama</th><th>Kategori</th><th>Merk</th><th>Tahun</th><th>Sumber</th><th>Nilai Perolehan</th><th>Nilai Buku</th><th>Kondisi</th><th>Lokasi</th></tr></thead>
             <tbody>
               {(kib?.baris || []).map((i) => (
                 <tr key={i.id}>
-                  <td style={{ fontFamily: "monospace", fontSize: 12.5 }}>{i.kode}</td>
+                  <td className="kol-kode">{i.kode}</td>
                   <td>{i.nama}</td><td>{i.kategori}</td><td>{i.merk}</td><td>{i.tahun_perolehan}</td><td>{i.sumber_perolehan}</td>
                   <td>{rp(i.nilai_perolehan)}</td><td>{rp(i.nilai_buku)}</td><td>{i.kondisi}</td><td>{i.lokasi}</td>
                 </tr>
@@ -93,10 +93,10 @@ export default function LaporanPage() {
               <h3 style={{ marginTop: 0 }}>{room.lokasi.nama} <span className="hint">· {room.lokasi.detail} · {room.lokasi.unit_kerja}</span></h3>
               <p className="hint" style={{ marginTop: 0 }}>Penanggung Jawab: <b>{room.penanggung_jawab || "—"}</b> · {room.jumlah_barang} barang</p>
               <div className="table-wrap"><table>
-                <thead><tr><th>Kode</th><th>Nama</th><th>Kategori</th><th>Kondisi</th><th>Status</th></tr></thead>
+                <thead><tr><th className="kol-kode">Kode</th><th>Nama</th><th>Kategori</th><th>Kondisi</th><th>Status</th></tr></thead>
                 <tbody>
                   {room.barang.map((i) => (
-                    <tr key={i.id}><td style={{ fontFamily: "monospace", fontSize: 12.5 }}>{i.kode}</td><td>{i.nama}</td><td>{i.kategori}</td><td>{i.kondisi}</td><td>{i.status}</td></tr>
+                    <tr key={i.id}><td className="kol-kode">{i.kode}</td><td>{i.nama}</td><td>{i.kategori}</td><td>{i.kondisi}</td><td>{i.status}</td></tr>
                   ))}
                   {room.barang.length === 0 && <tr><td colSpan={5} className="hint">Tidak ada barang tercatat di lokasi ini.</td></tr>}
                 </tbody>
@@ -147,11 +147,11 @@ export default function LaporanPage() {
         <div className="card">
           <p className="hint" style={{ marginTop: 0 }}>Metode garis lurus: penyusutan per tahun = nilai perolehan ÷ umur ekonomis (dibulatkan); nilai buku tidak pernah di bawah nol.</p>
           <div className="table-wrap"><table>
-            <thead><tr><th>Kode</th><th>Nama</th><th>Tahun</th><th>Perolehan</th><th>Umur</th><th>Per Tahun</th><th>Pakai</th><th>Akumulasi</th><th>Nilai Buku</th><th>Sisa Umur</th></tr></thead>
+            <thead><tr><th className="kol-kode">Kode</th><th>Nama</th><th>Tahun</th><th>Perolehan</th><th>Umur</th><th>Per Tahun</th><th>Pakai</th><th>Akumulasi</th><th>Nilai Buku</th><th>Sisa Umur</th></tr></thead>
             <tbody>
               {susut.map((r) => (
                 <tr key={r.item_id}>
-                  <td style={{ fontFamily: "monospace", fontSize: 12.5 }}>{r.kode_barang}</td>
+                  <td className="kol-kode">{r.kode_barang}</td>
                   <td>{r.nama_barang}</td><td>{r.tahun_perolehan}</td><td>{rp(r.nilai_perolehan)}</td>
                   <td>{r.umur_ekonomis_tahun} th</td><td>{rp(r.penyusutan_per_tahun)}</td><td>{r.tahun_pakai} th</td>
                   <td>{rp(r.akumulasi_penyusutan)}</td><td>{rp(r.nilai_buku)}</td><td>{r.sisa_umur_tahun} th</td>

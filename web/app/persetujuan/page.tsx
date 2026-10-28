@@ -64,14 +64,14 @@ export default function PersetujuanPage() {
         <div className="table-wrap">
           <table>
             <thead>
-              <tr><th>No</th><th>Jenis</th><th>Judul</th><th>Pemohon</th><th>Nilai</th><th>Jenjang</th><th>Status</th><th>Keputusan</th></tr>
+              <tr><th className="kol-kode">No</th><th>Jenis</th><th>Judul</th><th>Pemohon</th><th>Nilai</th><th>Jenjang</th><th>Status</th><th>Keputusan</th></tr>
             </thead>
             <tbody>
               {list.map((a) => {
                 const milikSendiri = user && a.pemohon === user.nama;
                 return (
                   <tr key={a.id}>
-                    <td style={{ fontFamily: "monospace", fontSize: 12.5 }}>{a.no_pengajuan}</td>
+                    <td className="kol-kode">{a.no_pengajuan}</td>
                     <td><span className="badge">{a.jenis}</span></td>
                     <td>{a.judul}</td>
                     <td>{a.pemohon}</td>

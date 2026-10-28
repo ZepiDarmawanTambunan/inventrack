@@ -46,11 +46,11 @@ export default function GudangPage() {
         <h3 style={{ marginTop: 0 }}>Stok Habis Pakai</h3>
         <div className="table-wrap">
           <table>
-            <thead><tr><th>Kode</th><th>Nama</th><th>Gudang</th><th>Jumlah</th><th>Minimum</th><th>Status</th></tr></thead>
+            <thead><tr><th className="kol-kode">Kode</th><th>Nama</th><th>Gudang</th><th>Jumlah</th><th>Minimum</th><th>Status</th></tr></thead>
             <tbody>
               {stocks.map((s) => (
                 <tr key={s.id}>
-                  <td style={{ fontFamily: "monospace", fontSize: 12.5 }}>{s.kode}</td>
+                  <td className="kol-kode">{s.kode}</td>
                   <td>{s.nama}</td><td>{s.gudang}</td>
                   <td>{s.jumlah} {s.satuan}</td><td>{s.minimum}</td>
                   <td>{s.jumlah < s.minimum ? <span className="badge">Menipis</span> : <span className="badge plain">Aman</span>}</td>
@@ -65,11 +65,11 @@ export default function GudangPage() {
         <h3 style={{ marginTop: 0 }}>Riwayat Penerimaan (GR)</h3>
         <div className="table-wrap">
           <table>
-            <thead><tr><th>No. GR</th><th>PO / Pengirim</th><th>Barang</th><th>Jenis</th><th>Dipesan</th><th>Diterima</th><th>Ditolak</th><th>Status PO</th><th>Aksi</th></tr></thead>
+            <thead><tr><th className="kol-kode">No. GR</th><th>PO / Pengirim</th><th>Barang</th><th>Jenis</th><th>Dipesan</th><th>Diterima</th><th>Ditolak</th><th>Status PO</th><th>Aksi</th></tr></thead>
             <tbody>
               {receipts.map((g) => (
                 <tr key={g.id}>
-                  <td style={{ fontFamily: "monospace", fontSize: 12.5 }}>{g.no_gr}</td>
+                  <td className="kol-kode">{g.no_gr}</td>
                   <td>{g.no_po}<br /><span className="hint">{g.pengirim}</span></td>
                   <td>{g.nama_barang}</td>
                   <td>{g.jenis === "aset_baru" ? "Aset baru" : "Habis pakai"}</td>
@@ -125,6 +125,7 @@ function ReceiptForm({ token, stocks, onClose, onSaved }: {
   return (
     <div className="modal-back">
       <form className="modal" onSubmit={submit} noValidate>
+        <button type="button" className="modal-x" aria-label="Tutup" onClick={onClose}>×</button>
         <h3 style={{ marginTop: 0 }}>Catat Barang Masuk (Penerimaan)</h3>
         <p className="hint">Khusus barang <b>baru</b> hasil pembelian/pengiriman. Unggah buktinya dulu — foto penerimaan & surat jalan wajib sebelum menyimpan.</p>
         {error && <div className="error">{error}</div>}
@@ -167,7 +168,7 @@ function ReceiptForm({ token, stocks, onClose, onSaved }: {
         {form.jumlah_ditolak > 0 && (
           <EvidenceUpload token={token} refTipe="goods_receipts" refId={form.no_po} jenis="foto_kerusakan" label="Foto kerusakan barang ditolak" wajib="wajib-bersyarat" />
         )}
-        <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}>
+        <div className="modal-actions">
           <button type="button" className="btn ghost" onClick={onClose}>Batal</button>
           <button className="btn" disabled={saving}>{saving ? "Menyimpan…" : "Simpan Penerimaan"}</button>
         </div>

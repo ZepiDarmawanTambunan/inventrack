@@ -45,11 +45,11 @@ export default function BastPage() {
       <div className="card">
         <div className="table-wrap">
           <table>
-            <thead><tr><th>No. BAST</th><th>Barang</th><th>Jenis</th><th>Dari → Kepada</th><th>Tanggal</th><th>Status</th><th></th></tr></thead>
+            <thead><tr><th className="kol-kode">No. BAST</th><th>Barang</th><th>Jenis</th><th>Dari → Kepada</th><th>Tanggal</th><th>Status</th><th></th></tr></thead>
             <tbody>
               {basts.map((b) => (
                 <tr key={b.id}>
-                  <td style={{ fontFamily: "monospace", fontSize: 12.5 }}>{b.no_bast}</td>
+                  <td className="kol-kode">{b.no_bast}</td>
                   <td>{b.kode_barang}</td><td>{b.jenis}</td>
                   <td>{b.dari} → {b.kepada}</td><td>{b.tanggal}</td>
                   <td><span className="badge">{b.status}</span></td>
@@ -99,6 +99,7 @@ function BastForm({ token, items, locations, userName, onClose, onSaved }: {
   return (
     <div className="modal-back">
       <form className="modal" onSubmit={submit} noValidate>
+        <button type="button" className="modal-x" aria-label="Tutup" onClick={onClose}>×</button>
         <h3 style={{ marginTop: 0 }}>Buat Serah Terima (BAST)</h3>
         <p className="hint">Foto kondisi & foto nomor seri barang wajib diunggah dulu — tanpa keduanya BAST ditolak sistem.</p>
         {error && <div className="error">{error}</div>}
@@ -133,7 +134,7 @@ function BastForm({ token, items, locations, userName, onClose, onSaved }: {
             <EvidenceUpload token={token} refTipe="items" refId={item.kode} jenis="foto_seri_bast" kodeAset={item.kode} label="Foto nomor seri barang" wajib="wajib" />
           </>
         )}
-        <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}>
+        <div className="modal-actions">
           <button type="button" className="btn ghost" onClick={onClose}>Batal</button>
           <button className="btn" disabled={saving}>{saving ? "Menerbitkan…" : "Terbitkan BAST"}</button>
         </div>

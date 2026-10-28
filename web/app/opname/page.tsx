@@ -161,11 +161,11 @@ export default function OpnamePage() {
       <div className="card" style={{ marginBottom: 14 }}>
         <h3 style={{ marginTop: 0 }}>Daftar Sesi</h3>
         <div className="table-wrap"><table>
-          <thead><tr><th>No Sesi</th><th>Judul</th><th>Tanggal</th><th>Pemimpin</th><th>Status</th><th>Progress</th><th>Selisih</th><th>Aksi</th></tr></thead>
+          <thead><tr><th className="kol-kode">No Sesi</th><th>Judul</th><th>Tanggal</th><th>Pemimpin</th><th>Status</th><th>Progress</th><th>Selisih</th><th>Aksi</th></tr></thead>
           <tbody>
             {sessions.map((s) => (
               <tr key={s.id}>
-                <td style={{ fontFamily: "monospace", fontSize: 12.5 }}>{s.no_opname}</td>
+                <td className="kol-kode">{s.no_opname}</td>
                 <td>{s.judul}</td>
                 <td>{s.tanggal}</td>
                 <td>{s.pemimpin}</td>
@@ -199,13 +199,13 @@ export default function OpnamePage() {
             {detail.tindak_lanjut?.length ? <> · Tindak lanjut: {detail.tindak_lanjut.join(", ")}</> : null}
           </p>
           <div className="table-wrap"><table>
-            <thead><tr><th>Kode</th><th>Barang</th><th>Lokasi Tercatat</th><th>Hasil Saat Ini</th><th>Diperiksa Oleh</th>{detail.status === "Draf" && bolehTandai && <th>Tandai Hasil</th>}</tr></thead>
+            <thead><tr><th className="kol-kode">Kode</th><th>Barang</th><th>Lokasi Tercatat</th><th>Hasil Saat Ini</th><th>Diperiksa Oleh</th>{detail.status === "Draf" && bolehTandai && <th>Tandai Hasil</th>}</tr></thead>
             <tbody>
               {(detail.daftar_periksa || []).map((r) => {
                 const m = marks[r.item_id] || { hasil: "", kondisi: "", catatan: "" };
                 return (
                   <tr key={r.id}>
-                    <td style={{ fontFamily: "monospace", fontSize: 12.5 }}>{r.kode_barang}</td>
+                    <td className="kol-kode">{r.kode_barang}</td>
                     <td>{r.nama_barang}</td>
                     <td>{r.lokasi_kode}</td>
                     <td><span className="badge">{r.hasil}</span>{r.kondisi_ditemukan && <><br /><span className="hint">kondisi: {r.kondisi_ditemukan}</span></>}</td>

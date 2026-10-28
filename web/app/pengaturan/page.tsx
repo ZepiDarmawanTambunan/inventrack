@@ -23,6 +23,35 @@ const JUDUL_KELOMPOK: Record<string, string> = {
   Garansi: "Pengingat Garansi",
 };
 
+// Label manusiawi per kunci pengaturan (evaluasi UI/UX butir 6):
+// kunci teknis tetap tampil sebagai teks kecil sekunder di bawah
+// label, dan tetap menjadi identitas nilai di API/DB — peta ini
+// murni lapisan tampilan, backend tidak berubah.
+const LABEL_KUNCI: Record<string, string> = {
+  "approval.threshold_nilai_tinggi": "Ambang Nilai Pengajuan Berjenjang (Rp)",
+  "approval.jenjang_peminjaman": "Jenjang Persetujuan Peminjaman",
+  "approval.jenjang_mutasi": "Jenjang Persetujuan Mutasi",
+  "approval.jenjang_penghapusan": "Jenjang Persetujuan Penghapusan",
+  "org.nama": "Nama Organisasi",
+  "org.kop_teks": "Teks Kop Dokumen",
+  "org.alamat": "Alamat Organisasi",
+  "org.telepon": "Nomor Telepon",
+  "org.email": "Email Organisasi",
+  "notif.template_persetujuan_menunggu": "Template Notifikasi: Pengajuan Menunggu Persetujuan",
+  "notif.template_peminjaman_terlambat": "Template Notifikasi: Peminjaman Terlambat",
+  "notif.template_stok_menipis": "Template Notifikasi: Stok Menipis",
+  "notif.template_garansi_mendekati_habis": "Template Notifikasi: Garansi Mendekati Habis",
+  "garansi.ambang_hari": "Ambang Hari Pengingat Garansi (hari, koma)",
+};
+
+// "25000000" → "25.000.000" (pemisah ribuan id-ID). Hanya untuk
+// TAMPILAN: nilai yang disimpan di state & dikirim ke API selalu
+// string digit polos — penguraian menelan semua non-digit.
+function formatRibuan(v: string): string {
+  const digit = v.replace(/[^0-9]/g, "");
+  return digit.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+}
+
 const SUB_KELOMPOK: Record<string, string> = {
   Persetujuan:
     "Perubahan hanya berlaku untuk pengajuan BARU — pengajuan yang sedang berjalan tetap memakai rencana jenjang yang tersimpan saat ia dibuat.",
@@ -176,8 +205,11 @@ export default function PengaturanPage() {
                 {items.map((s) => (
                   <div className="field" key={s.kunci} style={s.tipe === "template" ? { gridColumn: "1 / -1" } : undefined}>
                     <label>
-                      <b>{s.kunci}</b>
+                      <b>{LABEL_KUNCI[s.kunci] ?? s.kunci}</b>
                       {s.nilai !== s.nilai_bawaan && <span className="badge" style={{ marginLeft: 6 }}>diubah</span>}
+                      <span style={{ display: "block", fontWeight: 400, fontSize: 11.5, color: "var(--muted)", marginTop: 1 }}>
+                        {s.kunci}
+                      </span>
                     </label>
                     {s.tipe === "template" ? (
                       <textarea
@@ -196,9 +228,19 @@ export default function PengaturanPage() {
                         <option value="2">2 jenjang</option>
                         <option value="3">3 jenjang</option>
                       </select>
+                    ) : s.tipe === "angka" ? (
+                      // Nilai uang tampil berformat ribuan; yang masuk
+                      // state (dan terkirim ke API) hanya digitnya.
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={formatRibuan(nilaiDraft(s.kunci))}
+                        disabled={!superAdmin}
+                        onChange={(e) => setDraft((d) => ({ ...d, [s.kunci]: e.target.value.replace(/[^0-9]/g, "") }))}
+                      />
                     ) : (
                       <input
-                        type={s.tipe === "angka" ? "number" : "text"}
+                        type="text"
                         value={nilaiDraft(s.kunci)}
                         disabled={!superAdmin}
                         onChange={(e) => setDraft((d) => ({ ...d, [s.kunci]: e.target.value }))}
@@ -207,7 +249,7 @@ export default function PengaturanPage() {
                     <span className="hint" style={{ display: "block", marginTop: 4 }}>
                       {s.keterangan}
                       {s.tipe === "angka" && Number(s.nilai) > 0 && <> Nilai saat ini: {rp(Number(s.nilai))}. </>}
-                      <> Bawaan: {s.nilai_bawaan === "" ? "(kosong)" : s.nilai_bawaan}.</>
+                      <> Bawaan: {s.nilai_bawaan === "" ? "(kosong)" : s.tipe === "angka" ? formatRibuan(s.nilai_bawaan) : s.nilai_bawaan}.</>
                       {s.placeholder && s.placeholder.length > 0 && (
                         <>
                           {" "}

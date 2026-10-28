@@ -61,11 +61,11 @@ export default function MigrasiPage() {
       <div className="card">
         <div className="table-wrap">
           <table>
-            <thead><tr><th>No</th><th>Judul</th><th>Tujuan</th><th>Jadwal</th><th>Nilai Buku</th><th>Status</th><th>BA</th><th>Aksi</th></tr></thead>
+            <thead><tr><th className="kol-kode">No</th><th>Judul</th><th>Tujuan</th><th>Jadwal</th><th>Nilai Buku</th><th>Status</th><th>BA</th><th>Aksi</th></tr></thead>
             <tbody>
               {list.map((m) => (
                 <tr key={m.id}>
-                  <td style={{ fontFamily: "monospace", fontSize: 12.5 }}>{m.no_mutasi}</td>
+                  <td className="kol-kode">{m.no_mutasi}</td>
                   <td>{m.judul}</td>
                   <td>{m.lokasi_tujuan}</td>
                   <td>{m.jadwal || "—"}</td>
@@ -99,7 +99,7 @@ export default function MigrasiPage() {
           <p className="hint">Status: {detail.status}. Unggah foto verifikasi penempatan untuk SETIAP barang sebelum eksekusi.</p>
           <div className="table-wrap">
             <table>
-              <thead><tr><th>Kode</th><th>Nama</th><th>Asal</th><th>Foto Verifikasi Penempatan</th></tr></thead>
+              <thead><tr><th className="kol-kode">Kode</th><th>Nama</th><th>Asal</th><th>Foto Verifikasi Penempatan</th></tr></thead>
               <tbody>
                 {(detail.barang || []).map((r) => (
                   <tr key={r.id}>
@@ -185,6 +185,7 @@ function MutationForm({ token, onClose, onSaved }: {
   return (
     <div className="modal-back">
       <form className="modal" onSubmit={submit} noValidate>
+        <button type="button" className="modal-x" aria-label="Tutup" onClick={onClose}>×</button>
         <h3 style={{ marginTop: 0 }}>Buat Batch Mutasi</h3>
         <p className="hint">Batch masuk antrean persetujuan dulu — lokasi barang baru berpindah saat eksekusi setelah disetujui.</p>
         {error && <div className="error">{error}</div>}
@@ -212,7 +213,7 @@ function MutationForm({ token, onClose, onSaved }: {
               </label>
             ))}
           </div></div>
-        <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}>
+        <div className="modal-actions">
           <button type="button" className="btn ghost" onClick={onClose}>Batal</button>
           <button className="btn" disabled={saving}>{saving ? "Menyimpan…" : "Buat Batch & Ajukan"}</button>
         </div>

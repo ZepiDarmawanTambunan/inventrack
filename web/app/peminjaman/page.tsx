@@ -59,13 +59,13 @@ export default function PeminjamanPage() {
       <div className="card" style={{ marginBottom: 14 }}>
         <div className="table-wrap">
           <table>
-            <thead><tr><th>No</th><th>Barang</th><th>Peminjam</th><th>Kembali</th><th>Status</th><th>BAST</th><th>Aksi</th></tr></thead>
+            <thead><tr><th className="kol-kode">No</th><th>Barang</th><th>Peminjam</th><th>Kembali</th><th>Status</th><th>BAST</th><th>Aksi</th></tr></thead>
             <tbody>
               {loans.map((l) => {
                 const item = items.find((i) => i.id === l.item_id);
                 return (
                   <tr key={l.id}>
-                    <td style={{ fontFamily: "monospace", fontSize: 12.5 }}>{l.no_peminjaman}</td>
+                    <td className="kol-kode">{l.no_peminjaman}</td>
                     <td>{l.kode_barang}</td><td>{l.peminjam}<br /><span className="hint">{l.unit_peminjam}</span></td>
                     <td>{l.tanggal_kembali}{l.hari_terlambat > 0 && <span className="badge" style={{ marginLeft: 6 }}>telat {l.hari_terlambat} hari</span>}</td>
                     <td><span className="badge">{l.status}</span></td>
@@ -162,6 +162,7 @@ function LoanForm({ token, items, userName, onClose, onSaved }: {
   return (
     <div className="modal-back">
       <form className="modal" onSubmit={submit} noValidate>
+        <button type="button" className="modal-x" aria-label="Tutup" onClick={onClose}>×</button>
         <h3 style={{ marginTop: 0 }}>Ajukan Peminjaman</h3>
         <p className="hint">Pengajuan masuk antrean persetujuan pimpinan; barang baru keluar setelah disetujui.</p>
         {error && <div className="error">{error}</div>}
@@ -182,7 +183,7 @@ function LoanForm({ token, items, userName, onClose, onSaved }: {
           <div className="field"><label htmlFor="p-perlu">Keperluan</label>
             <input id="p-perlu" value={form.keperluan} onChange={(e) => set("keperluan", e.target.value)} /></div>
         </div>
-        <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}>
+        <div className="modal-actions">
           <button type="button" className="btn ghost" onClick={onClose}>Batal</button>
           <button className="btn" disabled={saving}>{saving ? "Mengirim…" : "Kirim Pengajuan"}</button>
         </div>

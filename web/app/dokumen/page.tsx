@@ -39,12 +39,12 @@ export default function DokumenPage() {
 
       <div className="card">
         <div className="table-wrap"><table>
-          <thead><tr><th>Jenis</th><th>Nomor</th><th>Judul</th><th>Tanggal</th><th>Cetak</th></tr></thead>
+          <thead><tr><th>Jenis</th><th className="kol-kode">Nomor</th><th>Judul</th><th>Tanggal</th><th>Cetak</th></tr></thead>
           <tbody>
             {tampil.map((d, i) => (
               <tr key={`${d.jenis}-${d.nomor}-${i}`}>
                 <td><span className="badge">{d.jenis}</span></td>
-                <td style={{ fontFamily: "monospace", fontSize: 12.5 }}>{d.nomor}</td>
+                <td className="kol-kode">{d.nomor}</td>
                 <td>{d.judul}</td>
                 <td style={{ whiteSpace: "nowrap" }}>{d.tanggal || "—"}</td>
                 <td>

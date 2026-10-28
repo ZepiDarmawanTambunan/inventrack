@@ -1783,3 +1783,71 @@ build baru, dan uji ulang Chromium di atas lulus semua skenario
 penentu dengan **nol error konsol** di seluruh sesi uji. DB utama
 kembali seed murni (16 aset, Rp258.950.000 / Rp115.343.750, 6 pengguna,
 6 peran).
+
+## 20. Terapan Evaluasi UI/UX Terukur — Rekomendasi 1–6 (2026-10-28)
+
+Evaluasi terukur (Chromium, 4 viewport × 8 halaman + uji kecepatan;
+skor Responsif 8/10, Kecepatan 9/10, Clean View 8/10, tanpa cacat)
+menghasilkan 8 rekomendasi. User memilih paket **1–6** (murah &
+berdampak); butir 7 (header mobile ringkas) dan 8 (paginasi
+preventif) SENGAJA tidak dikerjakan. Semua perubahan murni sisi web —
+backend, kunci/API/skema settings tidak berubah. Angka before→after
+diukur ulang dengan skrip yang sama di `~/workspace/.tmp/browser-test/eval/`
+(`ukur-before.json` / `ukur-after.json`, teks kode diukur via Range).
+
+1. **Kolom kode satu baris.** Kelas bersama `.kol-kode` di
+   `globals.css` (monospace 12,5px + `white-space: nowrap` +
+   `min-width: 120px`) menggantikan gaya inline monospace pada
+   15 sel `td` + 16 sel `th` kolom kode di 11 halaman (inventaris,
+   gudang, bast, peminjaman, persetujuan, migrasi, penghapusan,
+   perawatan, opname, laporan, dokumen). Before: teks kode terukur
+   membungkus — lebar kolom hanya 89px (desktop) / 55px (HP).
+   After: `nowrap`, lebar kolom 120px, teks kode via Range = 15px
+   (tepat satu baris) di desktop, HP inventaris, dan HP laporan.
+   Wadah tabel tetap bergeser internal.
+2. **Sidebar mobile tidak meregang.** Pada ≤860px `.sidebar` diberi
+   `align-self: start` — baris grid `.shell` sebelumnya meregangkan
+   sidebar setinggi 100vh. Before: tinggi sidebar di Peminjaman HP
+   391px (isi ±241px, pita putih 150px). After: **249px** ≈ isinya.
+   Desktop tidak berubah (sticky 100vh seperti semula).
+3. **Modal: footer lengket + tombol ✕.** Kelas `.modal-actions`
+   (`position: sticky; bottom: -20px`, margin negatif meniadakan
+   padding kartu) untuk baris Simpan/Batal dan `.modal-x` (✕ di sudut
+   header, aksi sama dengan Batal/Tutup). Berlaku untuk SELURUH pola
+   `.modal` bersama — 8 modal: formulir Tambah Barang, Penerimaan,
+   BAST, Peminjaman, Mutasi, Penghapusan, Tiket Perawatan, dan modal
+   Detail Barang. Before (HP): tombol Simpan di `bottom: 1104` pada
+   layar 844 — di bawah lipatan. After: `bottom: 798` — terlihat
+   TANPA menggulir, ✕ terverifikasi menutup modal. Isi & validasi
+   formulir tidak diubah.
+4. **Target sentuh ≥40px, khusus layar sentuh/kecil.** Blok
+   `@media (pointer: coarse), (max-width: 860px)`: `.btn.small`
+   min-height 40px (Detail & Keluar 32 → **40px**), `.izin-item`
+   min-height 40px (24 → **40px**) dengan centang 16 → **20px**, dan
+   `.modal-x` 40px. Desktop berpenunjuk halus TIDAK berubah
+   (Detail tetap 32px, izin-item tetap 24px — terukur).
+5. **Indikator geser tabel + keterangan izin ≥11px.** `.table-wrap`
+   memakai teknik scroll-shadow CSS murni (gradasi penutup
+   `background-attachment: local` + bayangan tepi `scroll`) — tepi
+   kanan berf ade selama tabel masih bisa digeser. Keterangan kunci
+   izin di matriks peran kini kelas `.izin-kunci` 11,5px
+   (before: `<small>` bawaan peramban 10,42px → after: **11,5px**).
+6. **Label Pengaturan manusiawi + format ribuan.** `LABEL_KUNCI` di
+   `app/pengaturan/page.tsx` memetakan ke-14 kunci settings ke label
+   Bahasa Indonesia (mis. `approval.threshold_nilai_tinggi` → "Ambang
+   Nilai Pengajuan Berjenjang (Rp)", `org.nama` → "Nama Organisasi");
+   kunci teknis tetap tampil sebagai teks kecil sekunder di bawah
+   label. Kolom bertipe `angka` kini `input` teks ber-`inputMode`
+   numerik yang MENAMPILKAN `formatRibuan()` ("25.000.000") sementara
+   state & payload API selalu string digit polos (penguraian menelan
+   semua non-digit). Uji round-trip lewat UI terverifikasi: ketik
+   `30000000` → tampil "30.000.000" → simpan → API membaca
+   `"30000000"`; ketik bertitik `25.000.000` → simpan → API membaca
+   `"25000000"` (dan nilai dipulihkan ke bawaan).
+
+Verifikasi gabungan ronde ini: `tsc` + `next build` bersih, regresi
+`scripts/e2e.sh` tetap **343/343, 0 gagal**, stack production
+di-restart dengan build baru (API :8080, web :3000, pidfile `.run/`
+diperbarui), DB utama kembali seed murni (16 aset, 6 pengguna,
+6 peran, 0 transaksi, tabel settings tanpa override). Bukti visual:
+screenshot `ukur-after-*` di folder eval yang sama.

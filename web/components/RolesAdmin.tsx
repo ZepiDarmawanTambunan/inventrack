@@ -188,7 +188,7 @@ export default function RolesAdmin() {
                         setCentang(n);
                       }}
                     />
-                    <span>{k.label} <small style={{ color: "#6b7280" }}>({k.kunci})</small></span>
+                    <span>{k.label} <small className="izin-kunci">({k.kunci})</small></span>
                   </label>
                 ))}
               </fieldset>
