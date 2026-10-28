@@ -168,6 +168,8 @@ function MutationForm({ token, onClose, onSaved }: {
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    // Validasi aplikasi berbahasa Indonesia (form noValidate).
+    if (form.lokasi_tujuan_kode === "") { setError("lokasi tujuan wajib dipilih"); return; }
     const ids = Object.entries(pilih).filter(([, v]) => v).map(([k]) => Number(k));
     if (ids.length === 0) { setError("Pilih minimal satu barang."); return; }
     setSaving(true); setError(null);
@@ -182,7 +184,7 @@ function MutationForm({ token, onClose, onSaved }: {
 
   return (
     <div className="modal-back">
-      <form className="modal" onSubmit={submit}>
+      <form className="modal" onSubmit={submit} noValidate>
         <h3 style={{ marginTop: 0 }}>Buat Batch Mutasi</h3>
         <p className="hint">Batch masuk antrean persetujuan dulu — lokasi barang baru berpindah saat eksekusi setelah disetujui.</p>
         {error && <div className="error">{error}</div>}
@@ -190,7 +192,7 @@ function MutationForm({ token, onClose, onSaved }: {
           <input id="m-judul" value={form.judul} onChange={(e) => set("judul", e.target.value)} placeholder="cth. Pindah furnitur ke Gedung B Lt. 1" /></div>
         <div className="form-2col">
           <div className="field"><label htmlFor="m-tujuan">Lokasi tujuan *</label>
-            <select id="m-tujuan" required value={form.lokasi_tujuan_kode} onChange={(e) => set("lokasi_tujuan_kode", e.target.value)}>
+            <select id="m-tujuan" value={form.lokasi_tujuan_kode} onChange={(e) => set("lokasi_tujuan_kode", e.target.value)}>
               <option value="">— pilih lokasi —</option>
               {locs.map((l) => <option key={l.kode} value={l.kode}>{l.nama} · {l.detail}</option>)}
             </select></div>

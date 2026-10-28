@@ -40,7 +40,7 @@ export default function PengaturanPage() {
   const [terlarang, setTerlarang] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [simpan, setSimpan] = useState<string | null>(null);
-  const { boleh } = useHak();
+  const { boleh, dimuat } = useHak();
   const superAdmin = boleh("settings.update");
 
   const load = useCallback(() => {
@@ -56,7 +56,23 @@ export default function PengaturanPage() {
         else setError(e.message);
       });
   }, [token]);
-  useEffect(load, [load]);
+
+  // Gerbang pemanggilan mengikuti hak efektif (temuan uji browser):
+  // GET /settings dijaga izin settings.view di server — peran tanpa
+  // izin itu (mis. Pegawai yang membuka URL ini langsung, sebelum
+  // penjaga rute AppShell mengarahkannya pulang) dulu tetap menembak
+  // request dan menerima 403 yang mengotori konsol. Kini: tunggu hak
+  // termuat, lalu lewati pemanggilan dan langsung tampilkan penjelasan
+  // terlarang — tanpa request yang pasti ditolak.
+  const bolehBaca = boleh("settings.view");
+  useEffect(() => {
+    if (!token || !dimuat) return;
+    if (!bolehBaca) {
+      setTerlarang(true);
+      return;
+    }
+    load();
+  }, [token, dimuat, bolehBaca, load]);
 
   const kelompok = useMemo(() => {
     const map = new Map<string, SettingItem[]>();

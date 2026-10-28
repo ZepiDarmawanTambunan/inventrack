@@ -162,9 +162,22 @@ export interface Loan {
 // abadi di halaman — pengguna terdampar dengan token mati dan harus
 // keluar manual. Kini simpanan sesi dibersihkan dan pengguna
 // diarahkan ke halaman login dengan anggun.
-export function sesiBerakhir() {
+//
+// Pengaman balapan (temuan uji browser): sesi HANYA diakhiri bila
+// request yang menerima 401 benar-benar MEMBAWA token sesi yang saat
+// ini aktif (tokenDipakai === token tersimpan). Request bootstrap
+// tanpa token, atau request basi yang masih memakai token sesi
+// sebelumnya, tidak boleh menendang sesi yang sah — pemanggil wajib
+// menyerahkan token yang dipakainya.
+export function sesiBerakhir(tokenDipakai?: string | null) {
   if (typeof window === "undefined") return;
+  if (!tokenDipakai) return;
   try {
+    const mentah = localStorage.getItem("inventrack-auth");
+    const aktif = mentah
+      ? ((JSON.parse(mentah) as { state?: { token?: string | null } }).state?.token ?? null)
+      : null;
+    if (aktif && tokenDipakai !== aktif) return; // 401 milik sesi lain — abaikan
     localStorage.removeItem("inventrack-auth");
   } catch { /* abaikan */ }
   if (!window.location.pathname.startsWith("/login")) {
@@ -183,7 +196,7 @@ async function request<T>(path: string, token: string | null, init?: RequestInit
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
-    if (res.status === 401 && token) sesiBerakhir();
+    if (res.status === 401) sesiBerakhir(token);
     throw new Error(body.error || `Permintaan gagal (${res.status})`);
   }
   return body.data as T;
@@ -204,7 +217,7 @@ export async function bukaCetak(token: string, path: string): Promise<void> {
     const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
-      if (res.status === 401) sesiBerakhir();
+      if (res.status === 401) sesiBerakhir(token);
       throw new Error(body.error || `Gagal membuka dokumen (${res.status})`);
     }
     const blob = await res.blob();
@@ -280,7 +293,7 @@ export const api = {
     });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) {
-      if (res.status === 401) sesiBerakhir();
+      if (res.status === 401) sesiBerakhir(token);
       throw new Error(body.error || `Unggahan gagal (${res.status})`);
     }
     return body.data as Evidence;
@@ -703,5 +716,8 @@ export const apiSettings = {
     request<UpdateSettingsResult>("/settings", token, { method: "PUT", body: JSON.stringify(payload) }),
 };
 
-// Format Rupiah untuk tampilan.
+// Format Rupiah untuk tampilan: "Rp 18.500.000" (dengan spasi).
+// Gaya ini adalah konvensi bersama — backend memakainya juga lewat
+// formatRp untuk semua dokumen cetak, jadi angka tampil identik di
+// layar dan di cetakan.
 export const rp = (n: number) => "Rp " + n.toLocaleString("id-ID");

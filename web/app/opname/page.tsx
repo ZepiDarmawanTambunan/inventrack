@@ -43,6 +43,9 @@ export default function OpnamePage() {
   async function buatSesi(e: React.FormEvent) {
     e.preventDefault();
     if (!token) return;
+    // Validasi aplikasi berbahasa Indonesia (form noValidate).
+    if (form.cakupan_tipe === "lokasi" && form.cakupan_lokasi_kode === "") { setError("lokasi cakupan wajib dipilih"); return; }
+    if (form.cakupan_tipe === "unit" && !form.cakupan_unit_id) { setError("unit kerja cakupan wajib dipilih"); return; }
     setError(null);
     try {
       const payload: Record<string, unknown> = { ...form };
@@ -123,7 +126,7 @@ export default function OpnamePage() {
       {notice && <div className="ok-note">{notice}</div>}
 
       {boleh && (
-        <form className="card" style={{ marginBottom: 14 }} onSubmit={buatSesi}>
+        <form className="card" style={{ marginBottom: 14 }} onSubmit={buatSesi} noValidate>
           <h3 style={{ marginTop: 0 }}>Buat Sesi Opname Baru</h3>
           <div className="form-2col">
             <div className="field"><label htmlFor="op-judul">Judul sesi</label>
@@ -138,14 +141,14 @@ export default function OpnamePage() {
               </select></div>
             {form.cakupan_tipe === "lokasi" && (
               <div className="field"><label htmlFor="op-lok">Lokasi</label>
-                <select id="op-lok" required value={form.cakupan_lokasi_kode} onChange={(e) => setForm({ ...form, cakupan_lokasi_kode: e.target.value })}>
+                <select id="op-lok" value={form.cakupan_lokasi_kode} onChange={(e) => setForm({ ...form, cakupan_lokasi_kode: e.target.value })}>
                   <option value="">— pilih lokasi —</option>
                   {locations.map((l) => <option key={l.kode} value={l.kode}>{l.nama} ({l.jenis})</option>)}
                 </select></div>
             )}
             {form.cakupan_tipe === "unit" && (
               <div className="field"><label htmlFor="op-unit">Unit kerja</label>
-                <select id="op-unit" required value={form.cakupan_unit_id} onChange={(e) => setForm({ ...form, cakupan_unit_id: Number(e.target.value) })}>
+                <select id="op-unit" value={form.cakupan_unit_id} onChange={(e) => setForm({ ...form, cakupan_unit_id: Number(e.target.value) })}>
                   <option value={0}>— pilih unit —</option>
                   {units.map((u) => <option key={u.id} value={u.id}>{u.nama}</option>)}
                 </select></div>

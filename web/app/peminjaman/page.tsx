@@ -149,6 +149,10 @@ function LoanForm({ token, items, userName, onClose, onSaved }: {
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    // Validasi aplikasi berbahasa Indonesia (form noValidate).
+    if (!form.item_id) { setError("barang wajib dipilih"); return; }
+    if (form.peminjam.trim() === "") { setError("nama peminjam wajib diisi"); return; }
+    if (form.tanggal_kembali === "") { setError("rencana pengembalian wajib diisi"); return; }
     setSaving(true); setError(null);
     try { onSaved(await api.createLoan(token, form)); }
     catch (err) { setError(err instanceof Error ? err.message : "Gagal mengajukan"); }
@@ -157,12 +161,12 @@ function LoanForm({ token, items, userName, onClose, onSaved }: {
 
   return (
     <div className="modal-back">
-      <form className="modal" onSubmit={submit}>
+      <form className="modal" onSubmit={submit} noValidate>
         <h3 style={{ marginTop: 0 }}>Ajukan Peminjaman</h3>
         <p className="hint">Pengajuan masuk antrean persetujuan pimpinan; barang baru keluar setelah disetujui.</p>
         {error && <div className="error">{error}</div>}
         <div className="field"><label htmlFor="p-item">Barang *</label>
-          <select id="p-item" required value={form.item_id} onChange={(e) => set("item_id", Number(e.target.value))}>
+          <select id="p-item" value={form.item_id} onChange={(e) => set("item_id", Number(e.target.value))}>
             <option value={0}>— pilih barang —</option>
             {items.filter((i) => i.status !== "Dipinjam" && i.status !== "Menunggu Pelabelan").map((i) => (
               <option key={i.id} value={i.id}>{i.kode} — {i.nama}</option>
@@ -170,11 +174,11 @@ function LoanForm({ token, items, userName, onClose, onSaved }: {
           </select></div>
         <div className="form-2col">
           <div className="field"><label htmlFor="p-nama">Nama peminjam *</label>
-            <input id="p-nama" required value={form.peminjam} onChange={(e) => set("peminjam", e.target.value)} /></div>
+            <input id="p-nama" value={form.peminjam} onChange={(e) => set("peminjam", e.target.value)} /></div>
           <div className="field"><label htmlFor="p-unit">Unit peminjam</label>
             <input id="p-unit" value={form.unit_peminjam} onChange={(e) => set("unit_peminjam", e.target.value)} /></div>
           <div className="field"><label htmlFor="p-kembali">Rencana pengembalian *</label>
-            <input id="p-kembali" type="date" required value={form.tanggal_kembali} onChange={(e) => set("tanggal_kembali", e.target.value)} /></div>
+            <input id="p-kembali" type="date" value={form.tanggal_kembali} onChange={(e) => set("tanggal_kembali", e.target.value)} /></div>
           <div className="field"><label htmlFor="p-perlu">Keperluan</label>
             <input id="p-perlu" value={form.keperluan} onChange={(e) => set("keperluan", e.target.value)} /></div>
         </div>

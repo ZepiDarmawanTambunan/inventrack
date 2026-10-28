@@ -42,7 +42,7 @@ const FLASH_KEY = "inventrack-flash";
 export default function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, token, logout, refreshMe } = useAuthStore();
+  const { user, token, logout, refreshMe, sesiSiap } = useAuthStore();
   const [flash, setFlash] = useState<string | null>(null);
 
   const menuHak = user?.hak_akses?.menu;
@@ -53,9 +53,13 @@ export default function AppShell({ children }: { children: ReactNode }) {
   );
 
   // Penjaga sisi klien: belum login → kembali ke halaman login.
+  // WAJIB menunggu sesiSiap: rehidrasi persist berjalan asinkron, jadi
+  // pada commit pertama setelah muat ulang penuh token masih null
+  // walau sesi tersimpan sah — memutuskan di titik itu membuang
+  // pengguna yang valid ke /login (bug balapan temuan uji browser).
   useEffect(() => {
-    if (!token) router.replace("/login");
-  }, [token, router]);
+    if (sesiSiap && !token) router.replace("/login");
+  }, [sesiSiap, token, router]);
 
   // Segarkan profil & hak akses saat sesi dimuat: perubahan peran /
   // pembagian izin dari Super Admin berlaku tanpa login ulang.
@@ -92,6 +96,15 @@ export default function AppShell({ children }: { children: ReactNode }) {
     } catch { /* abaikan */ }
   }, [pathname]);
 
+  // Selama pemulihan sesi belum dinilai, tampilkan status memulihkan —
+  // bukan halaman kosong, dan BUKAN pengalihan ke /login.
+  if (!sesiSiap) {
+    return (
+      <div className="login-wrap">
+        <p className="hint" style={{ fontSize: 14 }}>Memulihkan sesi…</p>
+      </div>
+    );
+  }
   if (!token) return null;
 
   return (

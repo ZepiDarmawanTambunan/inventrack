@@ -1693,3 +1693,93 @@ hanya bug terkonfirmasi yang diperbaiki — dikunci permanen di
 - **Detail pinjaman bersarang** `{peminjaman, foto_keluar,
   foto_masuk}` dengan `hari_terlambat` terhitung benar — bentuk
   kontrak yang memang dipakai frontend.
+
+### 19.3 Perbaikan temuan uji browser (Chromium sungguhan, 2026-10-28)
+
+Uji browser penuh (Puppeteer + Chromium) menemukan enam hal yang tidak
+tertangkap uji API/HTTP. Semua diperbaiki dan diverifikasi ulang di
+Chromium yang sama:
+
+1. **[TINGGI] Muat ulang penuh / deep-link membuang sesi valid ke
+   /login.** Akar masalahnya balapan rehidrasi di `web/store/auth.ts` +
+   `web/components/AppShell.tsx`: rehidrasi zustand/persist dari
+   localStorage berjalan *asinkron*, sehingga pada commit pertama
+   setelah muat ulang penuh `token` masih `null`; efek penjaga lama
+   (`if (!token) router.replace("/login")`) memutuskan dari keadaan
+   itu dan menang balapan melawan rehidrasi — padahal `GET /auth/me`
+   dan data halaman menjawab 200 dan token tetap tersimpan. Menang/
+   kalahnya balapan menjelaskan sifat intermiten antar-peran.
+   Perbaikan berprinsip (tanpa delay/tambal waktu):
+   - State `sesiSiap` di store auth: baru `true` setelah rehidrasi
+     persist dinilai tuntas (`persist.onFinishHydration` +
+     `persist.hasHydrated()`, khusus sisi browser). Selama
+     `sesiSiap=false` penjaga TIDAK mengarahkan ke mana pun dan
+     AppShell menampilkan status "Memulihkan sesi…".
+   - `sesiBerakhir(tokenDipakai)` di `web/lib/api.ts` hanya mengakhiri
+     sesi bila request yang menerima 401 benar-benar membawa token
+     sesi yang sedang aktif (dibandingkan dengan token tersimpan);
+     request bootstrap tanpa token / request basi sesi lama diabaikan.
+     Semua pemanggil (`request`, `uploadEvidence`, `bukaCetak`)
+     menyerahkan token yang dipakainya — sebelumnya `uploadEvidence`
+     menendang sesi pada 401 mana pun.
+   Verifikasi: login Sari / Super Admin / Andi, lalu navigasi PENUH ke
+   /inventaris, /gudang, /inventaris (3x per peran) — tidak satu pun
+   terlempar ke /login.
+2. **[RENDAH] Request 403 dari halaman di luar hak.** Halaman
+   Pengaturan menembak `GET /settings` pada saat mount untuk semua
+   peran, termasuk yang tidak memegang izin `settings.view` (penjaga
+   server untuk route itu) — konsol kotor saat Pegawai membuka URL-nya
+   langsung, sebelum penjaga rute AppShell mengarahkannya pulang.
+   Kini pemanggilan digerbang hak efektif di `app/pengaturan/page.tsx`:
+   tunggu hak termuat (`useHak().dimuat`), tanpa `settings.view`
+   langsung tampilkan penjelasan terlarang tanpa request. Verifikasi:
+   dashboard Pegawai + paksa /pengaturan — nol respons 403, nol error
+   konsol, dan /settings tidak ditembak sama sekali.
+3. **[RENDAH] Favicon 404 di semua halaman.** Ditambah berkas konvensi
+   Next: `web/app/favicon.ico` (ICO 32x32 berisi PNG: persegi oranye
+   sudut membulat + huruf "IT" putih, digambar terprogram) dan
+   `web/app/icon.svg` (lencana merek yang sama). Next menyisipkan
+   `<link rel="icon">` otomatis. Verifikasi: /favicon.ico dan
+   /icon.svg menjawab 200.
+4. **[RENDAH-UX] Gelembung validasi Inggris bawaan browser** ("Please
+   fill out this field.") karena atribut `required`. Pola baru untuk
+   SEMUA formulir modal (Tambah Barang, Penerimaan, BAST, Peminjaman,
+   Mutasi, Penghapusan, Perawatan, sesi Opname, Tambah Pengguna, Buat
+   Peran): atribut `required` dicabut, `<form>` memakai `noValidate`,
+   dan submit memeriksa kolom wajib lebih dulu lalu mengisi state
+   error halaman dengan pesan Bahasa Indonesia yang menunjuk kolom
+   dan meniru pesan server (mis. persis "nama barang wajib diisi").
+   Server tetap penegak akhir; formulir login tidak diubah (sudah
+   menampilkan pesan server). Verifikasi: Tambah Barang dengan nama
+   kosong → pesan aplikasi "nama barang wajib diisi",
+   `validationMessage` input kosong (tidak ada gelembung browser).
+5. **[RENDAH-UX] Format Rupiah tak seragam** — UI "Rp 258.950.000"
+   (spasi) vs cetak "Rp18.500.000" (tanpa spasi). Dipilih gaya
+   **dengan spasi** karena itulah gaya helper `rp()` yang sudah
+   dipakai seluruh permukaan layar; sisi cetak disamakan di SATU titik
+   bersama: `formatRp` di `backend/internal/handler/m3_handler.go`
+   (dipakai semua templat cetak handler m3 & m4) kini menghasilkan
+   "Rp " + angka berkelompok. Tidak ada asersi e2e yang mengikat
+   string Rupiah cetak, jadi penyeragaman ini tidak mengubah regresi.
+   Verifikasi: cetakan KIB — seluruh nilai berbentuk "Rp \d" dan tidak
+   ada lagi pola "Rp<angka>" tanpa spasi; sama dengan UI.
+6. **[RENDAH-UX] Editor matriks peran (RolesAdmin).** Dua cacat CSS:
+   (a) aturan global `input { width: 100% }` membuat kotak centang
+   membentang selebar kartu dan menggantung di baris sendiri di atas
+   labelnya → kelas baru `.izin-item` di `globals.css` (flex,
+   align-items: flex-start, kolom centang tetap 16px, teks dalam
+   `<span>`), dipakai label izin di `RolesAdmin.tsx`;
+   (b) dropdown peran terpotong ("Super Admin (sistem) — 1 pe…")
+   karena field toolbar berbagi lebar sama rata → field "Peran yang
+   diedit" diberi `flex: 2 1 340px; min-width: 300px`.
+   Verifikasi terukur di DOM: selisih top centang↔label 2px, centang
+   di kiri label, lebar select 452px, teks terpilih tampil penuh.
+   Murni tampilan — logika matriks tidak berubah.
+
+Verifikasi gabungan ronde ini: `go build/vet/test` bersih, `tsc` +
+`next build` bersih (route /icon.svg terdaftar), regresi
+`scripts/e2e.sh` tetap **343/343**, stack production di-restart dengan
+build baru, dan uji ulang Chromium di atas lulus semua skenario
+penentu dengan **nol error konsol** di seluruh sesi uji. DB utama
+kembali seed murni (16 aset, Rp258.950.000 / Rp115.343.750, 6 pengguna,
+6 peran).

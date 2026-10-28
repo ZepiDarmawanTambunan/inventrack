@@ -9,6 +9,14 @@ interface AuthState {
   user: User | null;
   loading: boolean;
   error: string | null;
+  /** sesiSiap = pemulihan sesi dari localStorage SUDAH selesai dinilai.
+   *  Rehidrasi zustand/persist berjalan ASINKRON: pada render pertama
+   *  setelah muat ulang penuh / deep-link, token masih null walau sesi
+   *  tersimpan sah — penjaga rute yang memutuskan dari keadaan itu
+   *  membuang pengguna ke /login (bug balapan temuan uji browser).
+   *  Selama sesiSiap=false TIDAK ADA keputusan pengalihan yang boleh
+   *  diambil dari token; AppShell menampilkan status memulihkan. */
+  sesiSiap: boolean;
   login: (email: string, kata_sandi: string) => Promise<boolean>;
   /** Muat ulang profil + hak_akses efektif dari server (/auth/me) —
    *  dipakai AppShell saat sesi dimuat agar perubahan peran/izin dari
@@ -24,12 +32,13 @@ export const useAuthStore = create<AuthState>()(
       user: null,
       loading: false,
       error: null,
+      sesiSiap: false,
       // Login lewat API; token & profil disimpan agar sesi bertahan saat refresh.
       login: async (email, kata_sandi) => {
         set({ loading: true, error: null });
         try {
           const res = await api.login(email, kata_sandi);
-          set({ token: res.token, user: res.user, loading: false });
+          set({ token: res.token, user: res.user, loading: false, sesiSiap: true });
           return true;
         } catch (e) {
           set({
@@ -54,3 +63,20 @@ export const useAuthStore = create<AuthState>()(
     { name: "inventrack-auth", partialize: (s) => ({ token: s.token, user: s.user }) as AuthState }
   )
 );
+
+// Tandai pemulihan sesi selesai begitu rehidrasi persist tuntas.
+// onFinishHydration menutup kasus hidrasi yang masih berjalan saat
+// modul ini dimuat; hasHydrated() menutup kasus sebaliknya (hidrasi
+// keburu selesai lebih dulu). Tanpa keduanya, sesiSiap bisa tertinggal
+// false selamanya pada salah satu urutan waktu.
+// Hanya di browser: di server (prerender) localStorage tidak ada dan
+// API .persist tidak terpasang — sesiSiap memang harus tetap false di
+// sana agar keluaran server selalu status "memulihkan sesi".
+if (typeof window !== "undefined") {
+  useAuthStore.persist.onFinishHydration(() => {
+    useAuthStore.setState({ sesiSiap: true });
+  });
+  if (useAuthStore.persist.hasHydrated()) {
+    useAuthStore.setState({ sesiSiap: true });
+  }
+}

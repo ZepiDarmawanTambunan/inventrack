@@ -112,6 +112,10 @@ function ReceiptForm({ token, stocks, onClose, onSaved }: {
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    // Validasi aplikasi berbahasa Indonesia (form noValidate) — lihat
+    // pola yang sama di formulir Tambah Barang; server penegak akhir.
+    if (form.no_po.trim() === "") { setError("nomor PO wajib diisi"); return; }
+    if (form.nama_barang.trim() === "") { setError("nama barang wajib diisi"); return; }
     setSaving(true); setError(null);
     try { onSaved(await api.createReceipt(token, form)); }
     catch (err) { setError(err instanceof Error ? err.message : "Gagal menyimpan"); }
@@ -120,17 +124,17 @@ function ReceiptForm({ token, stocks, onClose, onSaved }: {
 
   return (
     <div className="modal-back">
-      <form className="modal" onSubmit={submit}>
+      <form className="modal" onSubmit={submit} noValidate>
         <h3 style={{ marginTop: 0 }}>Catat Barang Masuk (Penerimaan)</h3>
         <p className="hint">Khusus barang <b>baru</b> hasil pembelian/pengiriman. Unggah buktinya dulu — foto penerimaan & surat jalan wajib sebelum menyimpan.</p>
         {error && <div className="error">{error}</div>}
         <div className="form-2col">
           <div className="field"><label htmlFor="gr-po">Nomor PO *</label>
-            <input id="gr-po" required value={form.no_po} onChange={(e) => set("no_po", e.target.value)} placeholder="cth. PO-2026-118" /></div>
+            <input id="gr-po" value={form.no_po} onChange={(e) => set("no_po", e.target.value)} placeholder="cth. PO-2026-118" /></div>
           <div className="field"><label htmlFor="gr-dari">Pengirim / Vendor</label>
             <input id="gr-dari" value={form.pengirim} onChange={(e) => set("pengirim", e.target.value)} /></div>
           <div className="field"><label htmlFor="gr-nama">Nama barang *</label>
-            <input id="gr-nama" required value={form.nama_barang} onChange={(e) => set("nama_barang", e.target.value)} /></div>
+            <input id="gr-nama" value={form.nama_barang} onChange={(e) => set("nama_barang", e.target.value)} /></div>
           <div className="field"><label htmlFor="gr-jenis">Jenis penerimaan</label>
             <select id="gr-jenis" value={form.jenis} onChange={(e) => set("jenis", e.target.value)}>
               <option value="habis_pakai">Habis pakai → tambah stok</option>

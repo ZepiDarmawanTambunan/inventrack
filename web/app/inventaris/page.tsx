@@ -182,6 +182,12 @@ function TambahBarangForm({
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    // Validasi sisi aplikasi (form memakai noValidate): pesan Bahasa
+    // Indonesia yang menunjuk kolom, meniru pesan server — gelembung
+    // bawaan browser berbahasa Inggris tidak lagi muncul. Server tetap
+    // penegak akhir untuk semua aturan ini.
+    if (form.nama.trim() === "") { setError("nama barang wajib diisi"); return; }
+    if (form.lokasi_kode === "") { setError("lokasi penempatan wajib dipilih"); return; }
     setSaving(true);
     setError(null);
     try {
@@ -196,13 +202,13 @@ function TambahBarangForm({
 
   return (
     <div className="modal-back">
-      <form className="modal" onSubmit={submit}>
+      <form className="modal" onSubmit={submit} noValidate>
         <h3 style={{ marginTop: 0 }}>Tambah Barang — Barang Lama</h3>
         <p className="hint">Khusus barang lama / inventarisasi awal yang fisiknya sudah ada di lokasi. Kode inventaris dibuat otomatis; status awal: Menunggu Pelabelan.</p>
         {error && <div className="error">{error}</div>}
         <div className="field">
           <label htmlFor="tb-nama">Nama barang *</label>
-          <input id="tb-nama" required value={form.nama} onChange={(e) => set("nama", e.target.value)} placeholder="cth. Laptop Lenovo ThinkPad T14" />
+          <input id="tb-nama" value={form.nama} onChange={(e) => set("nama", e.target.value)} placeholder="cth. Laptop Lenovo ThinkPad T14" />
         </div>
         <div className="form-2col">
           <div className="field">
@@ -217,7 +223,7 @@ function TambahBarangForm({
           </div>
           <div className="field">
             <label htmlFor="tb-lok">Lokasi penempatan</label>
-            <select id="tb-lok" required value={form.lokasi_kode} onChange={(e) => set("lokasi_kode", e.target.value)}>
+            <select id="tb-lok" value={form.lokasi_kode} onChange={(e) => set("lokasi_kode", e.target.value)}>
               <option value="">— pilih lokasi —</option>
               {locations.map((l) => <option key={l.kode} value={l.kode}>{l.nama} · {l.unit_kerja}</option>)}
             </select>

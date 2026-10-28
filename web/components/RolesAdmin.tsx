@@ -82,6 +82,8 @@ export default function RolesAdmin() {
   async function buatPeran(e: React.FormEvent) {
     e.preventDefault();
     if (!token) return;
+    // Validasi aplikasi berbahasa Indonesia (form noValidate).
+    if (baru.nama.trim() === "") { setError("nama peran wajib diisi"); return; }
     setSibuk(true); setError(null); setNotice(null);
     try {
       const r = await apiRoles.create(token, { ...baru, izin: [] });
@@ -129,7 +131,10 @@ export default function RolesAdmin() {
       {notice && <div className="ok-note">{notice}</div>}
 
       <div className="toolbar" style={{ flexWrap: "wrap" }}>
-        <div className="field">
+        {/* Field peran dibuat jauh lebih lebar: teks opsi panjang
+            ("Super Admin (sistem) — 1 pengguna") terpotong pada lebar
+            toolbar bawaan (temuan uji browser). */}
+        <div className="field" style={{ flex: "2 1 340px", minWidth: 300 }}>
           <label htmlFor="peran-pilih">Peran yang diedit</label>
           <select id="peran-pilih" value={aktif} onChange={(e) => setAktif(e.target.value)}>
             {peran.map((r) => (
@@ -172,7 +177,7 @@ export default function RolesAdmin() {
               <fieldset key={namaGrup} style={{ border: "1px solid #e5e7eb", borderRadius: 8 }}>
                 <legend><b>{namaGrup}</b></legend>
                 {daftar.map((k) => (
-                  <label key={k.kunci} style={{ display: "block", padding: "2px 0" }}>
+                  <label key={k.kunci} className="izin-item">
                     <input
                       type="checkbox"
                       checked={centang.has(k.kunci)}
@@ -182,8 +187,8 @@ export default function RolesAdmin() {
                         else n.delete(k.kunci);
                         setCentang(n);
                       }}
-                    />{" "}
-                    {k.label} <small style={{ color: "#6b7280" }}>({k.kunci})</small>
+                    />
+                    <span>{k.label} <small style={{ color: "#6b7280" }}>({k.kunci})</small></span>
                   </label>
                 ))}
               </fieldset>
@@ -199,11 +204,11 @@ export default function RolesAdmin() {
 
       <hr style={{ margin: "18px 0" }} />
       <h3 style={{ marginTop: 0 }}>Buat Peran Baru</h3>
-      <form onSubmit={buatPeran}>
+      <form onSubmit={buatPeran} noValidate>
         <div className="toolbar" style={{ flexWrap: "wrap" }}>
           <div className="field">
             <label htmlFor="baru-nama">Nama peran *</label>
-            <input id="baru-nama" required value={baru.nama} onChange={(e) => setBaru({ ...baru, nama: e.target.value })} placeholder="mis. Kepala Gudang" />
+            <input id="baru-nama" value={baru.nama} onChange={(e) => setBaru({ ...baru, nama: e.target.value })} placeholder="mis. Kepala Gudang" />
           </div>
           <div className="field">
             <label htmlFor="baru-label">Label tampil</label>

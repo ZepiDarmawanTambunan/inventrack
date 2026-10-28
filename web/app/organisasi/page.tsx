@@ -52,6 +52,10 @@ export default function OrganisasiPage() {
   async function buatPengguna(e: React.FormEvent) {
     e.preventDefault();
     if (!token) return;
+    // Validasi aplikasi berbahasa Indonesia (form noValidate).
+    if (form.nama.trim() === "") { setError("nama lengkap wajib diisi"); return; }
+    if (form.email.trim() === "") { setError("email wajib diisi"); return; }
+    if (form.kata_sandi === "") { setError("kata sandi wajib diisi"); return; }
     setError(null); setNotice(null);
     try {
       const u = await apiM4.createUser(token, { ...form });
@@ -127,15 +131,15 @@ export default function OrganisasiPage() {
             </tbody>
           </table></div>
 
-          <form onSubmit={buatPengguna} style={{ marginTop: 14 }}>
+          <form onSubmit={buatPengguna} style={{ marginTop: 14 }} noValidate>
             <h4 style={{ margin: "0 0 8px" }}>Tambah Pengguna</h4>
             <div className="form-2col">
               <div className="field"><label htmlFor="usr-nama">Nama lengkap</label>
-                <input id="usr-nama" required value={form.nama} onChange={(e) => setForm({ ...form, nama: e.target.value })} /></div>
+                <input id="usr-nama" value={form.nama} onChange={(e) => setForm({ ...form, nama: e.target.value })} /></div>
               <div className="field"><label htmlFor="usr-email">Email</label>
-                <input id="usr-email" required type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></div>
+                <input id="usr-email" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></div>
               <div className="field"><label htmlFor="usr-sandi">Kata sandi (min. 8)</label>
-                <input id="usr-sandi" required type="password" value={form.kata_sandi} onChange={(e) => setForm({ ...form, kata_sandi: e.target.value })} /></div>
+                <input id="usr-sandi" type="password" value={form.kata_sandi} onChange={(e) => setForm({ ...form, kata_sandi: e.target.value })} /></div>
               <div className="field"><label htmlFor="usr-peran">Peran utama</label>
                 <select id="usr-peran" value={form.peran} onChange={(e) => setForm({ ...form, peran: e.target.value })}>
                   {daftarPeran.map((p) => <option key={p} value={p}>{p}</option>)}

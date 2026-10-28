@@ -107,6 +107,14 @@ th { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spa
 .form-2col { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
 .check { display: flex; gap: 8px; align-items: flex-start; font-weight: 500; font-size: 13.5px; }
 .check input { width: auto; margin-top: 2px; }
+/* Baris izin pada editor matriks peran: kotak centang di kolom tetap
+   selebar 16px, sejajar AWAL baris labelnya (flex-start) — tanpa kelas
+   ini, aturan global input{width:100%} membuat centang membentang
+   selebar kartu dan menggantung di baris sendiri di atas labelnya
+   (temuan uji browser pada Pengaturan → Peran & Hak Akses). */
+.izin-item { display: flex; gap: 8px; align-items: flex-start; padding: 3px 0; font-weight: 500; margin-bottom: 0; }
+.izin-item input { width: 16px; height: 16px; flex: none; margin: 2px 0 0; padding: 0; }
+.izin-item span { min-width: 0; }
 
 @media (max-width: 860px) {
   .shell { grid-template-columns: 1fr; }

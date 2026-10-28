@@ -178,6 +178,8 @@ function TicketForm({ token, items, onClose, onSaved }: {
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    // Validasi aplikasi berbahasa Indonesia (form noValidate).
+    if (!form.item_id) { setError("barang wajib dipilih"); return; }
     setSaving(true); setError(null);
     try { onSaved(await apiM3.createTicket(token, form)); }
     catch (err) { setError(err instanceof Error ? err.message : "Gagal membuka tiket"); }
@@ -186,12 +188,12 @@ function TicketForm({ token, items, onClose, onSaved }: {
 
   return (
     <div className="modal-back">
-      <form className="modal" onSubmit={submit}>
+      <form className="modal" onSubmit={submit} noValidate>
         <h3 style={{ marginTop: 0 }}>Buka Tiket Perawatan</h3>
         <p className="hint">Foto sebelum (kondisi awal) wajib diunggah dulu untuk barang yang dipilih.</p>
         {error && <div className="error">{error}</div>}
         <div className="field"><label htmlFor="t-item">Barang *</label>
-          <select id="t-item" required value={form.item_id} onChange={(e) => set("item_id", Number(e.target.value))}>
+          <select id="t-item" value={form.item_id} onChange={(e) => set("item_id", Number(e.target.value))}>
             <option value={0}>— pilih barang —</option>
             {items.filter((i) => i.status !== "Dihapuskan" && i.status !== "Dipinjam").map((i) => (
               <option key={i.id} value={i.id}>{i.kode} — {i.nama} ({i.status})</option>

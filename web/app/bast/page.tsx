@@ -87,6 +87,9 @@ function BastForm({ token, items, locations, userName, onClose, onSaved }: {
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    // Validasi aplikasi berbahasa Indonesia (form noValidate).
+    if (!form.item_id) { setError("barang wajib dipilih"); return; }
+    if (form.kepada.trim() === "") { setError("yang menerima wajib diisi"); return; }
     setSaving(true); setError(null);
     try { onSaved(await api.createBast(token, form)); }
     catch (err) { setError(err instanceof Error ? err.message : "Gagal menerbitkan BAST"); }
@@ -95,12 +98,12 @@ function BastForm({ token, items, locations, userName, onClose, onSaved }: {
 
   return (
     <div className="modal-back">
-      <form className="modal" onSubmit={submit}>
+      <form className="modal" onSubmit={submit} noValidate>
         <h3 style={{ marginTop: 0 }}>Buat Serah Terima (BAST)</h3>
         <p className="hint">Foto kondisi & foto nomor seri barang wajib diunggah dulu — tanpa keduanya BAST ditolak sistem.</p>
         {error && <div className="error">{error}</div>}
         <div className="field"><label htmlFor="b-item">Barang *</label>
-          <select id="b-item" required value={form.item_id} onChange={(e) => set("item_id", Number(e.target.value))}>
+          <select id="b-item" value={form.item_id} onChange={(e) => set("item_id", Number(e.target.value))}>
             <option value={0}>— pilih barang —</option>
             {items.map((i) => <option key={i.id} value={i.id}>{i.kode} — {i.nama}</option>)}
           </select></div>
@@ -115,7 +118,7 @@ function BastForm({ token, items, locations, userName, onClose, onSaved }: {
           <div className="field"><label htmlFor="b-dari">Yang menyerahkan</label>
             <input id="b-dari" value={form.dari} onChange={(e) => set("dari", e.target.value)} /></div>
           <div className="field"><label htmlFor="b-kepada">Yang menerima *</label>
-            <input id="b-kepada" required value={form.kepada} onChange={(e) => set("kepada", e.target.value)} /></div>
+            <input id="b-kepada" value={form.kepada} onChange={(e) => set("kepada", e.target.value)} /></div>
           {form.jenis === "mutasi" && (
             <div className="field"><label htmlFor="b-lok">Lokasi tujuan</label>
               <select id="b-lok" value={form.lokasi_tujuan} onChange={(e) => set("lokasi_tujuan", e.target.value)}>

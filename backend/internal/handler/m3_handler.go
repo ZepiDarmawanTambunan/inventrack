@@ -21,7 +21,12 @@ import (
 	"inventrack/backend/internal/util"
 )
 
-// formatRp memformat angka menjadi Rupiah sederhana untuk dokumen cetak.
+// formatRp memformat angka menjadi Rupiah untuk dokumen cetak.
+// Gayanya DISAMAKAN dengan helper rp() di frontend ("Rp 18.500.000",
+// dengan spasi) agar angka yang sama tampil identik di layar dan di
+// cetakan — temuan uji browser: UI menulis "Rp 258.950.000" sementara
+// cetakan menulis "Rp18.500.000". Fungsi ini satu-satunya titik format
+// Rupiah semua templat cetak (handler m3 & m4 satu paket).
 func formatRp(n int64) string {
 	s := fmt.Sprintf("%d", n)
 	neg := strings.HasPrefix(s, "-")
@@ -34,7 +39,7 @@ func formatRp(n int64) string {
 		s = s[:len(s)-3]
 	}
 	parts = append([]string{s}, parts...)
-	out := "Rp" + strings.Join(parts, ".")
+	out := "Rp " + strings.Join(parts, ".")
 	if neg {
 		out = "-" + out
 	}
