@@ -85,14 +85,21 @@ func (h *Handler) DecideApproval(c *gin.Context) {
 		return
 	}
 	var in struct {
-		Approve bool   `json:"setuju"`
+		Approve *bool  `json:"setuju"`
 		Note    string `json:"catatan"`
 	}
 	if err := c.ShouldBindJSON(&in); err != nil {
 		util.Fail(c.Writer, http.StatusBadRequest, "body JSON tidak valid")
 		return
 	}
-	a, err := h.M3.PutuskanPengajuan(cl, id, in.Approve, in.Note)
+	// setuju WAJIB eksplisit: bool biasa yang tak terkirim terbaca
+	// sebagai false dan diam-diam tercatat sebagai PENOLAKAN
+	// (temuan probe API menyeluruh).
+	if in.Approve == nil {
+		util.Fail(c.Writer, http.StatusBadRequest, "keputusan wajib dikirim: setuju=true untuk menyetujui, setuju=false untuk menolak")
+		return
+	}
+	a, err := h.M3.PutuskanPengajuan(cl, id, *in.Approve, in.Note)
 	if err != nil {
 		writeServiceError(c, err)
 		return

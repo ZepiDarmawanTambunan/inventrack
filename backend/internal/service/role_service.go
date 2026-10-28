@@ -122,7 +122,7 @@ func (s *RoleService) UbahPeran(actor *util.Claims, name string, in UpdateRoleIn
 		return nil, err
 	}
 	if role == nil {
-		return nil, ErrValidasi{"peran tidak ditemukan: " + name}
+		return nil, ErrTidakKetemu{"peran tidak ditemukan: " + name}
 	}
 	if err := validasiCakupan(in.Scope); err != nil {
 		return nil, err
@@ -150,7 +150,7 @@ func (s *RoleService) GantiIzin(actor *util.Claims, name string, perms []string)
 		return nil, err
 	}
 	if role == nil {
-		return nil, ErrValidasi{"peran tidak ditemukan: " + name}
+		return nil, ErrTidakKetemu{"peran tidak ditemukan: " + name}
 	}
 	perms, err = validasiIzin(perms)
 	if err != nil {
@@ -183,7 +183,7 @@ func (s *RoleService) HapusPeran(actor *util.Claims, name string) error {
 		return err
 	}
 	if role == nil {
-		return ErrValidasi{"peran tidak ditemukan: " + name}
+		return ErrTidakKetemu{"peran tidak ditemukan: " + name}
 	}
 	if role.IsSystem {
 		return ErrValidasi{"peran bawaan sistem tidak dapat dihapus: " + name}

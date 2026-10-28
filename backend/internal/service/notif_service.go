@@ -247,7 +247,14 @@ func (s *NotifService) DaftarUntuk(actor *util.Claims, limit int) ([]models.Noti
 
 // TandaiDibaca menandai satu notifikasi sebagai dibaca.
 func (s *NotifService) TandaiDibaca(actor *util.Claims, id int64) error {
-	return s.Repo.MarkRead(id, time.Now().Format("2006-01-02 15:04"))
+	ada, err := s.Repo.MarkRead(id, time.Now().Format("2006-01-02 15:04"))
+	if err != nil {
+		return err
+	}
+	if !ada {
+		return ErrTidakKetemu{"notifikasi tidak ditemukan"}
+	}
+	return nil
 }
 
 // PeriksaPemicu menjalankan pemicu berkala yang dapat diturunkan dari

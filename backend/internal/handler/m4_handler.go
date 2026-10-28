@@ -360,7 +360,7 @@ func (h *Handler) ReadNotification(c *gin.Context) {
 		return
 	}
 	if err := h.Notif.TandaiDibaca(middleware.User(c), id); err != nil {
-		util.Fail(c.Writer, http.StatusInternalServerError, "gagal menandai notifikasi")
+		writeServiceError(c, err)
 		return
 	}
 	util.OK(c.Writer, http.StatusOK, map[string]string{"status": "Dibaca"})

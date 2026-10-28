@@ -168,9 +168,13 @@ func (r *NotificationRepo) ListFor(role string, userID int64, all bool, limit in
 }
 
 // MarkRead menandai satu notifikasi dibaca (status + waktu).
-func (r *NotificationRepo) MarkRead(id int64, at string) error {
-	return r.DB.Model(&models.Notification{}).Where("id = ?", id).
-		Updates(map[string]any{"status": "Dibaca", "read_at": at}).Error
+// Mengembalikan false bila barisnya tidak ada — dulu update pada id
+// yang hilang berlalu diam-diam dan handler tetap menjawab sukses
+// "Dibaca" untuk notifikasi yang tidak pernah ada (temuan probe API).
+func (r *NotificationRepo) MarkRead(id int64, at string) (bool, error) {
+	res := r.DB.Model(&models.Notification{}).Where("id = ?", id).
+		Updates(map[string]any{"status": "Dibaca", "read_at": at})
+	return res.RowsAffected == 1, res.Error
 }
 
 // ExistsToday memeriksa apakah notifikasi peristiwa+rujukan yang sama
@@ -312,6 +316,50 @@ func (r *MasterRepo) UpdateRoom(rm *models.Room) error {
 // DeleteRoom menghapus ruangan (pengaman di service).
 func (r *MasterRepo) DeleteRoom(id int64) error {
 	return r.DB.Delete(&models.Room{}, id).Error
+}
+
+// FindBuildingByID mengambil satu gedung.
+func (r *MasterRepo) FindBuildingByID(id int64) (*models.Building, error) {
+	var b models.Building
+	err := r.DB.First(&b, id).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	return &b, err
+}
+
+// FindFloorByID mengambil satu lantai.
+func (r *MasterRepo) FindFloorByID(id int64) (*models.Floor, error) {
+	var f models.Floor
+	err := r.DB.First(&f, id).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	return &f, err
+}
+
+// FindZoneByID mengambil satu zona/rak.
+func (r *MasterRepo) FindZoneByID(id int64) (*models.WarehouseZone, error) {
+	var z models.WarehouseZone
+	err := r.DB.First(&z, id).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	return &z, err
+}
+
+// FindWarehouseByCode mencari gudang dari kodenya LANGSUNG di tabel
+// warehouses — bukan lewat daftar lokasi gabungan, karena gudang
+// ber-unit kosong tidak muncul di daftar itu (JOIN units) sehingga
+// pemeriksaan duplikat kode gudang dulu terlewat dan menabrak indeks
+// unik sebagai 500 (temuan probe API).
+func (r *MasterRepo) FindWarehouseByCode(code string) (*models.Warehouse, error) {
+	var w models.Warehouse
+	err := r.DB.Where("code = ?", code).First(&w).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	return &w, err
 }
 
 // FindRoomByID mengambil satu ruangan.

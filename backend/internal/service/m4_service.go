@@ -228,7 +228,7 @@ func (s *M4Service) TandaiPeriksa(actor *util.Claims, sessionID int64, in MarkOp
 		return nil, err
 	}
 	if sess == nil {
-		return nil, ErrValidasi{"sesi opname tidak ditemukan"}
+		return nil, ErrTidakKetemu{"sesi opname tidak ditemukan"}
 	}
 	if sess.Status != "Draf" {
 		return nil, ErrValidasi{"sesi sudah Final — hasil pemeriksaan tidak dapat diubah lagi"}
@@ -242,7 +242,7 @@ func (s *M4Service) TandaiPeriksa(actor *util.Claims, sessionID int64, in MarkOp
 	}
 	it, err := s.Items.FindByID(in.ItemID)
 	if err != nil || it == nil {
-		return nil, ErrValidasi{"barang tidak ditemukan"}
+		return nil, ErrTidakKetemu{"barang tidak ditemukan"}
 	}
 	if ScopeOf(actor) != nil && it.UnitID != *ScopeOf(actor) {
 		return nil, ErrDiLuarCakupan
@@ -312,7 +312,7 @@ func (s *M4Service) TandaiPeriksa(actor *util.Claims, sessionID int64, in MarkOp
 func (s *M4Service) FinalisasiSesi(actor *util.Claims, sessionID int64) (*models.OpnameSession, error) {
 	sess, err := s.DetailSesi(sessionID)
 	if err != nil || sess == nil {
-		return nil, ErrValidasi{"sesi opname tidak ditemukan"}
+		return nil, ErrTidakKetemu{"sesi opname tidak ditemukan"}
 	}
 	if sess.Status != "Draf" {
 		return nil, ErrValidasi{"sesi sudah Final (BA " + sess.BANo + ")"}
@@ -699,7 +699,7 @@ func (s *M4Service) ScanLookup(actor *util.Claims, kode string) (*models.ScanRes
 		return nil, err
 	}
 	if it == nil {
-		return nil, ErrValidasi{"kode aset tidak dikenal: " + potongKode(kode)}
+		return nil, ErrTidakKetemu{"kode aset tidak dikenal: " + potongKode(kode)}
 	}
 	if ScopeOf(actor) != nil && it.UnitID != *ScopeOf(actor) {
 		return nil, ErrDiLuarCakupan
@@ -737,7 +737,7 @@ func (s *M4Service) LaporRusak(actor *util.Claims, kode, catatan string) (*model
 		return nil, err
 	}
 	if it == nil {
-		return nil, ErrValidasi{"kode aset tidak dikenal: " + potongKode(kode)}
+		return nil, ErrTidakKetemu{"kode aset tidak dikenal: " + potongKode(kode)}
 	}
 	if it.Status == "Dihapuskan" {
 		return nil, ErrValidasi{"barang ini sudah dihapuskan"}

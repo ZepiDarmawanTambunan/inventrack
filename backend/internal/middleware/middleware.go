@@ -180,6 +180,28 @@ func BatasUkuranBody(maks int64) gin.HandlerFunc {
 	}
 }
 
+// WajibJSON menegakkan tipe konten untuk endpoint JSON (temuan
+// probe API menyeluruh): ShouldBindJSON Gin mengabaikan Content-Type
+// sehingga body JSON berlabel text/plain pun dulu diproses normal —
+// klien yang salah konfigurasi tidak pernah tahu. POST/PUT/PATCH
+// ber-body di luar /evidence (satu-satunya jalur multipart) kini
+// wajib berlabel application/json; selain itu 415 berpesan jelas.
+func WajibJSON() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		m := c.Request.Method
+		if (m == http.MethodPost || m == http.MethodPut || m == http.MethodPatch) &&
+			c.Request.ContentLength != 0 && c.Request.URL.Path != "/api/v1/evidence" {
+			if ct := c.GetHeader("Content-Type"); !strings.Contains(ct, "application/json") {
+				util.Fail(c.Writer, http.StatusUnsupportedMediaType,
+					"tipe konten harus application/json")
+				c.Abort()
+				return
+			}
+		}
+		c.Next()
+	}
+}
+
 // CORS mengizinkan frontend (origin terkonfigurasi) memanggil API dari browser.
 func CORS(origin string) gin.HandlerFunc {
 	return func(c *gin.Context) {

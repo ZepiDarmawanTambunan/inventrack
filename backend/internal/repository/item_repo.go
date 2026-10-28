@@ -76,6 +76,27 @@ func (r *ItemRepo) List(f ItemFilter) ([]models.Item, error) {
 }
 
 // FindByID mengambil satu barang (tanpa cakupan — cakupan diperiksa service).
+// FindCategoryByID mengambil satu kategori dari id-nya.
+func (r *ItemRepo) FindCategoryByID(id int64) (*models.Category, error) {
+	var c models.Category
+	err := r.DB.First(&c, id).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	return &c, err
+}
+
+// FindBySerial mencari barang bernomor seri tertentu (untuk penjaga
+// duplikat nomor seri — nomor seri pabrik bersifat unik per barang).
+func (r *ItemRepo) FindBySerial(serial string) (*models.Item, error) {
+	var it models.Item
+	err := r.DB.Where("serial_number = ?", serial).First(&it).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	return &it, err
+}
+
 func (r *ItemRepo) FindByID(id int64) (*models.Item, error) {
 	var it models.Item
 	err := r.DB.Preload("CategoryRel").First(&it, id).Error

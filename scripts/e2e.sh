@@ -564,8 +564,9 @@ section "S17 — Regresi perbaikan uji manual Fase B (QA manual eksploratif)"
 # =============================================================================
 # Setiap pemeriksaan di bawah mengunci satu bug yang ditemukan pengujian
 # manual eksploratif (di luar skenario bahagia) agar tidak kambuh.
+SERI17=0
 mkitem() { # $1=nilai $2=tahun -> POST /items, hasil di CODE/BODY
-  req POST /items "$BAGAS" "{\"nama\":\"Barang Uji S17\",\"kategori\":\"Elektronik & IT\",\"merk\":\"X\",\"lokasi_kode\":\"gudang-pusat\",\"penanggung_jawab\":\"Bagas\",\"kondisi\":\"Baik\",\"sumber_perolehan\":\"Pembelian\",\"nomor_seri\":\"SN-S17\",\"keadaan_seri\":\"ya\",\"foto_keseluruhan\":true,\"foto_nameplate\":true,\"status_faktur\":\"kemudian\",\"nilai_perolehan\":$1,\"tahun_perolehan\":$2}"
+  req POST /items "$BAGAS" "{\"nama\":\"Barang Uji S17\",\"kategori\":\"Elektronik & IT\",\"merk\":\"X\",\"lokasi_kode\":\"gudang-pusat\",\"penanggung_jawab\":\"Bagas\",\"kondisi\":\"Baik\",\"sumber_perolehan\":\"Pembelian\",\"nomor_seri\":\"SN-S17-$((++SERI17))\",\"keadaan_seri\":\"ya\",\"foto_keseluruhan\":true,\"foto_nameplate\":true,\"status_faktur\":\"kemudian\",\"nilai_perolehan\":$1,\"tahun_perolehan\":$2}"
 }
 siap() { # $1=item_id $2=kode — unggah foto label & verifikasi agar barang dapat dipinjam
   upload "$BAGAS" items "$2" foto_label "$2" "$TMP/foto.jpg" >/dev/null
@@ -988,7 +989,7 @@ check_eq "S21 riwayat keputusan pengajuan balapan tepat 2 (satu per jenjang)" "2
 check_eq "S21 status pengajuan balapan Disetujui" "Disetujui" "$(jqget '.data.status')"
 
 # --- Balapan checkout: tepat satu BAST terbit ---
-req POST /items "$BAGAS" "$ITEM21"
+req POST /items "$BAGAS" "$(printf '%s' "$ITEM21" | jq -c '.nomor_seri="SN-S21-002"')"
 check_eq "S21 buat barang balapan checkout → 201" "201" "$CODE"
 IT22_ID="$(jqget '.data.id')"; IT22_KODE="$(jqget '.data.kode')"
 upload "$BAGAS" items "$IT22_KODE" foto_label "$IT22_KODE" "$TMP/foto.jpg" >/dev/null
@@ -1011,6 +1012,151 @@ req GET /basts "$BAGAS"
 check_eq "S21 BAST untuk barang balapan checkout tepat 1" "1" "$(jqget "[.data[] | select(.item_id==$IT22_ID)] | length")"
 req GET "/loans/$LN21" "$BAGAS"
 check_eq "S21 status pinjaman balapan Dipinjam" "Dipinjam" "$(jqget '.data.peminjaman.status')"
+
+# =============================================================================
+section "S22 — Probe API menyeluruh: konsistensi 404, validasi rujukan & anti-terkunci (2026-10-28)"
+# =============================================================================
+# Mengunci temuan probe API menyeluruh (±370 skenario di luar regresi):
+# jalur AKSI pada sumber daya yang tidak ada dulu menjawab 422 (atau
+# sukses palsu 200 pada master) sementara GET menjawab 404; beberapa
+# rujukan yatim & duplikat lolos; keputusan tanpa field setuju tercatat
+# sebagai penolakan; Super Admin aktif terakhir bisa dinonaktifkan.
+
+# --- Sumber daya tidak ada pada jalur aksi → 404 konsisten ---
+req POST /loans/999999/checkout "$BAGAS" '{}'
+check_eq "S22 checkout pinjaman tak ada → 404" "404" "$CODE"
+req POST /approvals/999999/decide "$SA" '{"setuju":true}'
+check_eq "S22 decide pengajuan tak ada → 404" "404" "$CODE"
+req POST /mutations/999999/execute "$BAGAS" '{}'
+check_eq "S22 eksekusi mutasi tak ada → 404" "404" "$CODE"
+req POST /maintenance/999999/close "$BAGAS" '{"biaya":1000}'
+check_eq "S22 tutup tiket tak ada → 404" "404" "$CODE"
+req POST /opname/999999/mark "$ANDI" '{"item_id":1,"hasil":"Ditemukan"}'
+check_eq "S22 tandai opname tak ada → 404" "404" "$CODE"
+req GET "/scan?kode=KODE-S22-NGAWUR" "$SA"
+check_eq "S22 scan kode tak dikenal → 404" "404" "$CODE"
+req POST /scan/lapor-rusak "$RIZKY" '{"kode":"KODE-S22-NGAWUR","catatan":"x"}'
+check_eq "S22 lapor rusak kode tak dikenal → 404" "404" "$CODE"
+req POST /goods-receipts/999999/register "$BAGAS" "$REG"
+check_eq "S22 registrasi GR tak ada → 404" "404" "$CODE"
+req POST /items/999999/label/verify "$BAGAS" '{}'
+check_eq "S22 verifikasi label item tak ada → 404" "404" "$CODE"
+req PUT /users/999999 "$SA" '{"nama":"X","peran":"Pegawai"}'
+check_eq "S22 ubah pengguna tak ada → 404" "404" "$CODE"
+req PUT /roles/PeranNgawurS22/permissions "$SA" '{"izin":["menu.dashboard"]}'
+check_eq "S22 ubah izin peran tak ada → 404" "404" "$CODE"
+req DELETE /roles/PeranNgawurS22 "$SA"
+check_eq "S22 hapus peran tak ada → 404" "404" "$CODE"
+req POST /notifications/999999/read "$SA" '{}'
+check_eq "S22 tandai notifikasi tak ada → 404" "404" "$CODE"
+
+# --- Master: hapus/ubah id tak ada → 404 (bukan sukses palsu) ---
+req DELETE /master/categories/999999 "$BAGAS"
+check_eq "S22 hapus kategori tak ada → 404" "404" "$CODE"
+req DELETE /master/vendors/999999 "$BAGAS"
+check_eq "S22 hapus vendor tak ada → 404" "404" "$CODE"
+req DELETE /master/units/999999 "$BAGAS"
+check_eq "S22 hapus unit tak ada → 404" "404" "$CODE"
+req DELETE /master/buildings/999999 "$BAGAS"
+check_eq "S22 hapus gedung tak ada → 404" "404" "$CODE"
+req DELETE /master/stocks/999999 "$BAGAS"
+check_eq "S22 hapus stok tak ada → 404" "404" "$CODE"
+req DELETE /master/warehouses/999999 "$BAGAS"
+check_eq "S22 hapus gudang tak ada → 404" "404" "$CODE"
+req PUT /master/vendors/999999 "$BAGAS" '{"nama":"X"}'
+check_eq "S22 ubah vendor tak ada → 404" "404" "$CODE"
+
+# --- Master: duplikat nama/kode → 422 di semua entitas ---
+req POST /master/vendors "$BAGAS" '{"nama":"Vendor S22"}'
+check_eq "S22 buat vendor → 201" "201" "$CODE"
+V22_ID="$(jqget '.data.id')"
+req POST /master/vendors "$BAGAS" '{"nama":"Vendor S22"}'
+check_eq "S22 vendor duplikat → 422" "422" "$CODE"
+req DELETE "/master/vendors/$V22_ID" "$BAGAS"
+check_eq "S22 hapus vendor bebas → 200" "200" "$CODE"
+req POST /master/units "$BAGAS" '{"nama":"Unit S22"}'
+U22_ID="$(jqget '.data.id')"
+req POST /master/units "$BAGAS" '{"nama":"Unit S22"}'
+check_eq "S22 unit duplikat → 422" "422" "$CODE"
+req DELETE "/master/units/$U22_ID" "$BAGAS"
+req POST /master/buildings "$BAGAS" '{"nama":"Gedung S22"}'
+B22_ID="$(jqget '.data.id')"
+req POST /master/buildings "$BAGAS" '{"nama":"Gedung S22"}'
+check_eq "S22 gedung duplikat → 422" "422" "$CODE"
+req DELETE "/master/buildings/$B22_ID" "$BAGAS"
+req POST /master/warehouses "$BAGAS" '{"kode":"gudang-s22","nama":"Gudang S22"}'
+W22_ID="$(jqget '.data.id')"
+req POST /master/warehouses "$BAGAS" '{"kode":"gudang-s22","nama":"Gudang S22 Lagi"}'
+check_eq "S22 gudang kode duplikat → 422 (bukan 500)" "422" "$CODE"
+req DELETE "/master/warehouses/$W22_ID" "$BAGAS"
+
+# --- Pengguna: rujukan unit & format email ---
+req POST /users "$SA" '{"nama":"Uji Unit","email":"uji-unit-s22@inventrack.local","kata_sandi":"inventrack123","peran":"Pegawai","unit_id":999999}'
+check_eq "S22 pengguna unit tak ada → 422" "422" "$CODE"
+req POST /users "$SA" '{"nama":"Uji Email","email":"bukan-email","kata_sandi":"inventrack123","peran":"Pegawai","unit_id":5}'
+check_eq "S22 pengguna email tak sah → 422" "422" "$CODE"
+
+# --- GR serba nol tertolak walau gerbang foto terpenuhi ---
+upload "$BAGAS" goods_receipts PO-S22-NOL foto_penerimaan "" "$TMP/foto.jpg" >/dev/null
+upload "$BAGAS" goods_receipts PO-S22-NOL surat_jalan "" "$TMP/dok.pdf" >/dev/null
+req POST /goods-receipts "$BAGAS" '{"no_po":"PO-S22-NOL","pengirim":"PT Uji","nama_barang":"Kertas A4 80 gsm","kategori":"ATK & Habis Pakai","jenis":"habis_pakai","kode_stok":"HP-ATK-001","gudang_kode":"gudang-pusat","jumlah_dipesan":10,"jumlah_diterima":0,"jumlah_ditolak":0}'
+check_eq "S22 GR diterima 0 + ditolak 0 → 422" "422" "$CODE"
+check_contains "S22 pesan GR nol menyebut sebabnya" "$BODY" "sama-sama nol"
+
+# --- Nomor seri duplikat tertolak ---
+req GET /items "$BAGAS"
+LOK22="$(jqget '.data[0].lokasi_kode')"
+ITEM22="{\"nama\":\"Barang Uji S22 Seri\",\"kategori\":\"Elektronik & IT\",\"merk\":\"Uji\",\"lokasi_kode\":\"$LOK22\",\"penanggung_jawab\":\"Bagas Saputra\",\"kondisi\":\"Baik\",\"nilai_perolehan\":100000,\"tahun_perolehan\":2026,\"sumber_perolehan\":\"Pembelian 2026\",\"nomor_seri\":\"SN-S22-001\",\"keadaan_seri\":\"ya\",\"foto_keseluruhan\":true,\"foto_nameplate\":true,\"status_faktur\":\"ada\"}"
+req POST /items "$BAGAS" "$ITEM22"
+check_eq "S22 buat barang seri SN-S22-001 → 201" "201" "$CODE"
+IT22S_ID="$(jqget '.data.id')"; IT22S_KODE="$(jqget '.data.kode')"
+req POST /items "$BAGAS" "$ITEM22"
+check_eq "S22 nomor seri duplikat → 422" "422" "$CODE"
+
+# --- Keputusan tanpa field setuju → 400 (bukan penolakan diam-diam) ---
+upload "$BAGAS" items "$IT22S_KODE" foto_kondisi_terakhir "$IT22S_KODE" "$TMP/foto.jpg" >/dev/null
+req POST /disposals "$BAGAS" "{\"item_id\":$IT22S_ID,\"alasan\":\"Usang\",\"keterangan\":\"uji S22 setuju wajib\"}"
+APR22_ID="$(jqget '.data.pengajuan_id')"
+req POST "/approvals/$APR22_ID/decide" "$DEWI" '{"catatan":"tanpa keputusan"}'
+check_eq "S22 decide tanpa setuju → 400" "400" "$CODE"
+req GET "/approvals/$APR22_ID" "$SA"
+check_eq "S22 pengajuan tetap Menunggu (tidak tertolak diam-diam)" "Menunggu" "$(jqget '.data.status')"
+req POST "/approvals/$APR22_ID/decide" "$DEWI" '{"setuju":false,"catatan":"ditolak beralasan S22"}'
+check_eq "S22 decide setuju=false eksplisit → 200 Ditolak" "Ditolak" "$(jqget '.data.status')"
+
+# --- Satu barang tidak masuk dua batch mutasi berjalan ---
+ITEM22B="{\"nama\":\"Barang Uji S22 Mutasi\",\"kategori\":\"Elektronik & IT\",\"merk\":\"Uji\",\"lokasi_kode\":\"$LOK22\",\"penanggung_jawab\":\"Bagas Saputra\",\"kondisi\":\"Baik\",\"nilai_perolehan\":100000,\"tahun_perolehan\":2026,\"sumber_perolehan\":\"Pembelian 2026\",\"nomor_seri\":\"SN-S22-002\",\"keadaan_seri\":\"ya\",\"foto_keseluruhan\":true,\"foto_nameplate\":true,\"status_faktur\":\"ada\"}"
+req POST /items "$BAGAS" "$ITEM22B"
+IT22M_ID="$(jqget '.data.id')"
+TUJ22="r-keuangan"
+[ "$LOK22" = "r-keuangan" ] && TUJ22="gudang-pusat"
+req POST /mutations "$BAGAS" "{\"judul\":\"Batch S22 satu\",\"lokasi_tujuan_kode\":\"$TUJ22\",\"jadwal\":\"2026-10-29\",\"item_ids\":[$IT22M_ID]}"
+check_eq "S22 batch mutasi pertama → 201" "201" "$CODE"
+req POST /mutations "$BAGAS" "{\"judul\":\"Batch S22 dua\",\"lokasi_tujuan_kode\":\"$TUJ22\",\"jadwal\":\"2026-10-29\",\"item_ids\":[$IT22M_ID]}"
+check_eq "S22 barang sama di batch aktif kedua → 422" "422" "$CODE"
+
+# --- Bukti: ref_tipe & jenis di luar katalog → 422 ---
+upload "$BAGAS" items INV-ELK-0001 jenis_ngawur INV-ELK-0001 "$TMP/foto.jpg"
+check_eq "S22 unggah jenis bukti tak dikenal → 422" "422" "$CODE"
+upload "$BAGAS" ngawur INV-ELK-0001 foto_label INV-ELK-0001 "$TMP/foto.jpg"
+check_eq "S22 unggah ref_tipe tak dikenal → 422" "422" "$CODE"
+
+# --- Tipe konten salah → 415 ---
+CT22="$(curl -s -o /dev/null -w '%{http_code}' -X POST "$API/auth/login" -H 'Content-Type: text/plain' -d '{"email":"bagas@inventrack.local","kata_sandi":"inventrack123"}')"
+check_eq "S22 login berlabel text/plain → 415" "415" "$CT22"
+
+# --- Anti-terkunci: Super Admin aktif terakhir tidak bisa dinonaktifkan/diturunkan ---
+req GET /users "$SA"
+SA_ID="$(printf '%s' "$BODY" | jq -r '.data[] | select(.email=="superadmin@inventrack.local") | .id')"
+SA2_ID="$(printf '%s' "$BODY" | jq -r '.data[] | select(.email=="sa2@inventrack.local") | .id')"
+req PUT "/users/$SA2_ID" "$SA" '{"nama":"Super Admin Kedua","peran":"Super Admin","aktif":false}'
+check_eq "S22 nonaktifkan SA kedua (masih ada SA utama) → 200" "200" "$CODE"
+req PUT "/users/$SA_ID" "$SA" '{"nama":"Administrator Sistem","peran":"Super Admin","aktif":false}'
+check_eq "S22 nonaktifkan SA aktif terakhir → 422 anti-terkunci" "422" "$CODE"
+req PUT "/users/$SA_ID" "$SA" '{"nama":"Administrator Sistem","peran":"Pegawai","aktif":true}'
+check_eq "S22 turunkan peran SA aktif terakhir → 422 anti-terkunci" "422" "$CODE"
+req GET /users "$SA"
+check_eq "S22 SA utama tetap aktif & bekerja" "200" "$CODE"
 
 # =============================================================================
 echo

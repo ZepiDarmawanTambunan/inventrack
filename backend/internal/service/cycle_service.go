@@ -81,6 +81,14 @@ func (s *CycleService) CreateReceipt(actor *util.Claims, in CreateReceiptInput) 
 	if in.QtyReceived < 0 || in.QtyRejected < 0 {
 		return nil, ErrValidasi{"jumlah diterima dan ditolak tidak boleh negatif"}
 	}
+	// Penerimaan serba nol tidak mencatat apa pun — tidak ada barang
+	// masuk dan tidak ada penolakan — tetapi dulu tetap tersimpan
+	// sebagai dokumen GR yang sah begitu gerbang fotonya terpenuhi
+	// (temuan probe API menyeluruh; klaim perbaikan pesan ronde
+	// review tidak menutup jalurnya).
+	if in.QtyReceived == 0 && in.QtyRejected == 0 {
+		return nil, ErrValidasi{"penerimaan kosong — jumlah diterima dan jumlah ditolak tidak boleh sama-sama nol"}
+	}
 	if in.QtyReceived+in.QtyRejected > in.QtyOrdered {
 		return nil, ErrValidasi{"jumlah tidak konsisten: diterima + ditolak tidak boleh melebihi dipesan"}
 	}
@@ -173,7 +181,7 @@ func (s *CycleService) RegisterFromReceipt(actor *util.Claims, grID int64, in Cr
 		return nil, err
 	}
 	if g == nil {
-		return nil, ErrValidasi{"penerimaan (GR) tidak ditemukan"}
+		return nil, ErrTidakKetemu{"penerimaan (GR) tidak ditemukan"}
 	}
 	if g.Kind != "aset_baru" {
 		return nil, ErrValidasi{"penerimaan ini bukan jenis aset baru — tidak ada draf registrasi"}
@@ -228,7 +236,7 @@ func (s *CycleService) VerifyLabel(actor *util.Claims, itemID int64) (*models.It
 		return nil, err
 	}
 	if it == nil {
-		return nil, ErrValidasi{"barang tidak ditemukan"}
+		return nil, ErrTidakKetemu{"barang tidak ditemukan"}
 	}
 	if it.Status != "Menunggu Pelabelan" {
 		return nil, ErrValidasi{"barang tidak dalam status Menunggu Pelabelan"}
@@ -254,7 +262,7 @@ func (s *CycleService) TempLabel(actor *util.Claims, itemID int64, note string) 
 		return nil, err
 	}
 	if it == nil {
-		return nil, ErrValidasi{"barang tidak ditemukan"}
+		return nil, ErrTidakKetemu{"barang tidak ditemukan"}
 	}
 	if strings.TrimSpace(note) == "" {
 		note = "Label sementara tulis tangan berkode " + it.Code
@@ -308,7 +316,7 @@ func (s *CycleService) CreateBast(actor *util.Claims, in CreateBastInput) (*mode
 		return nil, err
 	}
 	if it == nil {
-		return nil, ErrValidasi{"barang tidak ditemukan"}
+		return nil, ErrTidakKetemu{"barang tidak ditemukan"}
 	}
 	evCond, err := RequireKind(s.Evidence, "items", it.Code, "foto_kondisi_bast",
 		"BAST belum dapat diterbitkan: foto kondisi barang wajib diunggah dulu")
@@ -397,7 +405,7 @@ func (s *CycleService) CreateLoan(actor *util.Claims, in CreateLoanInput) (*mode
 		return nil, err
 	}
 	if it == nil {
-		return nil, ErrValidasi{"barang tidak ditemukan"}
+		return nil, ErrTidakKetemu{"barang tidak ditemukan"}
 	}
 	// Barang yang sedang keluar, belum berlabel, sedang diperbaiki, atau
 	// sudah dihapuskan tidak dapat dipinjam (uji manual Fase B: status
@@ -461,7 +469,7 @@ func (s *CycleService) CheckoutLoan(actor *util.Claims, loanID int64) (*models.L
 		return nil, err
 	}
 	if l == nil {
-		return nil, ErrValidasi{"peminjaman tidak ditemukan"}
+		return nil, ErrTidakKetemu{"peminjaman tidak ditemukan"}
 	}
 	if l.Status != "Disetujui" {
 		return nil, ErrValidasi{"peminjaman belum disetujui — tidak dapat dikeluarkan"}
@@ -544,7 +552,7 @@ func (s *CycleService) ReturnLoan(actor *util.Claims, loanID int64) (*models.Loa
 		return nil, err
 	}
 	if l == nil {
-		return nil, ErrValidasi{"peminjaman tidak ditemukan"}
+		return nil, ErrTidakKetemu{"peminjaman tidak ditemukan"}
 	}
 	if l.Status != "Dipinjam" {
 		return nil, ErrValidasi{"peminjaman tidak dalam status Dipinjam"}

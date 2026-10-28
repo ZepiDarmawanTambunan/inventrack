@@ -64,7 +64,7 @@ func (s *M3Service) PutuskanPengajuan(actor *util.Claims, approvalID int64, setu
 		return nil, err
 	}
 	if a == nil {
-		return nil, ErrValidasi{"pengajuan tidak ditemukan"}
+		return nil, ErrTidakKetemu{"pengajuan tidak ditemukan"}
 	}
 
 	// Gerbang bukti pemusnahan/lelang penghapusan: diperiksa sebelum
@@ -167,7 +167,7 @@ func (s *M3Service) PutuskanPeminjaman(actor *util.Claims, loanID int64, setuju 
 		return nil, err
 	}
 	if l == nil {
-		return nil, ErrValidasi{"peminjaman tidak ditemukan"}
+		return nil, ErrTidakKetemu{"peminjaman tidak ditemukan"}
 	}
 	if l.Status != "Menunggu Persetujuan" {
 		return nil, ErrValidasi{"peminjaman tidak dalam status Menunggu Persetujuan"}
@@ -224,7 +224,7 @@ func (s *M3Service) BuatMutasi(actor *util.Claims, in CreateMutationInput) (*mod
 			return nil, err
 		}
 		if it == nil {
-			return nil, ErrValidasi{fmt.Sprintf("barang id %d tidak ditemukan", id)}
+			return nil, ErrTidakKetemu{fmt.Sprintf("barang id %d tidak ditemukan", id)}
 		}
 		switch it.Status {
 		case "Dihapuskan", "Dipinjam", "Dalam Perbaikan":
@@ -232,6 +232,15 @@ func (s *M3Service) BuatMutasi(actor *util.Claims, in CreateMutationInput) (*mod
 		}
 		if it.LocationCode == in.ToLocationCode {
 			return nil, ErrValidasi{"barang " + it.Code + " sudah berada di lokasi tujuan"}
+		}
+		// Satu barang tidak boleh dijanjikan ke dua batch berjalan
+		// sekaligus (pola yang sama dengan penjaga usulan penghapusan
+		// ganda; dulu dua batch aktif berisi barang yang sama sama-sama
+		// lolos dan berlomba mengeksekusi — temuan probe API).
+		if aktif, err := s.Mutations.BatchAktifUntukItem(id); err != nil {
+			return nil, err
+		} else if aktif != nil {
+			return nil, ErrValidasi{"barang " + it.Code + " sudah termasuk batch mutasi berjalan: " + aktif.MutationNo}
 		}
 		total += nilaiBukuItem(it)
 		rows = append(rows, models.MutationItem{
@@ -320,7 +329,7 @@ func (s *M3Service) EksekusiMutasi(actor *util.Claims, mutationID int64) (*model
 		return nil, err
 	}
 	if m == nil {
-		return nil, ErrValidasi{"batch mutasi tidak ditemukan"}
+		return nil, ErrTidakKetemu{"batch mutasi tidak ditemukan"}
 	}
 	if m.Status == "Dieksekusi" {
 		return nil, ErrValidasi{"batch mutasi ini sudah dieksekusi"}
@@ -425,7 +434,7 @@ func (s *M3Service) UsulkanPenghapusan(actor *util.Claims, in CreateDisposalInpu
 		return nil, err
 	}
 	if it == nil {
-		return nil, ErrValidasi{"barang tidak ditemukan"}
+		return nil, ErrTidakKetemu{"barang tidak ditemukan"}
 	}
 	if it.Status == "Dihapuskan" {
 		return nil, ErrValidasi{"barang ini sudah dihapuskan"}
@@ -529,7 +538,7 @@ func (s *M3Service) BukaTiket(actor *util.Claims, in CreateTicketInput) (*models
 		return nil, err
 	}
 	if it == nil {
-		return nil, ErrValidasi{"barang tidak ditemukan"}
+		return nil, ErrTidakKetemu{"barang tidak ditemukan"}
 	}
 	if it.Status == "Dihapuskan" {
 		return nil, ErrValidasi{"barang sudah dihapuskan — tidak dapat dirawat"}
@@ -597,7 +606,7 @@ func (s *M3Service) TutupTiket(actor *util.Claims, ticketID int64, in CloseTicke
 		return nil, err
 	}
 	if t == nil {
-		return nil, ErrValidasi{"tiket perawatan tidak ditemukan"}
+		return nil, ErrTidakKetemu{"tiket perawatan tidak ditemukan"}
 	}
 	if t.Status == "Selesai" {
 		return nil, ErrValidasi{"tiket ini sudah ditutup"}

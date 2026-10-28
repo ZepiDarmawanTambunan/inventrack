@@ -188,7 +188,10 @@ func (h *Handler) UpdateItem(c *gin.Context) {
 func writeServiceError(c *gin.Context, err error) {
 	var ve service.ErrValidasi
 	var te service.ErrTerlarang
+	var tk service.ErrTidakKetemu
 	switch {
+	case errors.As(err, &tk):
+		util.Fail(c.Writer, http.StatusNotFound, tk.Msg)
 	case errors.As(err, &ve):
 		util.Fail(c.Writer, http.StatusUnprocessableEntity, ve.Msg)
 	case errors.As(err, &te):

@@ -63,7 +63,7 @@ inventrack/
 │   └── migrations/  # berkas migrasi .sql berversi (satu-satunya sumber skema)
 ├── web/         # Next.js + zustand, port 3000
 ├── scripts/
-│   └── e2e.sh   # regresi gabungan M1–M5 + Paket Dinamis + RBAC + Ronde Review (299 cek)
+│   └── e2e.sh   # regresi gabungan M1–M5 + Paket Dinamis + RBAC + Ronde Review + Probe API (343 cek)
 ├── docker-compose.yml
 ├── Makefile     # make migrate | seed | run-api | run-web | test
 ├── PANDUAN.md       # panduan menjalankan (lokal, Docker, HP, backup, migrasi baru)
@@ -159,7 +159,7 @@ go run ./cmd/migrate version  # versi skema saat ini (terakhir: 6)
 
 # Regresi gabungan penuh M1–M5 + Paket Dinamis + RBAC Dinamis
 # (database uji inventrack_test, dikembalikan ke seed murni
-# sesudahnya — 299 pemeriksaan):
+# sesudahnya — 343 pemeriksaan):
 bash scripts/e2e.sh
 ```
 

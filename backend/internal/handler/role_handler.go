@@ -15,6 +15,11 @@ import (
 )
 
 func gagalRole(c *gin.Context, err error) {
+	var tk service.ErrTidakKetemu
+	if errors.As(err, &tk) {
+		util.Fail(c.Writer, http.StatusNotFound, tk.Error())
+		return
+	}
 	var ev service.ErrValidasi
 	if errors.As(err, &ev) {
 		util.Fail(c.Writer, http.StatusUnprocessableEntity, ev.Error())

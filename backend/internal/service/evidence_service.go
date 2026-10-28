@@ -31,6 +31,29 @@ const (
 var photoExts = map[string]bool{".jpg": true, ".jpeg": true, ".png": true, ".webp": true}
 var docExts = map[string]bool{".pdf": true, ".jpg": true, ".jpeg": true, ".png": true}
 
+// Daftar putih rujukan & jenis bukti (temuan probe API menyeluruh):
+// dulu ref_tipe/jenis string bebas apa pun diterima dan tersimpan —
+// baris bukti sampah ("jenis_ngawur", ref "ngawur") mengotori galeri
+// & audit trail. Katalog jenis di bawah adalah gabungan seluruh
+// jenis yang dipakai kode backend, frontend, dan gerbang bukti.
+var refTipeSah = map[string]bool{
+	"items": true, "goods_receipts": true, "mutations": true,
+	"disposals": true, "maintenance": true, "opname": true,
+}
+var jenisBuktiSah = map[string]bool{
+	"dokumen": true, "surat_jalan": true, "invoice_vendor": true,
+	"sertifikat_kalibrasi": true,
+	"foto_penerimaan":      true, "foto_kerusakan": true,
+	"foto_keseluruhan": true, "foto_nameplate": true, "foto_label": true,
+	"foto_master":       true,
+	"foto_kondisi_bast": true, "foto_seri_bast": true,
+	"foto_keluar": true, "foto_masuk": true,
+	"foto_sebelum": true, "foto_sesudah": true,
+	"foto_kondisi_terakhir": true, "foto_pemusnahan": true,
+	"foto_verifikasi_mutasi": true, "foto_lokasi_kosong": true,
+	"foto_temuan_opname": true,
+}
+
 // EvidenceService menyimpan berkas bukti + metadatanya.
 type EvidenceService struct {
 	Evidence  *repository.EvidenceRepo
@@ -46,6 +69,12 @@ func (s *EvidenceService) Upload(actor *util.Claims, refType, refID, kind, asset
 
 	if strings.TrimSpace(kind) == "" || strings.TrimSpace(refID) == "" {
 		return nil, ErrValidasi{"jenis bukti dan ref_id wajib diisi"}
+	}
+	if !refTipeSah[refType] {
+		return nil, ErrValidasi{"ref_tipe bukti tidak dikenal: " + refType}
+	}
+	if !jenisBuktiSah[kind] {
+		return nil, ErrValidasi{"jenis bukti tidak dikenal: " + kind}
 	}
 	// RBAC dinamis: pemegang evidence.upload_opname SAJA (bawaan:
 	// Auditor) hanya boleh mengunggah bukti untuk opname — route

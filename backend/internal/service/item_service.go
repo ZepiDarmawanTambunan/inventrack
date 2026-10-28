@@ -93,6 +93,16 @@ type ErrValidasi struct{ Msg string }
 
 func (e ErrValidasi) Error() string { return e.Msg }
 
+// ErrTidakKetemu: sumber daya yang dirujuk (id/nama/kode pada URL atau
+// body) tidak ada. Dipetakan handler ke 404 agar kontrak status API
+// konsisten — GET /items/999999 sejak awal menjawab 404, tetapi jalur
+// aksi (POST/PUT pada id yang sama) dulu menjawab 422 karena service
+// membungkusnya sebagai ErrValidasi (temuan probe API menyeluruh:
+// belasan endpoint aksi tidak konsisten soal sumber daya hilang).
+type ErrTidakKetemu struct{ Msg string }
+
+func (e ErrTidakKetemu) Error() string { return e.Msg }
+
 // validateEvidence menerapkan GERBANG BUKTI registrasi barang lama:
 // foto keseluruhan selalu wajib; foto nameplate wajib-bersyarat — hanya bila
 // barang memang bernomor seri (keadaan_seri = "ya"). Foto label aset TIDAK
@@ -167,6 +177,18 @@ func (s *ItemService) create(actor *util.Claims, in CreateItemInput, grRef strin
 			return nil, ErrDiLuarCakupan
 		}
 		unitID = *su
+	}
+	// Nomor seri pabrik bersifat unik per barang fisik — dua barang
+	// tidak mungkin berbagi nomor seri yang sama. Dulu duplikat
+	// diterima apa adanya (temuan probe API menyeluruh); penjaga ini
+	// hanya berlaku bila barang memang bernomor seri (keadaan "ya")
+	// dan nomornya terisi.
+	if in.SerialState == "ya" && strings.TrimSpace(in.SerialNumber) != "" {
+		if sama, err := s.Items.FindBySerial(strings.TrimSpace(in.SerialNumber)); err != nil {
+			return nil, err
+		} else if sama != nil {
+			return nil, ErrValidasi{"nomor seri sudah dipakai barang " + sama.Code + ": " + in.SerialNumber}
+		}
 	}
 	maxSuffix, err := s.Items.MaxCodeSuffix(cat.CodePrefix)
 	if err != nil {
@@ -260,6 +282,15 @@ func (s *ItemService) Update(actor *util.Claims, id int64, in UpdateItemInput) (
 	}
 	if loc == nil {
 		return nil, ErrValidasi{"lokasi tidak dikenal: " + in.LocationCode}
+	}
+	// Penjaga duplikat nomor seri juga berlaku saat koreksi: nomor
+	// seri hasil edit tidak boleh menabrak barang LAIN.
+	if in.SerialState == "ya" && strings.TrimSpace(in.SerialNumber) != "" {
+		if sama, err := s.Items.FindBySerial(strings.TrimSpace(in.SerialNumber)); err != nil {
+			return nil, err
+		} else if sama != nil && sama.ID != old.ID {
+			return nil, ErrValidasi{"nomor seri sudah dipakai barang " + sama.Code + ": " + in.SerialNumber}
+		}
 	}
 
 	// Nilai EFEKTIF untuk field opsional: string kosong pada input berarti

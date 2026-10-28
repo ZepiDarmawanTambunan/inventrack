@@ -1641,3 +1641,55 @@ kebutuhan nyata; finalisasi kini terklaim atomik).
 - Batas jujur: VM tanpa browser sungguhan — perbaikan UI dibuktikan
   lewat build + pemeriksaan chunk hasil build (`createObjectURL`
   terbit di bundle) + uji jalur API-nya; bukan klik browser nyata.
+
+## 19. Probe API Menyeluruh — Konsistensi Status, Validasi Rujukan & Anti-Terkunci (2026-10-28)
+
+Ronde ini menguji API secara sistematis per modul di LUAR regresi
+yang ada (±370 skenario probe: alur sah per peran + matriks error
+401/403/404/400/422/413 per endpoint) terhadap instance khusus di
+database uji. Setiap kegagalan direproduksi dulu, ditriase
+(bug / perilaku by-design terdokumentasi / artefak alat uji), dan
+hanya bug terkonfirmasi yang diperbaiki — dikunci permanen di
+`scripts/e2e.sh` seksi **S22** (44 pemeriksaan; total regresi kini
+**343/343**).
+
+### 19.1 Temuan & perbaikan
+
+| Temuan | Perbaikan |
+|---|---|
+| Jalur AKSI pada sumber daya hilang menjawab 422 (checkout/decide/execute/close/mark/register/verify/scan/lapor/peran/pengguna), tak konsisten dengan GET yang 404 | Tipe error baru `service.ErrTidakKetemu` dipetakan 404 di `writeServiceError` & `gagalRole`; 27 titik "tidak ditemukan" di service dikonversi (kalimat validasi yang sekadar mengandung frasa itu TIDAK ikut) |
+| Master: DELETE/PUT id tak ada menjawab sukses palsu 200 ("terhapus", objek gema) | Semua Simpan*/Hapus* master memeriksa eksistensi lebih dulu (finder repo baru: kategori/gedung/lantai/zona/kode gudang); hapus id hilang kini 404 |
+| Master: duplikat nama vendor/unit/gedung diterima; kode gudang duplikat menabrak indeks unik → 500 (pemeriksaan lama lewat daftar lokasi gabungan melewatkan gudang ber-unit kosong) | Pemeriksaan duplikat seragam → 422; kode gudang diperiksa langsung ke tabel `warehouses` (`FindWarehouseByCode`) |
+| Menandai notifikasi tak ada → sukses palsu "Dibaca" | `NotificationRepo.MarkRead` mengembalikan keterdampakan baris; tak ada → 404; handler memakai `writeServiceError` (dulu semua error jadi 500) |
+| Pengguna: `unit_id` yatim (999999) tersimpan; email "bukan-email" diterima | Validasi unit (`unitSah`) & format email (`net/mail`) saat buat/ubah pengguna → 422 |
+| Super Admin AKTIF TERAKHIR dapat dinonaktifkan (termasuk oleh dirinya) / diturunkan perannya → sistem terkunci permanen | Penjaga anti-terkunci di `UbahPengguna` (lanjutan invarian §17): ditolak 422 selama tidak ada Super Admin aktif lain |
+| GR serba nol (diterima 0, ditolak 0) tersimpan sebagai dokumen sah begitu gerbang foto terpenuhi | Ditolak 422 "penerimaan kosong … sama-sama nol" sebelum gerbang bukti |
+| Nomor seri pabrik duplikat diterima untuk dua barang | Penjaga unik di buat/ubah barang (hanya keadaan seri "ya"; mengecualikan diri sendiri & mencakup jalur registrasi GR). Fixture e2e lama yang memakai ulang satu seri untuk banyak barang (mkitem S17, ITEM21 S21) disesuaikan menjadi seri unik per barang |
+| Keputusan persetujuan tanpa field `setuju` tercatat sebagai PENOLAKAN (bool zero-value) di `POST /approvals/:id/decide` & `POST /loans/:id/approve` | `setuju` menjadi `*bool`; tak terkirim → 400 berpesan eksplisit |
+| Satu barang dapat masuk dua batch mutasi berjalan sekaligus (penjaga serupa sudah ada untuk penghapusan) | `MutationRepo.BatchAktifUntukItem` — batch kedua berisi barang yang sama → 422 menyebut nomor batch berjalan |
+| Unggahan bukti menerima `ref_tipe`/`jenis` string bebas apa pun | Daftar putih di `EvidenceService.Upload`: 6 ref_tipe & 21 jenis (gabungan seluruh jenis yang dipakai backend, frontend, dan suite regresi — termasuk `foto_master`) → di luar itu 422 |
+| Body JSON berlabel `text/plain` diproses normal (ShouldBindJSON mengabaikan Content-Type) | Middleware `WajibJSON`: POST/PUT/PATCH ber-body di luar `/evidence` wajib `application/json` → 415 |
+
+### 19.2 Diperiksa dan terbukti BUKAN bug (tidak diubah)
+
+- **Jumlah stok dari master diabaikan** — by design terdokumentasi
+  di `SimpanStok`: qty hanya berubah lewat penerimaan/pemakaian;
+  handler master memang tidak mengikat field `jumlah`.
+- **Tandai/finalisasi opname oleh pemegang izin (bukan pemimpin
+  sesi)** — sesuai desain RBAC dinamis §17 (atribusi berbasis izin,
+  kerja lintas shift); pemimpin tercatat sebagai penanggung jawab.
+- **Parameter `unit_id` pada laporan diabaikan** — bukan bagian
+  kontrak laporan (frontend hanya mengirim `kategori`/`tahun`/
+  `semester`, dan ketiganya tervalidasi); beda dengan daftar barang
+  yang memang berparameter `unit_id` (400 untuk nilai tak numerik).
+- **Pengaturan notifikasi terbaca pemegang menu Notifikasi** —
+  desain route: baca = izin menu, ubah = `notifications.manage`.
+- **Usulan penghapusan ganda** — sudah terjaga (422 saat usulan
+  pertama masih berjalan); sangkaan awal berasal dari urutan uji
+  (usulan pertama sudah Ditolak sehingga usulan baru memang sah).
+- **Body 28 MB** — 413 terverifikasi via curl; "connection reset"
+  yang terlihat dari klien Python adalah artefak klien yang masih
+  menulis saat server menutup koneksi, bukan perilaku server.
+- **Detail pinjaman bersarang** `{peminjaman, foto_keluar,
+  foto_masuk}` dengan `hari_terlambat` terhitung benar — bentuk
+  kontrak yang memang dipakai frontend.

@@ -187,6 +187,23 @@ func (r *MutationRepo) UpdateBilaStatus(m *models.Mutation, statusHarapan string
 	return res.RowsAffected == 1, res.Error
 }
 
+// BatchAktifUntukItem mencari batch mutasi yang MASIH berjalan
+// (Menunggu Persetujuan / Disetujui, belum Dieksekusi/Ditolak) yang
+// memuat barang ini — penjaga agar satu barang tidak dijanjikan ke
+// dua tujuan sekaligus oleh dua batch berbeda.
+func (r *MutationRepo) BatchAktifUntukItem(itemID int64) (*models.Mutation, error) {
+	var m models.Mutation
+	err := r.DB.Model(&models.Mutation{}).
+		Joins("JOIN mutation_items ON mutation_items.mutation_id = mutations.id").
+		Where("mutation_items.item_id = ? AND mutations.status IN ?", itemID,
+			[]string{"Menunggu Persetujuan", "Disetujui"}).
+		First(&m).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	return &m, err
+}
+
 // FindByID mengambil satu batch (tanpa baris barang).
 func (r *MutationRepo) FindByID(id int64) (*models.Mutation, error) {
 	var m models.Mutation

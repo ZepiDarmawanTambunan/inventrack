@@ -144,8 +144,8 @@ Aplikasi web responsif dan menu Scan QR memang dirancang untuk HP.
 
 ## 6. Menjalankan uji regresi gabungan (E2E)
 
-Satu skrip menjalankan 299 pemeriksaan atas seluruh alur M1–M5 +
-Paket Dinamis + RBAC dinamis + Ronde Review (S21) terhadap database
+Satu skrip menjalankan 343 pemeriksaan atas seluruh alur M1–M5 +
+Paket Dinamis + RBAC dinamis + Ronde Review (S21) + Probe API (S22) terhadap database
 **uji** (`inventrack_test`) — database utama tidak disentuh, dan DB
 uji dikembalikan ke seed murni sesudahnya:
 
