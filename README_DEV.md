@@ -106,13 +106,18 @@ docker compose up -d --build
 
 Nilai env Compose dibaca dari `.env` di akar repo lewat interpolasi
 `${VAR:-default}` di `docker-compose.yml` — jangan lagi mengedit nilai
-inline di berkas compose. Urutan start API: migrasi otomatis → seed
-idempoten (flag `-seed`) → server. Langkah lengkap & catatan VPS/HP:
+inline di berkas compose. Urutan start: MySQL sehat (healthcheck) →
+API: migrasi otomatis → seed idempoten (flag `-seed`) → server →
+API sehat (healthcheck `/api/v1/health`) → web. Alamat API untuk
+browser dipasok dari `API_PUBLIC_URL` (`.env`) sebagai argumen build
+`NEXT_PUBLIC_API_URL`; kode web menormalkan akhiran `/api/v1`, jadi
+bentuk origin polos pun diterima. Langkah lengkap & catatan VPS/HP:
 **PANDUAN.md §3–§4**. Status: paket ini SUDAH dijalankan & dibuktikan
-dari kode terbaru lewat Podman di VM pengembangan (daemon Docker
-murni tidak tersedia di sana) — health, login, dashboard kanonik,
-dan perilaku dinamis dari dalam container (PENJELASAN_KODE.md
-§15–§16).
+ulang dari kode terkini (skema v6) lewat Podman di VM pengembangan
+(daemon Docker murni tidak tersedia di sana) — volume kosong →
+migrasi+seed → health, login, dashboard kanonik, matriks peran, web
+200, dan seed idempoten pada `up` kedua (PENJELASAN_KODE.md §21;
+riwayat putaran sebelumnya §15–§16).
 
 ## Akun Contoh (Seed)
 

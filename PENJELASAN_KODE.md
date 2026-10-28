@@ -1851,3 +1851,126 @@ di-restart dengan build baru (API :8080, web :3000, pidfile `.run/`
 diperbarui), DB utama kembali seed murni (16 aset, 6 pengguna,
 6 peran, 0 transaksi, tabel settings tanpa override). Bukti visual:
 screenshot `ukur-after-*` di folder eval yang sama.
+
+## 21. Penyelarasan Docker Compose — Env, Seed & Bukti `up` dari Volume Kosong (2026-10-28)
+
+Permintaan: "seed, atau jika ada env, disesuaikan di docker compose" —
+Compose harus mencerminkan kode terkini (migrasi 000006 RBAC, Paket
+Dinamis/settings, pemetaan env terbaru) sehingga satu perintah
+`docker compose up --build` di mesin bersih menghasilkan aplikasi
+siap pakai.
+
+### 21.1 Audit env: yang benar-benar dibaca kode vs yang dipasok Compose
+
+Sumber kebenaran: `internal/config/config.go` (satu-satunya pembaca
+`os.Getenv` di backend) dan `web/lib/api.ts` (`NEXT_PUBLIC_API_URL`).
+
+| Variabel | Dipakai untuk | Compose sebelum | .env.example sebelum | Status → tindakan |
+|---|---|---|---|---|
+| `PORT` | port dengar backend | `"8080"` inline | ada | pas; tetap 8080 di container, port host diatur `API_PORT` |
+| `DB_DRIVER` | driver database | `mysql` inline | ada | pas |
+| `DB_DSN` | koneksi MySQL | disusun dari `MYSQL_*` | ada | pas |
+| `JWT_SECRET` | tanda tangan JWT | `${JWT_SECRET:-…}` | ada | pas |
+| `JWT_TTL_HOURS` | masa berlaku token | **tidak dipasok** (bawaan kode 12 menutupi) | ada | **HILANG → ditambah** `${JWT_TTL_HOURS:-12}` |
+| `SEED` / flag `-seed` | picu seeder saat boot | command `-seed` | ada (untuk non-Docker) | pas — satu mekanisme saja yang dipakai Compose (flag) |
+| `UPLOAD_DIR` | folder bukti | `/app/uploads` + volume | ada | pas |
+| `CORS_ORIGIN` | origin web yang diizinkan | `${CORS_ORIGIN:-http://localhost:3000}` | ada | pas |
+| `MYSQL_DATABASE/USER/PASSWORD/ROOT_PASSWORD` | layanan mysql + susunan DSN | `${…:-default}` | ada | pas |
+| `NEXT_PUBLIC_API_URL` (build arg web) | alamat API bagi browser | dari var `.env` bernama sama | ada | **diganti sumbernya**: kini dari `API_PUBLIC_URL` (lihat 21.3) |
+| `API_PORT` / `WEB_PORT` / `MYSQL_PORT` | port terbit di host | **tidak ada** (8080/3000/3306 dikunci) | tidak ada | **HILANG → ditambah** sebagai sisi kiri pemetaan port |
+| `restart` | kebijakan hidup layanan | **tidak ada** | — | **ditambah** `unless-stopped` untuk mysql/api/web |
+| healthcheck api | gerbang web menunggu API siap | **tidak ada**; web `depends_on` tanpa syarat | — | **ditambah** healthcheck `wget` ke `/api/v1/health`; web `condition: service_healthy` |
+
+### 21.2 Keputusan seed: tidak ada layanan seed terpisah
+
+Audit `cmd/server/main.go` + `internal/database/seed.go` membuktikan
+mekanisme yang ada sudah tepat untuk alur satu perintah, sehingga
+**tidak ditambah service `seed` sekali jalan** — cukup kabel yang
+sudah ada (Compose menjalankan `./inventrack-api -seed`):
+
+- Urutan boot di kode: migrasi berversi → `database.Seed` (bila flag
+  `-seed`/`SEED=true`) → server. Urutan dijamin kode, bukan skrip.
+- **Idempoten**: `Seed` kembali segera bila `users > 0`; tidak ada
+  jalur menggandakan data pada `up`/restart berikutnya (dibuktikan
+  di 21.4).
+- Isi seed = data contoh kanonik (organisasi, unit, gedung/ruangan,
+  gudang+zona, kategori, vendor, **6 pengguna**, **16 aset**
+  Rp258.950.000 / nilai buku Rp115.343.750, stok habis pakai, log
+  awal) **plus** 6 peran bawaan + matriks izinnya dari
+  `rbac.DefaultMatrix` — hasil migrasi 000006 ter-seed dari seeder,
+  bukan dari berkas migrasi (migrasi hanya membuat tabel).
+- Settings Paket Dinamis (migrasi 000005) **tidak butuh seed**:
+  nilai bawaan hidup di registri kode `SettingsService`; baris tabel
+  baru lahir saat Super Admin mengubah nilai (pola lazy).
+- Peran bawaan juga dijaga `RoleRepo.EnsureDefaults()` di setiap
+  boot (mengisi peran sistem yang hilang tanpa menimpa perubahan
+  Super Admin) — jaring pengaman untuk DB lama pra-000006.
+
+### 21.3 `API_PUBLIC_URL` → argumen build web, dan normalisasi URL
+
+Instruksi: alamat API untuk browser diatur dari `.env` lewat
+`API_PUBLIC_URL` (bawaan `http://localhost:8080/api/v1`) dan menjadi
+argumen build `NEXT_PUBLIC_API_URL` di `Dockerfile.web`. Karena kode
+web selalu menyambung jalur dengan awalan `/api/v1`, nilai berbentuk
+dasar-lengkap itu akan menggandakan segmen (`/api/v1/api/v1/…`).
+Solusinya **normalisasi di satu titik** (`web/lib/api.ts`):
+`API_URL` membuang garis miring ekor dan akhiran `/api/v1` dari
+`NEXT_PUBLIC_API_URL`, sehingga **kedua bentuk diterima** — origin
+polos (`http://localhost:8080`) maupun dasar lengkap
+(`http://localhost:8080/api/v1`, termasuk domain VPS/Tailscale).
+Skenario laptop/Tailscale/VPS kini cukup: ubah `API_PUBLIC_URL` di
+`.env` → `docker compose up -d --build web`.
+
+`docker-compose.yml` juga ditata ulang: healthcheck MySQL tetap
+`mysqladmin ping`; API menunggu `service_healthy` MySQL; web
+menunggu `service_healthy` API; volume bernama `mysql_data` &
+`uploads_data` tetap; **tidak ada nilai sensitif inline** — semua
+lewat `${VAR:-default}` dari `.env`. `.env.example` ditulis ulang
+dua kelompok (Compose vs backend langsung) dengan komentar Bahasa
+Indonesia, tanda **WAJIB DIGANTI** pada `JWT_SECRET`,
+`MYSQL_PASSWORD`, `MYSQL_ROOT_PASSWORD`, dan peringatan mengganti
+kata sandi bawaan akun seed (`inventrack123`) setelah login pertama.
+
+### 21.4 Bukti uji nyata (Podman, volume kosong)
+
+Metode sama seperti §15–§16: daemon Docker tidak bisa di VM;
+dipakai Podman 4.9.3 + podman-compose 1.0.6 pada **salinan sandbox
+di luar repo** (`~/workspace/.tmp/ictest3`, dibersihkan sesudahnya).
+Deviasi khusus sandbox (TIDAK masuk repo): jaringan host, injeksi
+CA egress + argumen proxy untuk build, image dibangun dengan
+isolasi chroot (langkah RUN via crun tersangkut di sandbox VM), dan
+`depends_on` dilonggarkan ke `service_started` dengan gerbang manual
+— alasannya: `podman exec`/healthcheck tidak dapat masuk ke
+namespace container dari sandbox ini (`crun: open /proc/<pid>/ns/mnt:
+Permission denied`), sehingga status health Podman tidak pernah
+"healthy" di VM ini walau server di dalam container terbukti siap
+(perintah healthcheck yang sama, `mysqladmin ping`, dijalankan
+sebagai proses utama container sekali jalan: **"mysqld is alive"**;
+`wget` untuk healthcheck API terverifikasi ada di image runtime).
+Di host Docker normal, healthcheck & `service_healthy` berjalan
+sebagaimana tertulis di Compose.
+
+Langkah & hasil dari volume kosong:
+
+1. `up` → MySQL siap (log "ready for connections").
+2. API: log `skema database versi=6 dirty=false` → `seeder
+   dijalankan` → `InvenTrack API berjalan`; `GET /api/v1/health`
+   **200**.
+3. Login Super Admin (akun seed) **200**; `GET /dashboard` =
+   **16 aset, total perolehan 258950000, nilai buku 115343750**.
+4. `GET /roles` = katalog **50 izin**, **6 peran** dengan hitungan
+   izin persis matriks bawaan: Super Admin 50, Admin Inventaris 43,
+   Pimpinan 20, Admin Unit 38, Auditor 22, Pegawai 8; cakupan &
+   penanda sistem benar.
+5. Web: `GET /login` **200**; bundle JS terverifikasi memuat
+   `http://localhost:8080/api/v1` (dari `API_PUBLIC_URL`) **dan**
+   regex normalisasi `api\/v1$` — jalur efektif = origin + `/api/v1`.
+6. **Idempotensi**: API di-restart + `up` diulang → query langsung
+   ke DB container: items **16**, users **6**, roles **6**,
+   role_permissions **181** (50+43+20+38+22+8), organizations 1,
+   stok 7 — tidak ada penggandaan. `schema_migrations` = versi 6,
+   dirty 0.
+7. `down -v` bersih; salinan sandbox dihapus; stack native VM
+   (MySQL + API :8080 + web :3000) dipulihkan dan diverifikasi
+   (health 200, dashboard kanonik, DB utama tetap seed murni);
+   regresi `scripts/e2e.sh` (DB uji) tetap **343/343**.

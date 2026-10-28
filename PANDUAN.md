@@ -83,36 +83,67 @@ Prasyarat: Docker + Docker Compose terpasang.
 ```bash
 cp .env.example .env
 # EDIT .env: ganti JWT_SECRET (acak & panjang), MYSQL_PASSWORD,
-# MYSQL_ROOT_PASSWORD. Untuk VPS, sesuaikan juga NEXT_PUBLIC_API_URL
+# MYSQL_ROOT_PASSWORD. Untuk VPS, sesuaikan juga API_PUBLIC_URL
 # dan CORS_ORIGIN dengan domain/IP publik (lihat catatan di bawah).
 docker compose up -d --build
 ```
 
-Yang terjadi saat `up`: MySQL menyala → API menunggu MySQL sehat →
-**migrasi berjalan otomatis → seeder idempoten → server** → web menyala.
-Buka **http://localhost:3000**, API di **http://localhost:8080**,
-MySQL di port 3306 (untuk debug; boleh ditutup dari publik).
+Yang terjadi saat `up`: MySQL menyala → API menunggu MySQL **sehat**
+(healthcheck) → **migrasi berjalan otomatis → seeder idempoten →
+server** → web menyala setelah API **sehat** (healthcheck
+`/api/v1/health`). Buka **http://localhost:3000**, API di
+**http://localhost:8080**, MySQL di port 3306 (untuk debug; boleh
+ditutup dari publik). Ketiga port host bisa digeser dari `.env`
+(`WEB_PORT`/`API_PORT`/`MYSQL_PORT`) bila bertabrakan dengan layanan
+lain di mesin Anda.
+
+**Variabel `.env` yang dipakai Compose** (daftar lengkap berkomentar
+ada di `.env.example`):
+
+| Variabel | Guna | Bawaan |
+|---|---|---|
+| `MYSQL_DATABASE` / `MYSQL_USER` | nama DB & pengguna aplikasi | `inventrack_db` / `inventrack` |
+| `MYSQL_PASSWORD` / `MYSQL_ROOT_PASSWORD` | kata sandi MySQL | **wajib diganti** |
+| `JWT_SECRET` | kunci tanda tangan token login | **wajib diganti** (acak & panjang) |
+| `JWT_TTL_HOURS` | masa berlaku token login (jam) | `12` |
+| `API_PUBLIC_URL` | alamat API yang dijangkau **browser**; tertanam ke web saat build | `http://localhost:8080/api/v1` |
+| `CORS_ORIGIN` | origin web yang diizinkan memanggil API | `http://localhost:3000` |
+| `WEB_PORT` / `API_PORT` / `MYSQL_PORT` | port terbit di host | `3000` / `8080` / `3306` |
+
+**Wajib diganti sebelum production:** `JWT_SECRET`,
+`MYSQL_PASSWORD`, `MYSQL_ROOT_PASSWORD` — dan kata sandi bawaan
+semua akun contoh (`inventrack123`, lihat §5) segera setelah login
+pertama.
 
 Data persisten di volume Docker: `mysql_data` (database) dan
 `uploads_data` (berkas bukti unggahan). Menghentikan: `docker compose
 down` (data tetap); `docker compose down -v` menghapus data juga —
 hati-hati.
 
-**Catatan VPS/domain:** `NEXT_PUBLIC_API_URL` dibaca browser pengguna,
+**Catatan VPS/domain:** `API_PUBLIC_URL` dibaca browser pengguna
+(Compose meneruskannya sebagai argumen build `NEXT_PUBLIC_API_URL`),
 jadi nilainya harus alamat API yang bisa dijangkau browser (mis.
-`https://api.domainanda.com`), dan `CORS_ORIGIN` harus origin web
-(mis. `https://domainanda.com`). Karena nilai itu tertanam saat build
-web, ubah `.env` **sebelum** `docker compose up --build` pertama.
+`https://api.domainanda.com/api/v1`), dan `CORS_ORIGIN` harus origin
+web (mis. `https://domainanda.com`). Karena nilai itu tertanam saat
+build web, ubah `.env` **sebelum** `docker compose up --build`
+pertama; mengubahnya kemudian wajib diikuti
+`docker compose up -d --build web`.
 
-> Status pengujian: paket Compose ini **sudah dijalankan dan
-> dibuktikan dari kode terbaru** (termasuk Paket Dinamis, skema v5) —
-> di VM pengembangan lewat Podman + podman-compose (daemon Docker
-> murni tidak dapat berjalan di VM itu; di laptop/VPS Anda Docker
-> Compose biasa yang dipakai, tanpa penyesuaian apa pun). Bukti:
-> MySQL sehat → API bermigrasi + seed → health 200 → login → dashboard
-> kanonik (16 aset, Rp258.950.000) → perubahan pengaturan dari dalam
-> container langsung berlaku. Saat `up` pertama kali, pantau
-> `docker compose logs -f api` untuk memastikan urutan yang sama.
+> Status pengujian: paket Compose ini **dijalankan ulang dan
+> dibuktikan dari kode terkini (skema v6, RBAC dinamis) pada
+> 2026-10-28** — di VM pengembangan lewat Podman + podman-compose
+> (daemon Docker murni tidak dapat berjalan di VM itu; di laptop/VPS
+> Anda Docker Compose biasa yang dipakai, tanpa penyesuaian apa pun).
+> Bukti dari volume kosong: MySQL siap → API bermigrasi ke skema 6
+> (dirty 0) + seed → health 200 → login Super Admin → dashboard
+> kanonik (16 aset, Rp258.950.000, nilai buku Rp115.343.750) →
+> endpoint peran memuat 6 peran + matriks izin persis bawaan → web
+> 200 dengan alamat API tertanam sesuai `API_PUBLIC_URL` → API
+> di-restart & `up` diulang: hitungan data **tetap** (16 aset,
+> 6 pengguna, 6 peran, 181 baris izin) — seed terbukti idempoten.
+> Rincian & batas jujur pengujian sandbox: PENJELASAN_KODE.md §21.
+> Saat `up` pertama kali, pantau `docker compose logs -f api` untuk
+> memastikan urutan yang sama.
 
 ## 4. Mengakses dari HP (satu jaringan / Tailscale)
 
@@ -120,8 +151,9 @@ Aplikasi web responsif dan menu Scan QR memang dirancang untuk HP.
 
 - **Satu jaringan Wi-Fi yang sama:** jalankan stack di laptop, lalu di
   HP buka `http://<IP-LAN-laptop>:3000`. Agar API ikut terjangkau,
-  build web dengan `NEXT_PUBLIC_API_URL=http://<IP-LAN-laptop>:8080`
-  dan set `CORS_ORIGIN=http://<IP-LAN-laptop>:3000` di backend.
+  set `API_PUBLIC_URL=http://<IP-LAN-laptop>:8080/api/v1` dan
+  `CORS_ORIGIN=http://<IP-LAN-laptop>:3000` di `.env`, lalu build
+  ulang web (`docker compose up -d --build web`).
 - **Lewat Tailscale** (pola yang sama seperti proyek-proyek sebelumnya):
   laptop & HP masuk tailnet yang sama; pakai IP Tailscale laptop
   menggantikan IP LAN pada langkah di atas. Kamera untuk Scan QR

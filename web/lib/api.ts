@@ -1,8 +1,15 @@
 // Klien API InvenTrack — satu pintu untuk semua panggilan ke backend Go.
 // Token JWT diambil dari store auth (zustand); setiap respons mengikuti
 // format seragam backend: sukses {"data": ...}, gagal {"error": "..."}.
-export const API_URL =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080";
+// NEXT_PUBLIC_API_URL boleh berbentuk origin ("http://localhost:8080")
+// atau alamat dasar lengkap ("http://localhost:8080/api/v1", bentuk yang
+// ditulis di .env sebagai API_PUBLIC_URL) — keduanya dinormalkan ke
+// origin, karena semua jalur di bawah selalu diawali "/api/v1".
+export const API_URL = (
+  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080"
+)
+  .replace(/\/+$/, "")
+  .replace(/\/api\/v1$/, "");
 
 export interface User {
   id: number;
