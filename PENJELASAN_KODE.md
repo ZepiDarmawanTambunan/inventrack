@@ -2868,3 +2868,115 @@ dan halaman ganti sandi Master (§22.12, `cae7c26`).
 - Satu catatan screening ("ValidasiPanjangAngka") tidak ditemukan
   padanannya di kode dan tidak terproduksi pada probe — tidak
   ditindaklanjuti tanpa bukti.
+
+## 24. Tindak Lanjut Ronde Review — Temuan Screening Statis yang Terkonfirmasi & Terbantahkan (2026-10-30)
+
+Sesudah §23 ter-commit dan ter-push (`1035ff7`), laporan screening statis
+mendalam atas kode SaaS tiba dengan daftar temuan bernomor sendiri.
+Sesuai kaidah ronde ini — *reproduksi dulu, jangan menebak* — setiap
+temuan diuji terhadap server uji yang terisolasi. Hasilnya beragam:
+sebagian terkonfirmasi dan diperbaiki di bab ini, sebagian
+**terbantahkan oleh reproduksi**, dan dua di antaranya (A2/A4 versi
+screening) ternyata adalah bug yang sama dengan §23 butir 3–4.
+Satu pelajaran proses: port uji sempat dipakai bersama sesi lain
+di mesin yang sama, sehingga sebagian hasil probe awal mengukur
+server asing (format order_id berbeda menjadi petunjuknya) —
+seluruh pengukuran diulang di port tersendiri sebelum disimpulkan.
+
+### 24.1 Terkonfirmasi & diperbaiki (dikunci S30 + uji unit)
+
+1. **State OAuth Google tidak terikat browser (login CSRF).**
+   State hanya bertanda tangan HMAC; nonce di dalamnya tidak
+   pernah disimpan/dibandingkan, sehingga state dari endpoint
+   publik dapat dipakai menyelesaikan login di browser korban.
+   Perbaikan: `BuatState` kini mengembalikan nonce mentah;
+   `GoogleStart` menanamnya sebagai cookie HttpOnly `it_gstate`
+   (Path `/api/v1/auth/google`, SameSite=Lax, 10 menit);
+   `VerifikasiState(state, nonceCookie)` membandingkan nonce
+   secara konstan-waktu dan callback menghapus cookie-nya.
+   Callback ber-state sah TANPA cookie kini `google_state`.
+2. **Transisi status webhook non-lunas tanpa penjaga.** Notifikasi
+   `pending` yang tiba terlambat (pengiriman ulang Midtrans)
+   menghidupkan lagi pembayaran `kedaluwarsa` → `menunggu`.
+   Perbaikan: transisi non-lunas hanya sah dari status `menunggu`;
+   `lunas` sesudahnya tetap menang (uang masuk selalu diproses).
+3. **`gross_amount` non-numerik melewati pemeriksaan jumlah.**
+   `"abc"`/kosong membuat ParseFloat gagal dan pemeriksaan
+   dilewati — settlement bertanda tangan sah atas string itu
+   melunasi pembayaran & menerbitkan langganan pada reproduksi.
+   Perbaikan: gross_amount yang tidak ter-parse kini DITOLAK
+   (`ErrTandaTangan` → 403); notifikasi Midtrans yang sah selalu
+   membawa angka.
+4. **SubscriptionGuard fail-open untuk perusahaan yang hilang.**
+   Bila baris `companies` terhapus (skema memang tanpa FK ke
+   companies), pemeriksaan langganan membalas status kosong dan
+   guard meloloskan semua endpoint data (reproduksi: GET /items
+   200). Perbaikan terarah: `cekLangganan` kini memetakan
+   perusahaan-tak-ditemukan ke `kedaluwarsa` (terkunci 402).
+   Fail-open untuk *galat DB sesaat* dipertahankan sebagai desain
+   (mengunci semua tenant saat DB tersendat sesaat lebih buruk)
+   dan dicatat sadar di §24.3.
+5. **Validasi paket kurang.** Nama >128 karakter → 500 mentah
+   "Data too long" (log server membuktikannya); durasi 12000
+   bulan → 201. Perbaikan: nama ≤128 karakter dan durasi ≤120
+   bulan (selaras batas perpanjangan manual) → 422, di BuatPaket
+   maupun UbahPaket.
+6. **Masking rahasia ≤4 karakter membocorkan nilai utuh.** Ekor
+   pada GET /master/pengaturan menampilkan seluruh kunci pendek
+   (reproduksi: kunci `ab12` tampil sebagai ekornya sendiri).
+   Perbaikan: nilai ≤4 karakter tampil tersamar penuh (`…••••`).
+7. **Wildcard LIKE di pencarian Master.** `ListAkunTenant` &
+   `ListSemua` (tiket) menyusun pola tanpa pelolosan —
+   reproduksi `q=%` memanen seluruh 18 akun. Perbaikan: pelolosan
+   `\%`/`\_`/`\\` yang sama seperti pencarian barang.
+8. **Identitas Google tertaut tidak diverifikasi.** Akun yang
+   sudah tertaut `google_sub` A dapat masuk lewat akun Google B
+   ber-email sama (sub diabaikan). Perbaikan: sub berbeda →
+   `google_gagal`; dikunci uji unit `TestGoogleSubBerbedaDitolak`.
+9. **Konsistensi kecil:** email pendaftaran kini dinormalisasi
+   huruf kecil (selaras jalur Google; respons register
+   membuktikannya) dan pesan 401 token menjadi generik
+   ("token tidak valid atau sudah kedaluwarsa") tanpa rincian
+   galat parse JWT.
+
+Penguncian: seksi **S30** (22 pemeriksaan: paket 422, masking,
+transisi expire→pending→settlement, gross `abc` 403, perusahaan
+hilang 402, wildcard total 0, normalisasi email, 401 generik) +
+2 pemeriksaan baru di **S26** (cookie ditanam; callback tanpa
+cookie → google_state) + uji unit Google yang diperluas.
+
+### 24.2 Terbantahkan oleh reproduksi (tidak diubah)
+
+- **Isi tiket 100.000 karakter → diduga 500.** Reproduksi
+  membalas **422** — validasi panjang tiket memang sudah ada;
+  kecurigaan gugur.
+- **Klaim bocor SQL/serialisasi rahasia di handler SaaS** —
+  sejalan dengan §23: tidak ditemukan; `writeServiceError`
+  generik dan field rahasia `json:"-"` bekerja sebagaimana
+  dirancang.
+
+### 24.3 Dicatat, tidak diubah (dengan alasan)
+
+- **Filter status tak dikenal & paginasi tak sah di endpoint
+  Master** menghasilkan daftar kosong/default — perilaku yang
+  sama dengan banyak endpoint lama; bukan kebocoran/kerusakan.
+- **Ganti sandi Master tidak mencabut sesi JWT lain** — desain
+  terdokumentasi (§22.12); pencabutan sesi butuh versi token —
+  keputusan fitur, bukan perbaikan diam-diam.
+- **Checkout paralel membuat beberapa pembayaran `menunggu`** —
+  perilaku standar gerbang pembayaran; yang dibayar yang
+  berlaku, sisanya kedaluwarsa sendiri.
+- **Master dapat masuk lewat Google** — tidak pernah ada
+  kebijakan Master-khusus-sandi; Master adalah akun Zepi sendiri
+  dan Fase 4 merancang klaim `IsMaster` memang lolos jalur ini.
+- **Catch senyap kondisional di beberapa halaman baru**
+  (langganan/akun/TombolGoogle) — degradasi tampilan saat API
+  gagal, bukan kehilangan data; penanganannya menyentuh pola
+  §18.3 yang masih menunggu keputusan Zepi.
+
+### 24.4 Angka akhir tindak lanjut
+
+Regresi gabungan dari bersih: **679/679** (naik dari 648:
++22 S30, +2 S26, sisanya penyesuaian S26), `go vet` bersih, uji
+unit Go lulus termasuk dua tes Google baru/diperluas. Stack
+utama dibangun ulang dari biner hasil perbaikan ini.

@@ -23,17 +23,29 @@ func (h *Handler) alihGoogle(c *gin.Context, tujuan string) {
 	c.Redirect(http.StatusFound, h.Google.Cfg.WebOrigin()+tujuan)
 }
 
+// NamaCookieStateGoogle adalah cookie pengikat alur OAuth: nonce
+// state ditanam di browser yang MEMULAI alur (GoogleStart) dan
+// wajib ditunjukkan kembali oleh callback di browser yang sama.
+const NamaCookieStateGoogle = "it_gstate"
+
 // GoogleStart: GET /api/v1/auth/google/start — awal alur OAuth.
 func (h *Handler) GoogleStart(c *gin.Context) {
 	if _, _, ok := h.Google.Terkonfigurasi(); !ok {
 		h.alihGoogle(c, "/login?error=google_belum_diatur")
 		return
 	}
-	urlTujuan, err := h.Google.URLMulai()
+	urlTujuan, nonce, err := h.Google.URLMulai()
 	if err != nil {
 		h.alihGoogle(c, "/login?error=google_belum_diatur")
 		return
 	}
+	// Tanam nonce sebagai cookie HttpOnly (10 menit, sejajar umur
+	// state). SameSite=Lax: cookie ikut terkirim pada navigasi
+	// GET tingkat-atas kembali dari Google, tetapi tidak pada
+	// permintaan lintas-situs yang disisipkan halaman lain.
+	c.SetSameSite(http.SameSiteLaxMode)
+	c.SetCookie(NamaCookieStateGoogle, nonce, 600, "/api/v1/auth/google",
+		"", false, true)
 	c.Redirect(http.StatusFound, urlTujuan)
 }
 
@@ -45,7 +57,12 @@ func (h *Handler) GoogleCallback(c *gin.Context) {
 		h.alihGoogle(c, "/login?error="+service.GoogleErrGagal)
 		return
 	}
-	if err := h.Google.VerifikasiState(c.Query("state")); err != nil {
+	nonceCookie, _ := c.Cookie(NamaCookieStateGoogle)
+	// Cookie pengikat sekali pakai: hapus apa pun hasilnya.
+	c.SetSameSite(http.SameSiteLaxMode)
+	c.SetCookie(NamaCookieStateGoogle, "", -1, "/api/v1/auth/google",
+		"", false, true)
+	if err := h.Google.VerifikasiState(c.Query("state"), nonceCookie); err != nil {
 		h.alihGoogle(c, "/login?error=google_state")
 		return
 	}

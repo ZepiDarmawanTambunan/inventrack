@@ -8,6 +8,7 @@ package repository
 
 import (
 	"errors"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -111,7 +112,8 @@ func (r *TicketRepo) ListSemua(f TiketFilter, limit, offset int) ([]models.Ticke
 			db = db.Where("tickets.prioritas = ?", f.Prioritas)
 		}
 		if f.Q != "" {
-			suka := "%" + f.Q + "%"
+			aman := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(f.Q)
+			suka := "%" + aman + "%"
 			db = db.Where("(tickets.judul LIKE ? OR companies.nama LIKE ?)", suka, suka)
 		}
 		return db

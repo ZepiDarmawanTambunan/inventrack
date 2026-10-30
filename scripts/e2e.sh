@@ -1706,10 +1706,21 @@ section "S26 — SaaS Fase 4: Login dengan Google (alur HTTP)"
 # butuh Client ID asli + redirect terdaftar di Google Cloud
 # Console. Kredensial dummy dibersihkan lagi di akhir seksi.
 MASTER_T="$(login master@inventrack.local)"
-LOC_S26=""; CODE_S26=""
-alihkan_cek() { # path -> mengisi LOC_S26 & CODE_S26 (tanpa mengikuti 302)
+LOC_S26=""; CODE_S26=""; COOKIE_S26=""
+alihkan_cek() { # path -> mengisi LOC_S26, CODE_S26 & COOKIE_S26 (tanpa mengikuti 302)
   local out
   out="$(curl -s -D - -o /dev/null -w '\n%{http_code}' "$API$1")"
+  CODE_S26="$(printf '%s' "$out" | tail -n 1)"
+  LOC_S26="$(printf '%s' "$out" | tr -d '\r' | awk 'tolower($1)=="location:" {print $2}')"
+  COOKIE_S26="$(printf '%s' "$out" | tr -d '\r' | sed -n 's/^[Ss]et-[Cc]ookie: it_gstate=\([^;]*\).*/\1/p' | tail -n 1)"
+  # Respons callback mengirim cookie PENGHAPUS (nilai kosong) —
+  # jangan timpa tangkapan dari start dengan kekosongan itu.
+  [ -n "$COOKIE_S26" ] || COOKIE_S26="${COOKIE_S26_SIMPAN:-}"
+  COOKIE_S26_SIMPAN="$COOKIE_S26"
+}
+alihkan_cek_bercookie() { # path -> callback DENGAN cookie pengikat dari start
+  local out
+  out="$(curl -s -D - -o /dev/null -w '\n%{http_code}' -H "Cookie: it_gstate=$COOKIE_S26" "$API$1")"
   CODE_S26="$(printf '%s' "$out" | tail -n 1)"
   LOC_S26="$(printf '%s' "$out" | tr -d '\r' | awk 'tolower($1)=="location:" {print $2}')"
 }
@@ -1744,12 +1755,16 @@ check_contains "S26 URL Google memuat scope openid email profile" "$LOC_S26" "sc
 check_contains "S26 URL Google memuat prompt pilih akun" "$LOC_S26" "prompt=select_account"
 STATE26="$(printf '%s' "$LOC_S26" | sed -n 's/.*[?&]state=\([^&]*\).*/\1/p')"
 [ -n "$STATE26" ] && ok "S26 URL Google memuat state bertanda tangan" || fail "S26 URL Google memuat state bertanda tangan"
+[ -n "$COOKIE_S26" ] && ok "S26 start menanam cookie pengikat state (it_gstate)" || fail "S26 start menanam cookie pengikat state (it_gstate)"
 
 alihkan_cek '/auth/google/callback?code=palsu&state=rusak.total'
 check_eq "S26 callback state rusak → 302 (bukan 500)" "302" "$CODE_S26"
 check_eq "S26 callback state rusak → /login?error=google_state" \
   "http://localhost:3000/login?error=google_state" "$LOC_S26"
 alihkan_cek "/auth/google/callback?code=kode-palsu-s26&state=$STATE26"
+check_eq "S26 callback state SAH tanpa cookie pengikat → google_state (anti login-CSRF)" \
+  "http://localhost:3000/login?error=google_state" "$LOC_S26"
+alihkan_cek_bercookie "/auth/google/callback?code=kode-palsu-s26&state=$STATE26"
 check_eq "S26 callback code palsu → 302 (bukan 500)" "302" "$CODE_S26"
 check_eq "S26 callback code palsu → /login?error=google_gagal" \
   "http://localhost:3000/login?error=google_gagal" "$LOC_S26"
@@ -2051,6 +2066,110 @@ check_eq "S29 perpanjang paralel 4x: menumpuk tepat 4 bulan" "4" "$(sql29 "SELEC
 
 req PUT /master/pengaturan "$MASTER_T" '{"midtrans_server_key":"","midtrans_client_key":"","midtrans_mode":"sandbox"}'
 check_eq "S29 kunci dummy dibersihkan → 200" "200" "$CODE"
+
+# =============================================================================
+section "S30 — Ronde Review Lanjutan (2026-10-30): state Google terikat cookie, transisi webhook, gerbang perusahaan hilang, validasi paket, masking & wildcard Master"
+# =============================================================================
+# Mengunci temuan tindak lanjut screening statis di hari yang sama:
+#  (1) state OAuth Google kini TERIKAT cookie browser yang memulai
+#      (nonce di cookie it_gstate) — callback tanpa/dengan cookie
+#      yang salah → google_state (anti login-CSRF); sub Google yang
+#      berbeda dari tautan tersimpan → ditolak (uji unit Go).
+#  (2) transisi webhook non-lunas hanya sah dari "menunggu":
+#      notifikasi pending terlambat tidak menghidupkan pembayaran
+#      kedaluwarsa; settlement sesudahnya tetap menang.
+#  (3) gross_amount non-numerik DITOLAK 403 (dulu melewati
+#      pemeriksaan jumlah dan melunasi pembayaran).
+#  (4) perusahaan yang barisnya hilang kini TERKUNCI 402 (dulu
+#      fail-open 200 ke semua endpoint data).
+#  (5) paket: nama >128 karakter & durasi >120 bulan → 422
+#      (dulu 500 "data too long" & 201 untuk durasi 12000 bulan).
+#  (6) masking rahasia ≤4 karakter tidak lagi membocorkan nilai
+#      utuh lewat kolom ekor.
+#  (7) wildcard LIKE (% dan _) dilolapkan di pencarian Master
+#      (akun & tiket) — q="%" tidak lagi memanen semua baris.
+#  (8) email pendaftaran dinormalisasi huruf kecil (konsisten
+#      dengan jalur Google); pesan 401 token kini generik tanpa
+#      rincian galat parse JWT.
+sql30() { "$MYSQL_BIN" -h127.0.0.1 -uinventrack -pinventrack inventrack_test -N -e "$1" 2>/dev/null; }
+MASTER_T="$(login master@inventrack.local)"
+SA30="$(login superadmin@inventrack.local)"
+
+# --- (5) validasi paket ---
+NAMA129="$(printf 'P%.0s' $(seq 1 129))"
+req POST /master/paket "$MASTER_T" "{\"nama\":\"$NAMA129\",\"durasi_bulan\":1,\"harga\":1000}"
+check_eq "S30 paket nama 129 karakter → 422 (bukan 500)" "422" "$CODE"
+req POST /master/paket "$MASTER_T" '{"nama":"Paket S30 Sah","durasi_bulan":12000,"harga":1000}'
+check_eq "S30 paket durasi 12000 bulan → 422 (bukan 201)" "422" "$CODE"
+req POST /master/paket "$MASTER_T" '{"nama":"Paket S30 Sah","durasi_bulan":1,"harga":1000}'
+check_eq "S30 paket sah → 201" "201" "$CODE"
+PAKET30="$(jqget '.data.id')"
+req PUT "/master/paket/$PAKET30" "$MASTER_T" "{\"nama\":\"$NAMA129\"}"
+check_eq "S30 ubah paket nama 129 karakter → 422" "422" "$CODE"
+req PUT "/master/paket/$PAKET30" "$MASTER_T" '{"aktif":false}'
+check_eq "S30 paket S30 dinonaktifkan → 200" "200" "$CODE"
+
+# --- (6) masking rahasia pendek + kunci dummy untuk webhook ---
+req PUT /master/pengaturan "$MASTER_T" '{"midtrans_server_key":"ab12"}'
+check_eq "S30 pasang kunci 4 karakter → 200" "200" "$CODE"
+req GET /master/pengaturan "$MASTER_T"
+check_eq "S30 kunci pendek tetap ditandai diatur" "true" "$(jqget '.data.midtrans_server_key.diatur')"
+check_not_contains "S30 ekor TIDAK membocorkan kunci 4 karakter utuh" "$BODY" "ab12"
+SK30="SB-Mid-server-S30-0123456789abcdef"
+req PUT /master/pengaturan "$MASTER_T" "{\"midtrans_server_key\":\"$SK30\",\"midtrans_client_key\":\"SB-Mid-client-S30-0123456789abcdef\",\"midtrans_mode\":\"sandbox\"}"
+check_eq "S30 kunci dummy webhook dipasang → 200" "200" "$CODE"
+
+# --- (2)+(3) webhook: transisi status & gross_amount ---
+req GET /billing/paket "$SA30"
+PLAN30="$(jqget '.data[0].id')"
+HARGA30="$(jqget '.data[0].harga')"
+wh30() { # order gross status -> kode HTTP (signature dihitung atas string persis)
+  local sig
+  sig="$(python3 -c "import hashlib,sys; print(hashlib.sha512(('$1'+'200'+'$2'+'$SK30').encode()).hexdigest())")"
+  curl -s -o /dev/null -w '%{http_code}' -X POST "$API/webhooks/midtrans" -H 'Content-Type: application/json' \
+    -d "{\"order_id\":\"$1\",\"status_code\":\"200\",\"gross_amount\":\"$2\",\"transaction_status\":\"$3\",\"signature_key\":\"$sig\",\"payment_type\":\"bank_transfer\"}"
+}
+sql30 "INSERT INTO payments (company_id, plan_id, order_id, jumlah, status) VALUES (1, $PLAN30, 'SUB-S30-A3', $HARGA30, 'menunggu')"
+check_eq "S30 webhook expire → 200" "200" "$(wh30 SUB-S30-A3 "${HARGA30}.00" expire)"
+check_eq "S30 status sesudah expire = kedaluwarsa" "kedaluwarsa" "$(sql30 "SELECT status FROM payments WHERE order_id='SUB-S30-A3'")"
+check_eq "S30 webhook pending terlambat → 200 (diabaikan)" "200" "$(wh30 SUB-S30-A3 "${HARGA30}.00" pending)"
+check_eq "S30 status TETAP kedaluwarsa sesudah pending terlambat" "kedaluwarsa" "$(sql30 "SELECT status FROM payments WHERE order_id='SUB-S30-A3'")"
+SUBS30_0="$(sql30 "SELECT COUNT(*) FROM subscriptions WHERE company_id=1")"
+check_eq "S30 settlement sah sesudah kedaluwarsa → 200" "200" "$(wh30 SUB-S30-A3 "${HARGA30}.00" settlement)"
+check_eq "S30 status menjadi lunas" "lunas" "$(sql30 "SELECT status FROM payments WHERE order_id='SUB-S30-A3'")"
+check_eq "S30 settlement menerbitkan tepat 1 langganan" "$((SUBS30_0+1))" "$(sql30 "SELECT COUNT(*) FROM subscriptions WHERE company_id=1")"
+
+sql30 "INSERT INTO payments (company_id, plan_id, order_id, jumlah, status) VALUES (1, $PLAN30, 'SUB-S30-B4', $HARGA30, 'menunggu')"
+check_eq "S30 settlement gross_amount 'abc' → 403" "403" "$(wh30 SUB-S30-B4 "abc" settlement)"
+check_eq "S30 pembayaran gross 'abc' tetap menunggu" "menunggu" "$(sql30 "SELECT status FROM payments WHERE order_id='SUB-S30-B4'")"
+check_eq "S30 tidak ada langganan dari gross 'abc'" "$((SUBS30_0+1))" "$(sql30 "SELECT COUNT(*) FROM subscriptions WHERE company_id=1")"
+
+# --- (4) perusahaan hilang -> gerbang mengunci 402 ---
+req POST /auth/register "" '{"nama_perusahaan":"PT Uji S30 Hilang","nama":"Owner S30","email":"hilang30@uji.local","kata_sandi":"sandi-kuat-123"}'
+check_eq "S30 register tenant uji gerbang → 201" "201" "$CODE"
+TOK30="$(jqget '.data.token // empty')"
+CID30="$(sql30 "SELECT company_id FROM users WHERE email='hilang30@uji.local'")"
+sql30 "DELETE FROM companies WHERE id=$CID30"
+req GET /items "$TOK30"
+check_eq "S30 perusahaan hilang → GET /items 402 (bukan 200)" "402" "$CODE"
+
+# --- (7) wildcard pencarian Master ---
+req GET "/master/akun?q=%25" "$MASTER_T"
+check_eq "S30 cari akun q='%' → total 0 (wildcard dilolapkan)" "0" "$(jqget '.data.total')"
+req GET "/master/akun?q=superadmin" "$MASTER_T"
+[ "$(jqget '.data.total')" -ge 1 ] && ok "S30 cari akun kata biasa tetap menemukan hasil" || fail "S30 cari akun kata biasa tetap menemukan hasil"
+
+# --- (8) normalisasi email & pesan 401 generik ---
+req POST /auth/register "" '{"nama_perusahaan":"PT Uji S30 Kapital","nama":"Owner Kapital","email":"Kapital30@Uji.local","kata_sandi":"sandi-kuat-123"}'
+check_eq "S30 register email kapital → 201" "201" "$CODE"
+check_eq "S30 email tersimpan ternormalisasi huruf kecil" "kapital30@uji.local" "$(jqget '.data.user.email')"
+req GET /auth/me "token.rusak.total"
+check_eq "S30 token rusak → 401" "401" "$CODE"
+check_contains "S30 pesan 401 generik" "$BODY" "token tidak valid atau sudah kedaluwarsa"
+check_not_contains "S30 pesan 401 TANPA rincian parse JWT" "$BODY" "tanda tangan"
+
+req PUT /master/pengaturan "$MASTER_T" '{"hapus_midtrans_server_key":true,"hapus_midtrans_client_key":true}'
+check_eq "S30 kunci dummy dibersihkan → 200" "200" "$CODE"
 
 # =============================================================================
 echo

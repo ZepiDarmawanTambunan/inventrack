@@ -620,6 +620,16 @@ func (s *PlatformAdminService) BuatPaket(in PaketInput) (*models.Plan, error) {
 	if in.Harga < 0 {
 		return nil, ErrValidasi{"harga paket tidak boleh negatif"}
 	}
+	// Batas kolom & kewajaran (ronde review lanjutan): nama muat di
+	// VARCHAR(128) dan durasi maksimal 120 bulan (sama dengan batas
+	// perpanjangan manual) — pelanggaran adalah 422, BUKAN 500 dari
+	// galat DB "data too long" atau langganan ribuan tahun.
+	if len([]rune(strings.TrimSpace(in.Nama))) > 128 {
+		return nil, ErrValidasi{"nama paket maksimal 128 karakter"}
+	}
+	if in.DurasiBulan > 120 {
+		return nil, ErrValidasi{"durasi paket maksimal 120 bulan"}
+	}
 	p := &models.Plan{
 		Nama: strings.TrimSpace(in.Nama), DurasiBulan: in.DurasiBulan,
 		Harga: in.Harga, Keterangan: strings.TrimSpace(in.Keterangan),
@@ -660,11 +670,17 @@ func (s *PlatformAdminService) UbahPaket(id int64, in PaketUbahInput) (*models.P
 		if strings.TrimSpace(*in.Nama) == "" {
 			return nil, ErrValidasi{"nama paket wajib diisi"}
 		}
+		if len([]rune(strings.TrimSpace(*in.Nama))) > 128 {
+			return nil, ErrValidasi{"nama paket maksimal 128 karakter"}
+		}
 		kolom["nama"] = strings.TrimSpace(*in.Nama)
 	}
 	if in.DurasiBulan != nil {
 		if *in.DurasiBulan <= 0 {
 			return nil, ErrValidasi{"durasi paket harus lebih dari 0 bulan"}
+		}
+		if *in.DurasiBulan > 120 {
+			return nil, ErrValidasi{"durasi paket maksimal 120 bulan"}
 		}
 		kolom["durasi_bulan"] = *in.DurasiBulan
 	}

@@ -8,6 +8,7 @@ package repository
 
 import (
 	"errors"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -160,7 +161,10 @@ func (r *SaasRepo) ListAkunTenant(f AkunTenantFilter) ([]AkunTenantBaris, int, e
 	q := r.DB.Table("users").
 		Joins("JOIN companies ON companies.id = users.company_id")
 	if f.Q != "" {
-		suka := "%" + f.Q + "%"
+		// Wildcard LIKE dilolapkan — pola yang sama seperti
+		// pencarian barang (kalau tidak, q="%" memanen semua akun).
+		aman := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(f.Q)
+		suka := "%" + aman + "%"
 		q = q.Where("users.name LIKE ? OR users.email LIKE ? OR companies.nama LIKE ?", suka, suka, suka)
 	}
 	if f.CompanyID != 0 {

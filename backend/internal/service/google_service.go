@@ -104,29 +104,37 @@ type stateGoogle struct {
 
 // BuatState membuat state OAuth: muatan JSON (mode, nonce acak,
 // kedaluwarsa 10 menit) + tanda tangan HMAC-SHA256 memakai rahasia
-// JWT server, dikodekan base64url "muatan.tanda-tangan".
-func (g *GoogleService) BuatState() (string, error) {
+// JWT server, dikodekan base64url "muatan.tanda-tangan". Nilai
+// kedua adalah NONCE mentahnya: handler menanamnya sebagai cookie
+// HttpOnly di browser yang memulai alur, dan callback wajib
+// menunjukkan cookie yang sama — tanpa ikatan ini, state dari satu
+// browser dapat dipakai menyelesaikan login di browser lain
+// (login CSRF; temuan ronde review lanjutan).
+func (g *GoogleService) BuatState() (string, string, error) {
 	nonce := make([]byte, 16)
 	if _, err := rand.Read(nonce); err != nil {
-		return "", err
+		return "", "", err
 	}
+	nonceHex := hex.EncodeToString(nonce)
 	muatan, err := json.Marshal(stateGoogle{
-		Mode: "login", Nonce: hex.EncodeToString(nonce),
+		Mode: "login", Nonce: nonceHex,
 		Exp: time.Now().Add(10 * time.Minute).Unix(),
 	})
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	mac := hmac.New(sha256.New, []byte(g.Cfg.JWTSecret))
 	mac.Write(muatan)
 	return base64.RawURLEncoding.EncodeToString(muatan) + "." +
-		base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), nil
+		base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), nonceHex, nil
 }
 
-// VerifikasiState memeriksa tanda tangan, mode, dan kedaluwarsa
-// state dari callback. Semua kegagalan dilaporkan sebagai galat
-// generik (perincian tidak dibocorkan ke browser).
-func (g *GoogleService) VerifikasiState(s string) error {
+// VerifikasiState memeriksa tanda tangan, mode, kedaluwarsa, DAN
+// ikatan browser: nonce di dalam state harus sama dengan nonce
+// cookie yang ditanam GoogleStart di browser yang memulai alur.
+// Semua kegagalan dilaporkan sebagai galat generik (perincian
+// tidak dibocorkan ke browser).
+func (g *GoogleService) VerifikasiState(s, nonceCookie string) error {
 	bagian := strings.Split(s, ".")
 	if len(bagian) != 2 {
 		return errors.New("state tidak berbentuk sah")
@@ -154,18 +162,23 @@ func (g *GoogleService) VerifikasiState(s string) error {
 	if time.Now().Unix() > st.Exp {
 		return errors.New("state kedaluwarsa")
 	}
+	if nonceCookie == "" || !hmac.Equal([]byte(st.Nonce), []byte(nonceCookie)) {
+		return errors.New("state tidak terikat ke browser yang memulai")
+	}
 	return nil
 }
 
 // URLMulai menyusun URL otorisasi Google untuk /auth/google/start.
-func (g *GoogleService) URLMulai() (string, error) {
+// Nilai kedua adalah nonce state — handler menanamnya sebagai
+// cookie pengikat browser (lihat BuatState).
+func (g *GoogleService) URLMulai() (string, string, error) {
 	clientID, _, ok := g.Terkonfigurasi()
 	if !ok {
-		return "", errors.New("login Google belum dikonfigurasi")
+		return "", "", errors.New("login Google belum dikonfigurasi")
 	}
-	state, err := g.BuatState()
+	state, nonce, err := g.BuatState()
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	q := url.Values{
 		"client_id":     {clientID},
@@ -175,7 +188,7 @@ func (g *GoogleService) URLMulai() (string, error) {
 		"state":         {state},
 		"prompt":        {"select_account"},
 	}
-	return "https://accounts.google.com/o/oauth2/v2/auth?" + q.Encode(), nil
+	return "https://accounts.google.com/o/oauth2/v2/auth?" + q.Encode(), nonce, nil
 }
 
 // Selesaikan menukar code callback menjadi profil (lewat jahitan
@@ -224,6 +237,13 @@ func (g *GoogleService) SelesaikanProfil(profil *ProfilGoogle) (*models.User, st
 	} else {
 		if !user.Active {
 			return nil, "", GoogleErrNonaktif
+		}
+		// Akun yang SUDAH tertaut ke satu identitas Google tidak
+		// boleh diambil alih identitas Google lain yang kebetulan
+		// memakai email sama (sub berbeda = akun Google berbeda):
+		// tolak, jangan diam-diam mengabaikan sub yang tersimpan.
+		if user.GoogleSub != "" && user.GoogleSub != profil.Sub {
+			return nil, "", GoogleErrGagal
 		}
 		if user.GoogleSub == "" {
 			if err := g.Users.SetGoogleSub(user.ID, profil.Sub); err == nil {

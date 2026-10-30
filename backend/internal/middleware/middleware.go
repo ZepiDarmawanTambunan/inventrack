@@ -48,7 +48,7 @@ func AuthChecked(jwtSecret string, lookup UserLookup) gin.HandlerFunc {
 		}
 		claims, err := util.ParseJWT(jwtSecret, strings.TrimPrefix(h, "Bearer "))
 		if err != nil {
-			util.Fail(c.Writer, http.StatusUnauthorized, "token tidak valid: "+err.Error())
+			util.Fail(c.Writer, http.StatusUnauthorized, "token tidak valid atau sudah kedaluwarsa")
 			c.Abort()
 			return
 		}

@@ -431,13 +431,13 @@ func (s *BillingService) ProsesNotifikasi(mentah []byte) error {
 	}
 	// Jumlah pada notifikasi bertanda tangan sah HARUS sama dengan
 	// jumlah payment — ketidaksamaan berarti notifikasi ini bukan
-	// untuk transaksi tersebut.
-	if n.GrossAmount != "" {
-		if f, perr := strconv.ParseFloat(n.GrossAmount, 64); perr == nil {
-			if int64(f+0.5) != pay.Jumlah {
-				return ErrTandaTangan
-			}
-		}
+	// untuk transaksi tersebut. gross_amount yang kosong atau tidak
+	// ter-parse DITOLAK (notifikasi Midtrans yang sah selalu membawa
+	// angka); sebelumnya nilai non-numerik melewati pemeriksaan ini
+	// sepenuhnya (temuan ronde review lanjutan).
+	f, perr := strconv.ParseFloat(n.GrossAmount, 64)
+	if perr != nil || int64(f+0.5) != pay.Jumlah {
+		return ErrTandaTangan
 	}
 	target := statusDariNotifikasi(n)
 	if target == "" || pay.Status == "lunas" {
@@ -447,6 +447,16 @@ func (s *BillingService) ProsesNotifikasi(mentah []byte) error {
 	}
 	now := time.Now()
 	if target != "lunas" {
+		// Transisi non-lunas HANYA sah dari status "menunggu":
+		// notifikasi lama yang tiba terlambat (pengiriman ulang
+		// Midtrans) tidak boleh menghidupkan lagi pembayaran yang
+		// sudah kedaluwarsa/gagal (temuan ronde review lanjutan).
+		// Transisi "lunas" sesudahnya tetap diproses di jalur
+		// transaksi di bawah — uang yang benar-benar masuk selalu
+		// menang atas status terminal non-lunas.
+		if pay.Status != "menunggu" {
+			return nil
+		}
 		pay.Status = target
 		pay.Payload = string(mentah)
 		return s.Repo.SimpanPayment(pay)

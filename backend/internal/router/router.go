@@ -71,8 +71,16 @@ func New(cfg config.Config, h *handler.Handler) *gin.Engine {
 	if h.Saas != nil {
 		cekLangganan = func(companyID int64) (string, error) {
 			l, _, err := h.Saas.StatusLangganan(companyID)
-			if err != nil || l == nil {
+			if err != nil {
 				return "", err
+			}
+			if l == nil {
+				// Perusahaan tidak ditemukan (barisnya hilang):
+				// status langganan tidak mungkin sah — kunci
+				// (fail-closed), jangan loloskan semua endpoint
+				// data. Galat DB sesaat di atas tetap fail-open
+				// sesuai desain SubscriptionGuard.
+				return "kedaluwarsa", nil
 			}
 			return l.StatusEfektif, nil
 		}

@@ -80,32 +80,40 @@ func googleUjiSetup(t *testing.T) (*GoogleService, *gorm.DB) {
 
 func TestGoogleStateSahDanRusak(t *testing.T) {
 	g, _ := googleUjiSetup(t)
-	state, err := g.BuatState()
+	state, nonce, err := g.BuatState()
 	if err != nil {
 		t.Fatalf("BuatState: %v", err)
 	}
-	if err := g.VerifikasiState(state); err != nil {
-		t.Errorf("state segar harus sah, dapat: %v", err)
+	if err := g.VerifikasiState(state, nonce); err != nil {
+		t.Errorf("state segar + cookie nonce yang sama harus sah, dapat: %v", err)
+	}
+	// Ikatan browser: cookie kosong / nonce browser lain → tertolak
+	// (state tidak dapat dipindah ke browser lain — anti login CSRF).
+	if err := g.VerifikasiState(state, ""); err == nil {
+		t.Error("state tanpa cookie pengikat harus tertolak")
+	}
+	if err := g.VerifikasiState(state, "00000000000000000000000000000000"); err == nil {
+		t.Error("state dengan nonce cookie berbeda harus tertolak")
 	}
 	// Muatan diubah (tanda tangan tidak lagi cocok).
 	bagian := strings.Split(state, ".")
 	palsu := bagian[0][:len(bagian[0])-2] + "AA." + bagian[1]
-	if err := g.VerifikasiState(palsu); err == nil {
+	if err := g.VerifikasiState(palsu, nonce); err == nil {
 		t.Error("state dengan muatan diubah harus tertolak")
 	}
 	// Tanda tangan diganti.
-	if err := g.VerifikasiState(bagian[0] + ".AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"); err == nil {
+	if err := g.VerifikasiState(bagian[0]+".AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", nonce); err == nil {
 		t.Error("state dengan tanda tangan palsu harus tertolak")
 	}
 	// Bentuk rusak.
 	for _, s := range []string{"", "abc", "a.b.c", "..", "####.####"} {
-		if err := g.VerifikasiState(s); err == nil {
+		if err := g.VerifikasiState(s, nonce); err == nil {
 			t.Errorf("state %q harus tertolak", s)
 		}
 	}
 	// Rahasia berbeda → tanda tangan tidak sah.
 	lain := &GoogleService{Cfg: config.Config{JWTSecret: "rahasia-lain"}}
-	if err := lain.VerifikasiState(state); err == nil {
+	if err := lain.VerifikasiState(state, nonce); err == nil {
 		t.Error("state dari rahasia lain harus tertolak")
 	}
 }
@@ -120,7 +128,7 @@ func TestGoogleStateKedaluwarsa(t *testing.T) {
 	mac.Write(muatan)
 	state := base64.RawURLEncoding.EncodeToString(muatan) + "." +
 		base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
-	if err := g.VerifikasiState(state); err == nil {
+	if err := g.VerifikasiState(state, "00"); err == nil {
 		t.Error("state kedaluwarsa harus tertolak")
 	}
 }
@@ -164,6 +172,43 @@ func TestGooglePenggunaLamaTertaut(t *testing.T) {
 	}
 	if segar.GoogleSub != "sub-123" {
 		t.Errorf("google_sub harus tertaut, dapat %q", segar.GoogleSub)
+	}
+}
+
+// Akun yang sudah tertaut ke SATU identitas Google tidak boleh
+// masuk lewat identitas Google LAIN dengan email yang sama
+// (sub berbeda = akun Google berbeda) — ditolak google_gagal.
+func TestGoogleSubBerbedaDitolak(t *testing.T) {
+	g, db := googleUjiSetup(t)
+	var compID int64 = 9
+	if err := db.Exec("INSERT INTO companies (id, nama, status) VALUES (9, 'PT Uji Sub', 'aktif')").Error; err != nil {
+		t.Fatal(err)
+	}
+	tertambat := &models.User{
+		CompanyID: &compID, Name: "Tambat", Email: "tambat@uji.id",
+		PasswordHash: "x", Role: models.RoleOwner, Active: true,
+	}
+	uidT, err := g.Users.InsertUser(tertambat)
+	if err != nil {
+		t.Fatalf("InsertUser: %v", err)
+	}
+	// google_sub disimpan lewat SetGoogleSub (InsertUser tidak
+	// mengisi kolom itu) — tautkan identitas aslinya dulu.
+	if err := g.Users.SetGoogleSub(uidT, "sub-asli"); err != nil {
+		t.Fatalf("SetGoogleSub: %v", err)
+	}
+	user, token, kode := g.SelesaikanProfil(&ProfilGoogle{
+		Sub: "sub-lain", Email: "tambat@uji.id", EmailVerified: true, Name: "Tambat",
+	})
+	if kode != GoogleErrGagal || user != nil || token != "" {
+		t.Errorf("sub berbeda harus ditolak google_gagal, dapat kode=%q user=%v token=%q", kode, user, token)
+	}
+	// Sub yang SAMA tetap lolos.
+	user, token, kode = g.SelesaikanProfil(&ProfilGoogle{
+		Sub: "sub-asli", Email: "tambat@uji.id", EmailVerified: true, Name: "Tambat",
+	})
+	if kode != "" || user == nil || token == "" {
+		t.Errorf("sub yang sama harus lolos, dapat kode=%q", kode)
 	}
 }
 

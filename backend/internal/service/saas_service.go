@@ -159,7 +159,7 @@ type RegisterResult struct {
 func (s *SaasService) Register(in RegisterInput) (*RegisterResult, error) {
 	namaPerusahaan := strings.TrimSpace(in.NamaPerusahaan)
 	nama := strings.TrimSpace(in.Nama)
-	email := strings.TrimSpace(in.Email)
+	email := strings.ToLower(strings.TrimSpace(in.Email))
 	if namaPerusahaan == "" {
 		return nil, ErrValidasi{"nama perusahaan wajib diisi"}
 	}

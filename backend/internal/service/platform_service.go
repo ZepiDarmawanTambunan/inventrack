@@ -109,10 +109,13 @@ func statusDari(nilai string) StatusRahasia {
 	if nilai == "" {
 		return StatusRahasia{Diatur: false}
 	}
-	ekor := nilai
-	if len(ekor) > 4 {
-		ekor = ekor[len(ekor)-4:]
+	// Rahasia PENDEK (≤4 karakter) tidak boleh menampilkan ekor:
+	// ekornya adalah nilai itu sendiri (bocor utuh). Tampilkan
+	// penanda tersamar penuh untuk nilai sependek itu.
+	if len(nilai) <= 4 {
+		return StatusRahasia{Diatur: true, Ekor: "…••••"}
 	}
+	ekor := nilai[len(nilai)-4:]
 	return StatusRahasia{Diatur: true, Ekor: "…" + ekor}
 }
 

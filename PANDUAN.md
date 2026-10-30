@@ -338,7 +338,10 @@ platform (Anda):
    untuk pendaftaran perusahaan & pembuatan akun oleh Owner),
    dan konfirmasinya. Sesi Anda tetap aktif sesudahnya — tidak
    perlu masuk ulang. Sandi akun perusahaan diganti Owner lewat
-   menu Organisasi & Unit (§5).
+   menu Organisasi & Unit (§5). Catatan kecil: di halaman yang
+   sama, kunci Midtrans/Google yang tersimpan hanya pernah
+   ditampilkan 4 karakter terakhirnya — dan kunci yang sangat
+   pendek ditampilkan tersamar penuh.
 2. **Isi kunci Midtrans** di `/platform/pengaturan`: Server Key +
    Client Key, lalu pilih mode **Sandbox** (uji) atau **Production**
    (live). Tanpa kunci ini tombol bayar Owner nonaktif dengan
@@ -349,10 +352,16 @@ platform (Anda):
    halaman `/platform/pengaturan` yang sama** sebagai Authorized
    redirect URI, lalu isi Client ID + Client Secret di sana.
    Selama belum diisi, tombol "Lanjutkan dengan Google" nonaktif.
+   Alur login Google harus **diselesaikan di browser yang sama**
+   dengan yang memulainya (ada cookie pengaman anti-CSRF) — jangan
+   membuka tautan mulainya di satu browser lalu menyelesaikan
+   masuknya di browser lain.
 4. **Kelola paket langganan** di `/platform/paket` — bawaan:
    1 bulan Rp79.000, 6 bulan Rp399.000, 1 tahun Rp649.000.
    Harga/nama/durasi dapat diubah; paket yang sudah punya riwayat
    pembayaran hanya dapat **dinonaktifkan**, tidak dihapus.
+   Batas isian: nama paket maksimal 128 karakter dan durasi
+   maksimal 120 bulan — pelanggaran ditolak dengan pesan 422.
 5. Sisanya di panel yang sama: **Perusahaan** (monitoring, suspend/
    aktifkan, perpanjang manual beralasan), **Akun** (nonaktifkan
    akun bermasalah lintas perusahaan), **Pembayaran** (pendapatan
