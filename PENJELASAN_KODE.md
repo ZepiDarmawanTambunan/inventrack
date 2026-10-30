@@ -2616,3 +2616,71 @@ Data uji dibersihkan (`bersih_perusahaan` + pesan yatim), dan
 gabungan sesudah Fase 4: 614/614 pemeriksaan lulus** (540 warisan
 Fase 1–3 + S26 & S27 + penyesuaian S24), ditambah 6 uji unit Go
 untuk logika Google (state & provisioning) di paket service.
+
+### 22.11 Penutup SaaS — peta empat fase, gerbang akhir Fase 5 & yang menunggu kredensial (2026-10-30)
+
+**Peta empat fase** (semua commit lokal, ter-push gabungan di
+Fase 5):
+
+| Fase | Commit | Isi | Migrasi | Regresi |
+|---|---|---|---|---|
+| 1 | `1d60c88` | Fondasi multi-tenant, Master/Owner, daftar + trial, kunci 402 | 000007 | 384/384 |
+| 2 | `ff00d83` | Billing Midtrans: pengaturan terenkripsi, checkout Snap, webhook idempoten | 000008 | 432/432 |
+| 3 | `55d32c3` | Panel Master penuh: perusahaan, akun, paket, pembayaran, pengaturan | 000009 | 540/540 |
+| 4 | `8f4ccdf` | Login Google (OAuth + provisioning otomatis) & tiket pengaduan berprogres | 000010 | 614/614 |
+
+**Gerbang akhir Fase 5** (tanpa fitur baru — verifikasi & kirim):
+
+- Regresi penuh `scripts/e2e.sh` dijalankan dari bersih satu
+  kali: **614/614 lulus, 0 gagal, exit 0**. `go build`, `go vet`,
+  `go test ./...`, `gofmt -l` bersih; `tsc --noEmit` & `next
+  build` bersih.
+- **Uji browser** (Chromium asli VM 155 + puppeteer-core, masuk
+  lewat redirect `file://` seperti ronde sebelumnya):
+  **14/14 langkah lulus, 0 error konsol**. Alurnya: daftar
+  perusahaan uji lewat UI → mendarat di dashboard dengan lencana
+  "Trial • sisa 30 hari" → `/langganan` memuat kartu status trial
+  + tepat 3 paket dengan tombol bayar → buat tiket lewat UI
+  (status Baru) → login Master: perusahaan uji tampil di
+  `/platform/perusahaan`, tiket tampil di antrean → Master
+  membalas lewat UI & menyimpan kemajuan **Diproses 50%** →
+  Owner masuk lagi dan melihat status Diproses, progres 50%,
+  balasan Master, dan pesan sistem "Status diubah menjadi
+  Diproses • Progres 50%".
+- Perusahaan uji kemudian **dibersihkan menyeluruh** dari DB
+  utama per `company_id` (termasuk `role_permissions` &
+  `ticket_messages` lewat induknya — satu-satunya FK skema
+  memang di sana). Keadaan akhir DB utama: 1 perusahaan,
+  7 pengguna, 3 paket, `platform_settings` 0, `payments` 0,
+  `tickets` 0 — seed SaaS bersih; stack production berjalan
+  dengan build final (API skema v10).
+- **Catatan alat**: Chromium 155 di VM kini menolak start tanpa
+  WebGL domain policy ("Hatch WebGL domain policy is required
+  for browser startup"). Solusinya switch
+  `--hatch-webgl-allowed-domains-file=<berkas>` +
+  `--hatch-webgl-allowed-domains-sha256=<sha256 berkas>`; format
+  berkas: baris pertama `hatch-webgl-allowed-domains-v1`, lalu
+  domain terurut (satu per baris, diakhiri newline, ≤ 4096 byte).
+  Policy uji berisi `example.com` — alur yang diuji tidak memakai
+  WebGL sama sekali.
+- Dokumentasi pengguna: **PANDUAN §12** (langkah pertama Master,
+  alur Owner, tabel perilaku kunci kedaluwarsa vs suspend) dan
+  angka regresi di PANDUAN §6 & README_DEV diperbarui.
+
+**Yang menunggu kredensial/tindakan Zepi** (kode selesai; ini
+memang hanya bisa lahir dari akun miliknya):
+
+1. Ganti sandi bawaan `master@inventrack.local` & keenam akun
+   seed perusahaan #1. Celah yang diketahui: belum ada menu ganti
+   sandi khusus Master — sementara lewat pembaruan hash bcrypt
+   di DB (tercatat juga di PANDUAN §12.1).
+2. **Kunci Midtrans asli** (Sandbox untuk uji, Production untuk
+   live) diisi Master di `/platform/pengaturan`. Webhook sungguhan
+   juga butuh URL publik HTTPS saat deploy ke VPS — daftarkan
+   `<domain>/api/v1/webhooks/midtrans` di dashboard Midtrans.
+3. **Client ID/Secret Google Cloud** asli + daftarkan URL
+   callback yang tampil di `/platform/pengaturan` sebagai
+   Authorized redirect URI — sesudah itu Login Google hidup.
+4. Ganti `PLATFORM_SECRET_KEY` di production (menggantinya
+   membuat token tersimpan tak terbaca — Master mengisi ulang)
+   dan `JWT_SECRET`, sesuai peringatan `.env.example`.

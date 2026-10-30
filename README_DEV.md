@@ -140,6 +140,13 @@ Data contoh: 16 aset kanonik prototipe (total nilai perolehan Rp258.950.000,
 nilai buku Rp115.343.750), 7 jenis stok habis pakai, 5 unit kerja,
 7 ruangan + 2 gudang (dengan zona/rak), 5 kategori, 5 vendor.
 
+> **Mode SaaS:** keenam akun di atas kini milik perusahaan #1
+> (PT Nusantara Karya) dan peran "Super Admin" bernama **Owner**.
+> Di atasnya ada akun **Master** platform `master@inventrack.local`
+> (sandi sama, wajib diganti) yang mengelola paket langganan,
+> token Midtrans/Google, dan monitoring semua perusahaan lewat
+> panel `/platform`. Lihat PANDUAN §12.
+
 ## Konfigurasi Backend (environment)
 
 | Variabel | Default | Keterangan |
@@ -152,6 +159,9 @@ nilai buku Rp115.343.750), 7 jenis stok habis pakai, 5 unit kerja,
 | `SEED` | false | `true` → jalankan seeder setelah migrasi (cara utama: `cmd/seed`) |
 | `UPLOAD_DIR` | uploads | Folder berkas bukti unggahan (di luar DB) |
 | `CORS_ORIGIN` | http://localhost:3000 | Origin frontend yang diizinkan |
+| `PLATFORM_SECRET_KEY` | (dev) | Kunci enkripsi token platform (Midtrans/Google) di DB — ganti di production |
+| `APP_PUBLIC_URL` | http://localhost:3000 | URL publik web — basis redirect selesai-login Google |
+| `GOOGLE_REDIRECT_BASE` | (APP_PUBLIC_URL) | Basis URL callback Google bila API beda origin dari web |
 
 ## Verifikasi Cepat
 
@@ -160,11 +170,12 @@ curl http://localhost:8080/api/v1/health
 curl -X POST http://localhost:8080/api/v1/auth/login \
   -d '{"email":"bagas@inventrack.local","kata_sandi":"inventrack123"}'
 cd backend && go test ./...   # termasuk tes nilai buku kanonik
-go run ./cmd/migrate version  # versi skema saat ini (terakhir: 6)
+go run ./cmd/migrate version  # versi skema saat ini (terakhir: 10)
 
 # Regresi gabungan penuh M1–M5 + Paket Dinamis + RBAC Dinamis
+# + SaaS multi-tenant/billing/Google/tiket
 # (database uji inventrack_test, dikembalikan ke seed murni
-# sesudahnya — 343 pemeriksaan):
+# sesudahnya — 614 pemeriksaan):
 bash scripts/e2e.sh
 ```
 

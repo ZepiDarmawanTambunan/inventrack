@@ -176,8 +176,10 @@ Aplikasi web responsif dan menu Scan QR memang dirancang untuk HP.
 
 ## 6. Menjalankan uji regresi gabungan (E2E)
 
-Satu skrip menjalankan 343 pemeriksaan atas seluruh alur M1–M5 +
-Paket Dinamis + RBAC dinamis + Ronde Review (S21) + Probe API (S22) terhadap database
+Satu skrip menjalankan 614 pemeriksaan atas seluruh alur M1–M5 +
+Paket Dinamis + RBAC dinamis + Ronde Review (S21) + Probe API (S22)
++ SaaS multi-tenant & billing (S23–S25) + Google & tiket (S26–S27)
+terhadap database
 **uji** (`inventrack_test`) — database utama tidak disentuh, dan DB
 uji dikembalikan ke seed murni sesudahnya:
 
@@ -309,3 +311,71 @@ pilihan yang sah.
   waktu), belum digambar visual ke piksel foto.
 - Kata sandi & JWT contoh di repo adalah nilai pengembangan — ikuti §5
   sebelum pemakaian nyata.
+
+## 12. Mode SaaS — Master platform, Owner perusahaan & langganan
+
+Sejak transformasi SaaS, satu instalasi InvenTrack melayani **banyak
+perusahaan (tenant)** yang datanya terisolasi penuh satu sama lain.
+Data contoh §1 (PT Nusantara Karya) adalah **perusahaan #1**; peran
+puncak di dalam perusahaan kini bernama **Owner** (dulu "Super
+Admin" — akun `superadmin@inventrack.local` adalah Owner-nya).
+Di atas semua perusahaan ada satu akun **Master** milik pengelola
+platform (Anda):
+
+| Email | Jenis | Sandi bawaan |
+|---|---|---|
+| `master@inventrack.local` | Master platform | `inventrack123` — **wajib diganti** |
+
+### 12.1 Langkah pertama Master
+
+1. **Masuk sebagai Master** di halaman login — Anda diarahkan ke
+   panel Master di `/platform` (bukan dashboard perusahaan).
+   Ganti sandi bawaannya segera. Catatan jujur: belum ada menu
+   ganti sandi khusus Master — untuk saat ini sandi Master diganti
+   dengan memperbarui hash bcrypt-nya di kolom `password_hash`
+   tabel `users` (baris `master@inventrack.local`); sandi akun
+   perusahaan diganti Owner lewat menu Organisasi & Unit (§5).
+2. **Isi kunci Midtrans** di `/platform/pengaturan`: Server Key +
+   Client Key, lalu pilih mode **Sandbox** (uji) atau **Production**
+   (live). Tanpa kunci ini tombol bayar Owner nonaktif dengan
+   keterangan yang sopan — tidak ada error mentah. Token tersimpan
+   **terenkripsi** di database dan tidak pernah ditampilkan penuh.
+3. **Aktifkan Login Google** (opsional): buat OAuth Client di
+   Google Cloud Console, daftarkan **URL callback yang tampil di
+   halaman `/platform/pengaturan` yang sama** sebagai Authorized
+   redirect URI, lalu isi Client ID + Client Secret di sana.
+   Selama belum diisi, tombol "Lanjutkan dengan Google" nonaktif.
+4. **Kelola paket langganan** di `/platform/paket` — bawaan:
+   1 bulan Rp79.000, 6 bulan Rp399.000, 1 tahun Rp649.000.
+   Harga/nama/durasi dapat diubah; paket yang sudah punya riwayat
+   pembayaran hanya dapat **dinonaktifkan**, tidak dihapus.
+5. Sisanya di panel yang sama: **Perusahaan** (monitoring, suspend/
+   aktifkan, perpanjang manual beralasan), **Akun** (nonaktifkan
+   akun bermasalah lintas perusahaan), **Pembayaran** (pendapatan
+   platform), **Tiket Pengaduan** (antrean aduan Owner).
+
+### 12.2 Alur Owner perusahaan
+
+1. **Daftar** di `/daftar` (atau tombol Google): perusahaan +
+   akun Owner dibuat sekaligus dan **trial 30 hari** langsung
+   berjalan — tidak perlu kartu pembayaran.
+2. **Pakai aplikasi** seperti biasa; Owner membuat akun tim lewat
+   Organisasi & Unit dan mengatur hak akses lewat Pengaturan →
+   Peran & Hak Akses (§10).
+3. **Perpanjang** di menu **Langganan**: pilih paket → bayar lewat
+   popup Midtrans Snap. Perpanjangan **menumpuk** dari tanggal
+   berakhir yang berjalan (bukan dari tanggal bayar). Status resmi
+   berubah begitu webhook Midtrans terkonfirmasi di server.
+4. **Ada kendala?** Buat **Tiket Pengaduan** (menu Tiket) ke Master
+   dan pantau status + persentase progres pengerjaannya di sana.
+
+### 12.3 Perilaku kunci langganan (402)
+
+| Keadaan | Yang tertutup | Yang tetap terbuka |
+|---|---|---|
+| **Kedaluwarsa** (trial/berbayar habis) | Seluruh data & fitur aplikasi | Profil (`/auth/me`), **Langganan** (untuk membayar), **Tiket** (untuk mengadu) |
+| **Suspend oleh Master** | Seluruhnya, **termasuk halaman langganan & pembayaran** | Profil & **Tiket** saja — perusahaan harus mengadu ke Master untuk pulih |
+
+Data tidak pernah dihapus oleh kunci langganan; begitu langganan
+diperpanjang (oleh Owner lewat pembayaran, atau manual oleh
+Master), akses pulih persis seperti sebelumnya.
