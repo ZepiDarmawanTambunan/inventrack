@@ -42,6 +42,9 @@ type Subscription struct {
 	ID        int64  `gorm:"column:id;primaryKey" json:"id"`
 	CompanyID int64  `gorm:"column:company_id" json:"company_id"`
 	PlanID    *int64 `gorm:"column:plan_id" json:"plan_id,omitempty"`
+	// PaymentID menunjuk payments yang membiayai periode ini
+	// (Fase 2, migrasi 000008) — kosong untuk trial & manual.
+	PaymentID *int64 `gorm:"column:payment_id" json:"payment_id,omitempty"`
 	Jenis     string `gorm:"column:jenis" json:"jenis"`
 	Status    string `gorm:"column:status" json:"status"`
 	Mulai     string `gorm:"column:mulai" json:"mulai"`
@@ -52,20 +55,23 @@ type Subscription struct {
 // TableName memetakan Subscription ke tabel subscriptions.
 func (Subscription) TableName() string { return "subscriptions" }
 
-// Payment adalah satu transaksi pembayaran langganan (Midtrans —
-// logika checkout & webhook menyusul di fase billing; fase ini
-// skema + model saja).
+// Payment adalah satu transaksi pembayaran langganan Midtrans
+// (Fase 2): dibuat saat checkout (status menunggu), dilunasi oleh
+// webhook bertanda tangan. Status: menunggu | lunas | gagal |
+// kedaluwarsa. SnapToken & Payload tidak dipaparkan ke klien
+// (token Snap hanya dibalas sekali pada respons checkout).
 type Payment struct {
-	ID        int64  `gorm:"column:id;primaryKey" json:"id"`
-	CompanyID int64  `gorm:"column:company_id" json:"company_id"`
-	PlanID    *int64 `gorm:"column:plan_id" json:"plan_id,omitempty"`
-	OrderID   string `gorm:"column:order_id" json:"order_id"`
-	Jumlah    int64  `gorm:"column:jumlah" json:"jumlah"`
-	Status    string `gorm:"column:status" json:"status"` // pending | settlement | expire | cancel | deny
-	SnapToken string `gorm:"column:snap_token" json:"-"`
-	Payload   string `gorm:"column:payload" json:"-"`
-	PaidAt    string `gorm:"column:paid_at" json:"paid_at,omitempty"`
-	Dibuat    string `gorm:"column:dibuat_pada;<-:false" json:"dibuat_pada,omitempty"`
+	ID          int64  `gorm:"column:id;primaryKey" json:"id"`
+	CompanyID   int64  `gorm:"column:company_id" json:"company_id"`
+	PlanID      *int64 `gorm:"column:plan_id" json:"plan_id,omitempty"`
+	OrderID     string `gorm:"column:order_id" json:"order_id"`
+	Jumlah      int64  `gorm:"column:jumlah" json:"jumlah"`
+	Status      string `gorm:"column:status" json:"status"` // menunggu | lunas | gagal | kedaluwarsa
+	SnapToken   string `gorm:"column:snap_token" json:"-"`
+	RedirectURL string `gorm:"column:redirect_url" json:"-"` // URL halaman bayar Snap (migrasi 000008)
+	Payload     string `gorm:"column:payload" json:"-"`
+	PaidAt      string `gorm:"column:paid_at" json:"paid_at,omitempty"`
+	Dibuat      string `gorm:"column:dibuat_pada;<-:false" json:"dibuat_pada,omitempty"`
 }
 
 // TableName memetakan Payment ke tabel payments.

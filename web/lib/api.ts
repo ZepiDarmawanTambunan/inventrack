@@ -30,6 +30,56 @@ export interface PaketLangganan {
   urutan: number;
 }
 
+/** Konfigurasi publik platform (Fase 2): untuk memuat Snap JS. */
+export interface KonfigurasiPublik {
+  midtrans_terkonfigurasi: boolean;
+  midtrans_client_key: string;
+  midtrans_mode: string; // sandbox | production
+  google_terkonfigurasi: boolean;
+  google_client_id: string;
+}
+
+/** Status billing perusahaan sendiri (GET /billing/status). */
+export interface StatusBilling {
+  langganan: {
+    status_efektif: string;
+    jenis?: string;
+    mulai?: string;
+    berakhir?: string;
+    sisa_hari: number;
+    nama_paket?: string;
+    plan_id?: number;
+  };
+  riwayat_langganan: {
+    id: number;
+    jenis: string;
+    status: string;
+    mulai: string;
+    berakhir: string;
+    plan_id?: number;
+    nama_paket?: string;
+    payment_id?: number;
+  }[];
+  riwayat_pembayaran: {
+    id: number;
+    order_id: string;
+    plan_id?: number;
+    nama_paket?: string;
+    jumlah: number;
+    status: string; // menunggu | lunas | gagal | kedaluwarsa
+    dibuat_pada?: string;
+    paid_at?: string;
+  }[];
+}
+
+/** Hasil checkout: token untuk membuka Snap popup. */
+export interface HasilCheckout {
+  order_id: string;
+  snap_token: string;
+  redirect_url: string;
+  jumlah: number;
+}
+
 /** Ringkasan monitoring platform untuk akun Master. */
 export interface RingkasanMaster {
   total_perusahaan: number;
@@ -312,6 +362,19 @@ export const api = {
   me: (token: string) => request<User>("/auth/me", token),
   // SaaS Fase 1: paket langganan aktif (halaman Langganan).
   plans: (token: string) => request<PaketLangganan[]>("/billing/paket", token),
+  // SaaS Fase 2: konfigurasi publik (client key Snap & mode) untuk
+  // pengguna terautentikasi mana pun.
+  publicConfig: (token: string) =>
+    request<KonfigurasiPublik>("/platform/public-config", token),
+  // SaaS Fase 2: status + riwayat billing perusahaan sendiri
+  // (server menjaga dengan izin billing.kelola).
+  billingStatus: (token: string) => request<StatusBilling>("/billing/status", token),
+  // SaaS Fase 2: mulai checkout Snap untuk satu paket.
+  billingCheckout: (token: string, plan_id: number) =>
+    request<HasilCheckout>("/billing/checkout", token, {
+      method: "POST",
+      body: JSON.stringify({ plan_id }),
+    }),
   // SaaS Fase 1: ringkasan monitoring platform (khusus Master).
   masterSummary: (token: string) => request<RingkasanMaster>("/master/ringkasan", token),
   dashboard: (token: string) => request<DashboardData>("/dashboard", token),

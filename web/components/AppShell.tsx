@@ -124,14 +124,19 @@ export default function AppShell({ children }: { children: ReactNode }) {
   // SaaS Fase 1 — layar kunci langganan: perusahaan kedaluwarsa /
   // disuspend TIDAK melihat aplikasi seperti biasa (API-nya sendiri
   // menjawab 402), melainkan penjelasan sopan + jalan ke halaman
-  // Langganan & keluar. Halaman /langganan sendiri dikecualikan.
+  // Langganan & keluar. Halaman /langganan dikecualikan (Fase 2:
+  // pembayaran terjadi di sana), begitu juga /tiket (Fase 4:
+  // pengaduan harus tetap bisa dibuat saat terkunci — selaras
+  // allowlist SubscriptionGuard di backend).
+  const bolehSaatTerkunci =
+    pathname === "/langganan" || (pathname?.startsWith("/tiket") ?? false);
   const terkunci =
     !!user &&
     user.jenis_akun !== "master" &&
     !!user.langganan &&
     (user.langganan.status_efektif === "kedaluwarsa" ||
       user.langganan.status_efektif === "suspend") &&
-    pathname !== "/langganan";
+    !bolehSaatTerkunci;
   const lencana = lencanaLangganan(user?.langganan);
 
   // Selama pemulihan sesi belum dinilai, tampilkan status memulihkan —

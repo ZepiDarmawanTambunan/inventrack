@@ -145,6 +145,80 @@ func (r *SaasRepo) InsertPayment(p *models.Payment) error {
 	return r.DB.Create(p).Error
 }
 
+// ---------- Payments (Fase 2) ----------
+
+// FindPaymentByOrderID mencari pembayaran dari order_id Midtrans-nya
+// (nil bila tidak ada) — jalur webhook.
+func (r *SaasRepo) FindPaymentByOrderID(orderID string) (*models.Payment, error) {
+	var p models.Payment
+	err := r.DB.Where("order_id = ?", orderID).First(&p).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	return &p, err
+}
+
+// ListPaymentsByCompany mengembalikan riwayat pembayaran satu
+// perusahaan, terbaru lebih dulu.
+func (r *SaasRepo) ListPaymentsByCompany(companyID int64) ([]models.Payment, error) {
+	out := []models.Payment{}
+	err := r.DB.Where("company_id = ?", companyID).
+		Order("id DESC").Find(&out).Error
+	return out, err
+}
+
+// SimpanPayment memperbarui kolom-kolom hasil proses pada satu
+// pembayaran (status, token Snap, payload, paid_at) — dipanggil
+// checkout & webhook dengan struct yang sudah dimutasi.
+func (r *SaasRepo) SimpanPayment(p *models.Payment) error {
+	return r.DB.Model(&models.Payment{}).Where("id = ?", p.ID).Updates(map[string]any{
+		"status":       p.Status,
+		"snap_token":   p.SnapToken,
+		"redirect_url": p.RedirectURL,
+		"payload":      p.Payload,
+		"paid_at":      p.PaidAt,
+	}).Error
+}
+
+// ListSubscriptionsByCompany mengembalikan seluruh riwayat langganan
+// satu perusahaan, terbaru lebih dulu.
+func (r *SaasRepo) ListSubscriptionsByCompany(companyID int64) ([]models.Subscription, error) {
+	out := []models.Subscription{}
+	err := r.DB.Where("company_id = ?", companyID).
+		Order("id DESC").Find(&out).Error
+	return out, err
+}
+
+// ---------- Platform settings (Fase 2) ----------
+
+// AmbilSemuaPlatformSettings mengembalikan peta kunci → nilai
+// TERENKRIPSI mentah dari tabel platform_settings. Dekripsi adalah
+// urusan service (ia yang memegang kunci dari env).
+func (r *SaasRepo) AmbilSemuaPlatformSettings() (map[string]string, error) {
+	rows := []models.PlatformSetting{}
+	if err := r.DB.Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, row := range rows {
+		out[row.Kunci] = row.NilaiTerenkripsi
+	}
+	return out, nil
+}
+
+// SimpanPlatformSetting menulis (atau menimpa) satu nilai terenkripsi.
+func (r *SaasRepo) SimpanPlatformSetting(kunci, nilaiTerenkripsi string) error {
+	return r.DB.Save(&models.PlatformSetting{
+		Kunci: kunci, NilaiTerenkripsi: nilaiTerenkripsi,
+	}).Error
+}
+
+// HapusPlatformSetting membuang satu kunci (penghapusan kredensial
+// oleh Master) — kunci yang tidak ada diabaikan.
+func (r *SaasRepo) HapusPlatformSetting(kunci string) error {
+	return r.DB.Delete(&models.PlatformSetting{}, "kunci = ?", kunci).Error
+}
+
 // ---------- Bawaan tenant ----------
 
 // SeedTenantDefaults mengisi bawaan satu perusahaan: enam peran

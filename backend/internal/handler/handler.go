@@ -44,6 +44,9 @@ type Handler struct {
 	RolesSvc *service.RoleService
 	// SaaS Fase 1 — pendaftaran, langganan, paket, ringkasan Master.
 	Saas *service.SaasService
+	// SaaS Fase 2 — pengaturan platform terenkripsi & billing Midtrans.
+	Platform *service.PlatformSettingsService
+	Billing  *service.BillingService
 }
 
 // Health: pemeriksaan sederhana bahwa server hidup.
@@ -193,7 +196,15 @@ func writeServiceError(c *gin.Context, err error) {
 	var te service.ErrTerlarang
 	var tk service.ErrTidakKetemu
 	var kf *service.ErrKonflik
+	var gw *service.ErrGateway
+	var tb *service.ErrTidakBerhak
 	switch {
+	case errors.As(err, &gw):
+		// Gerbang pembayaran eksternal bermasalah (Fase 2): pesan
+		// ramah yang sudah disusun service, tanpa rincian mentah.
+		util.Fail(c.Writer, http.StatusBadGateway, gw.Msg)
+	case errors.As(err, &tb):
+		util.Fail(c.Writer, http.StatusForbidden, tb.Msg)
 	case errors.As(err, &kf):
 		util.Fail(c.Writer, http.StatusConflict, kf.Msg)
 	case errors.As(err, &tk):

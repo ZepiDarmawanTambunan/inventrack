@@ -93,7 +93,7 @@ export DB_DRIVER=mysql DB_DSN="$TEST_DSN"
 schema_version() { "$TMP/migrate" version 2>/dev/null | grep -o 'versi skema: [0-9]*' | grep -o '[0-9]*$'; }
 reset_db() {
   local i v
-  for i in 1 2 3 4 5 6 7 8; do
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
     v="$(schema_version)"
     [ "$v" = "0" ] && break
     "$TMP/migrate" down >/dev/null 2>&1
@@ -104,10 +104,11 @@ reset_db() {
 
 echo "Reset database uji ke seed murni…"
 reset_db
-check_eq "skema database uji di versi terakhir (7)" "7" "$(schema_version)"
+check_eq "skema database uji di versi terakhir (8)" "8" "$(schema_version)"
 
 PORT="$TEST_PORT" JWT_SECRET="$JWT_SECRET_E2E" UPLOAD_DIR="$UPLOADS" \
   CORS_ORIGIN="http://localhost:3000" SEED=false \
+  PLATFORM_SECRET_KEY="e2e-kunci-platform-uji" \
   "$TMP/api" >"$TMP/server.log" 2>&1 &
 SRVPID=$!
 cleanup() {
@@ -1279,6 +1280,168 @@ if [ -n "$CID_B" ]; then
   "$MYSQL_BIN" -h127.0.0.1 -uinventrack -pinventrack inventrack_test -e \
     "DELETE FROM users WHERE company_id = $CID_B; DELETE FROM subscriptions WHERE company_id = $CID_B; DELETE FROM companies WHERE id = $CID_B" 2>/dev/null
 fi
+
+# =============================================================================
+section "S24 — SaaS Fase 2: pengaturan platform, checkout & webhook Midtrans"
+# =============================================================================
+# Alur yang dikunci di sini (semua terverifikasi manual lebih dulu):
+# Master mengisi kunci DUMMY sandbox → GET ter-masking (teks penuh
+# TIDAK PERNAH muncul) → checkout Owner menembak Midtrans sandbox
+# dengan kredensial dummy: dari VM uji gerbang Midtrans tidak
+# terjangkau klien Go dalam batas waktu (curl pun ±22 dtk), jadi
+# hasil terkendali yang benar adalah 502 berpesan ramah + payment
+# tercatat "gagal" — BUKAN 500 bocor. Pelunasan kemudian dibuktikan
+# lewat SIMULASI WEBHOOK bertanda tangan sah (signature dihitung
+# dengan kunci dummy yang sama persis seperti Midtrans asli).
+SK24="SB-Mid-server-DUMMYs24"
+CK24="SB-Mid-client-DUMMYs24"
+MASTER_T="$(login master@inventrack.local)"
+
+req PUT /master/pengaturan "$SA" "{\"midtrans_server_key\":\"$SK24\"}"
+check_eq "S24 token tenant PUT /master/pengaturan → 403" "403" "$CODE"
+req PUT /master/pengaturan "$MASTER_T" "{\"midtrans_server_key\":\"$SK24\",\"midtrans_client_key\":\"$CK24\",\"midtrans_mode\":\"sandbox\"}"
+check_eq "S24 Master menyimpan kunci dummy → 200" "200" "$CODE"
+check_eq "S24 mode tersimpan sandbox" "sandbox" "$(jqget '.data.midtrans_mode')"
+check_eq "S24 server key ditandai diatur" "true" "$(jqget '.data.midtrans_server_key.diatur')"
+check_contains "S24 ekor server key tampil ter-masking" "$BODY" "s24"
+check_not_contains "S24 respons PUT TIDAK memuat teks penuh server key" "$BODY" "$SK24"
+check_not_contains "S24 respons PUT TIDAK memuat teks penuh client key" "$BODY" "$CK24"
+req GET /master/pengaturan "$MASTER_T"
+check_eq "S24 GET pengaturan Master → 200" "200" "$CODE"
+check_not_contains "S24 respons GET TIDAK memuat teks penuh server key" "$BODY" "$SK24"
+req PUT /master/pengaturan "$MASTER_T" '{"midtrans_mode":"live"}'
+check_eq "S24 mode Midtrans tak sah → 422" "422" "$CODE"
+req GET /platform/public-config "$SA"
+check_eq "S24 public-config: Midtrans terkonfigurasi" "true" "$(jqget '.data.midtrans_terkonfigurasi')"
+check_eq "S24 public-config: client key publik terbaca utuh" "$CK24" "$(jqget '.data.midtrans_client_key')"
+check_not_contains "S24 public-config TIDAK memuat server key" "$BODY" "$SK24"
+req GET /platform/public-config ""
+check_eq "S24 public-config tanpa token → 401" "401" "$CODE"
+
+# Perusahaan A: trial berjalan → checkout → webhook settlement →
+# langganan berbayar MENUMPUK dari akhir trial (bukan dari sekarang).
+req POST /auth/register "" '{"nama_perusahaan":"PT Uji Bayar","nama":"Bima Bayar","email":"ownerbayar@uji.local","kata_sandi":"inventrack123"}'
+check_eq "S24 register perusahaan A → 201" "201" "$CODE"
+OA24="$(jqget '.data.token // empty')"
+req GET /billing/paket "$OA24"
+PLAN24_ID="$(jqget '.data[0].id')"
+PLAN24_HARGA="$(jqget '.data[0].harga')"
+req GET /billing/status "$OA24"
+check_eq "S24 status billing A: jenis trial" "trial" "$(jqget '.data.langganan.jenis')"
+TRIAL_END_A="$(jqget '.data.langganan.berakhir')"
+req POST /billing/checkout "$OA24" "{\"plan_id\":$PLAN24_ID}"
+check_eq "S24 checkout A kunci dummy → 502 ramah terkendali" "502" "$CODE"
+check_contains "S24 pesan 502 menyatakan pembayaran belum berhasil" "$BODY" "belum berhasil"
+check_not_contains "S24 pesan 502 tidak membocorkan server key" "$BODY" "$SK24"
+req GET /billing/status "$OA24"
+check_eq "S24 payment A tercatat walau Snap gagal" "1" "$(jqget '.data.riwayat_pembayaran | length')"
+check_eq "S24 payment A berstatus gagal" "gagal" "$(jqget '.data.riwayat_pembayaran[0].status')"
+ORDER_A="$(jqget '.data.riwayat_pembayaran[0].order_id')"
+case "$ORDER_A" in SUB-*) ok "S24 order_id A berpola SUB-…";; *) fail "S24 order_id A berpola SUB-… — aktual [$ORDER_A]";; esac
+
+webhook() { # order_id gross_amount ok|salah -> CODE/BODY terisi
+  local oid="$1" gross="$2" mode="${3:-ok}" sig
+  if [ "$mode" = "ok" ]; then
+    sig="$(python3 -c "import hashlib,sys;print(hashlib.sha512((sys.argv[1]+'200'+sys.argv[2]+sys.argv[3]).encode()).hexdigest())" "$oid" "$gross" "$SK24")"
+  else
+    sig="$(python3 -c "import hashlib;print(hashlib.sha512(b'benar-benar-salah').hexdigest())")"
+  fi
+  req POST /webhooks/midtrans "" "{\"order_id\":\"$oid\",\"status_code\":\"200\",\"gross_amount\":\"$gross\",\"signature_key\":\"$sig\",\"transaction_status\":\"settlement\",\"fraud_status\":\"accept\",\"payment_type\":\"bank_transfer\"}"
+}
+
+webhook "$ORDER_A" "${PLAN24_HARGA}.00" salah
+check_eq "S24 webhook signature salah → 403" "403" "$CODE"
+req GET /billing/status "$OA24"
+check_eq "S24 signature salah: payment A tetap gagal (tidak lunas)" "gagal" "$(jqget '.data.riwayat_pembayaran[0].status')"
+
+webhook "$ORDER_A" "${PLAN24_HARGA}.00" ok
+check_eq "S24 webhook settlement signature sah → 200" "200" "$CODE"
+req GET /billing/status "$OA24"
+check_eq "S24 payment A menjadi lunas" "lunas" "$(jqget '.data.riwayat_pembayaran[0].status')"
+[ -n "$(jqget '.data.riwayat_pembayaran[0].paid_at')" ] && ok "S24 paid_at A terisi" || fail "S24 paid_at A terisi"
+check_eq "S24 langganan A menjadi berbayar" "berbayar" "$(jqget '.data.langganan.jenis')"
+check_eq "S24 langganan A memuat nama paket" "Paket 1 Bulan" "$(jqget '.data.langganan.nama_paket')"
+END_A1="$(jqget '.data.langganan.berakhir')"
+MULAI_A="$(jqget '.data.langganan.mulai')"
+[ -n "$(jqget '.data.riwayat_langganan[0].payment_id')" ] && ok "S24 riwayat langganan A terhubung ke payment (payment_id terisi)" || fail "S24 riwayat langganan A terhubung ke payment (payment_id terisi)"
+SELISIH_A="$(python3 -c "
+from datetime import datetime
+f='%Y-%m-%d %H:%M:%S'
+trial=datetime.strptime('$TRIAL_END_A',f); mulai=datetime.strptime('$MULAI_A',f); akhir=datetime.strptime('$END_A1',f)
+hari=(akhir-mulai).days
+print('menumpuk-ok' if mulai==trial and 27<=hari<=32 else 'salah')")"
+check_eq "S24 periode berbayar A menumpuk dari akhir trial, durasi ≈1 bulan kalender" "menumpuk-ok" "$SELISIH_A"
+
+webhook "$ORDER_A" "${PLAN24_HARGA}.00" ok
+check_eq "S24 webhook yang sama dikirim ulang → 200" "200" "$CODE"
+req GET /billing/status "$OA24"
+check_eq "S24 idempoten: berakhir A TIDAK berubah oleh webhook ulang" "$END_A1" "$(jqget '.data.langganan.berakhir')"
+
+# Perusahaan B: masa trial sudah lampau (terkunci 402) — checkout
+# TETAP diizinkan dari allowlist, dan settlement menghitung
+# perpanjangan dari SEKARANG, bukan dari tanggal lampau.
+req POST /auth/register "" '{"nama_perusahaan":"PT Uji Lampau","nama":"Lala Lampau","email":"ownerlampau@uji.local","kata_sandi":"inventrack123"}'
+check_eq "S24 register perusahaan B → 201" "201" "$CODE"
+OB24="$(jqget '.data.token // empty')"
+"$MYSQL_BIN" -h127.0.0.1 -uinventrack -pinventrack inventrack_test -N -e \
+  "UPDATE subscriptions SET berakhir = DATE_FORMAT(DATE_SUB(NOW(), INTERVAL 10 DAY), '%Y-%m-%d %H:%i:%s') WHERE company_id = (SELECT id FROM companies WHERE nama = 'PT Uji Lampau')" 2>/dev/null
+req GET /items "$OB24"
+check_eq "S24 B kedaluwarsa: GET /items → 402 terkunci" "402" "$CODE"
+req POST /billing/checkout "$OB24" "{\"plan_id\":$PLAN24_ID}"
+check_eq "S24 B terkunci tetap boleh checkout → 502 terkendali (bukan 402)" "502" "$CODE"
+req GET /billing/status "$OB24"
+ORDER_B="$(jqget '.data.riwayat_pembayaran[0].order_id')"
+webhook "$ORDER_B" "${PLAN24_HARGA}.00" ok
+check_eq "S24 webhook settlement B → 200" "200" "$CODE"
+req GET /billing/status "$OB24"
+END_B="$(jqget '.data.langganan.berakhir')"
+check_eq "S24 langganan B menjadi berbayar" "berbayar" "$(jqget '.data.langganan.jenis')"
+SISA_B="$(python3 -c "
+from datetime import datetime
+f='%Y-%m-%d %H:%M:%S'
+print((datetime.strptime('$END_B',f)-datetime.now()).days)")"
+case "$SISA_B" in 2[7-9]|3[0-2]) ok "S24 berakhir B ≈ sekarang + 1 bulan ($SISA_B hari)";; *) fail "S24 berakhir B ≈ sekarang + 1 bulan — aktual $SISA_B hari";; esac
+req GET /items "$OB24"
+check_eq "S24 B terbuka lagi setelah lunas → 200" "200" "$CODE"
+
+# Isolasi & izin: status selalu milik sendiri; tanpa billing.kelola → 403.
+req GET /billing/status "$OA24"
+check_not_contains "S24 status A tidak memuat order_id B" "$BODY" "$ORDER_B"
+req POST /billing/checkout "$BAGAS" "{\"plan_id\":$PLAN24_ID}"
+check_eq "S24 Admin Inventaris (tanpa billing.kelola) checkout → 403" "403" "$CODE"
+req GET /billing/status "$BAGAS"
+check_eq "S24 Admin Inventaris GET /billing/status → 403" "403" "$CODE"
+
+# Akhir S24: kredensial dummy DIHAPUS lagi lewat jalur resmi Master
+# (menguji hapus_*), checkout sesudahnya → 422 belum dikonfigurasi,
+# lalu data perusahaan uji dibersihkan seperti pola S23.
+req PUT /master/pengaturan "$MASTER_T" '{"hapus_midtrans_server_key":true,"hapus_midtrans_client_key":true}'
+check_eq "S24 Master menghapus kunci dummy → 200" "200" "$CODE"
+check_eq "S24 server key kembali belum diatur" "false" "$(jqget '.data.midtrans_server_key.diatur')"
+req GET /platform/public-config "$SA"
+check_eq "S24 public-config: kembali belum terkonfigurasi" "false" "$(jqget '.data.midtrans_terkonfigurasi')"
+req POST /billing/checkout "$OA24" "{\"plan_id\":$PLAN24_ID}"
+check_eq "S24 checkout tanpa konfigurasi → 422" "422" "$CODE"
+check_contains "S24 pesan 422 belum dikonfigurasi" "$BODY" "belum dikonfigurasi"
+
+bersih_perusahaan() { # nama perusahaan uji -> hapus seluruh datanya
+  local cid t
+  cid="$("$MYSQL_BIN" -h127.0.0.1 -uinventrack -pinventrack inventrack_test -N -e \
+    "SELECT id FROM companies WHERE nama = '$1'" 2>/dev/null)"
+  [ -n "$cid" ] || return 0
+  "$MYSQL_BIN" -h127.0.0.1 -uinventrack -pinventrack inventrack_test -e \
+    "DELETE rp FROM role_permissions rp JOIN roles r ON r.id = rp.role_id WHERE r.company_id = $cid" 2>/dev/null
+  TABEL_B="$("$MYSQL_BIN" -h127.0.0.1 -uinventrack -pinventrack inventrack_test -N -e \
+    "SELECT table_name FROM information_schema.columns WHERE table_schema = 'inventrack_test' AND column_name = 'company_id' AND table_name NOT IN ('users','subscriptions','companies')" 2>/dev/null)"
+  for t in $TABEL_B; do
+    "$MYSQL_BIN" -h127.0.0.1 -uinventrack -pinventrack inventrack_test -e \
+      "DELETE FROM $t WHERE company_id = $cid" 2>/dev/null
+  done
+  "$MYSQL_BIN" -h127.0.0.1 -uinventrack -pinventrack inventrack_test -e \
+    "DELETE FROM users WHERE company_id = $cid; DELETE FROM subscriptions WHERE company_id = $cid; DELETE FROM companies WHERE id = $cid" 2>/dev/null
+}
+bersih_perusahaan "PT Uji Bayar"
+bersih_perusahaan "PT Uji Lampau"
 
 # =============================================================================
 echo

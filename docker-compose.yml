@@ -51,6 +51,7 @@ services:
       DB_DRIVER: mysql
       DB_DSN: "${MYSQL_USER:-inventrack}:${MYSQL_PASSWORD:-inventrack}@tcp(mysql:3306)/${MYSQL_DATABASE:-inventrack_db}?parseTime=true"
       JWT_SECRET: "${JWT_SECRET:-ganti-dengan-rahasia-acak-panjang}"
+      PLATFORM_SECRET_KEY: "${PLATFORM_SECRET_KEY:-inventrack-platform-dev-secret-ganti-di-production}"
       JWT_TTL_HOURS: "${JWT_TTL_HOURS:-12}"
       UPLOAD_DIR: "/app/uploads"
       CORS_ORIGIN: "${CORS_ORIGIN:-http://localhost:3000}"

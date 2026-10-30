@@ -19,6 +19,13 @@ type Config struct {
 	SeedEnabled  bool   // SEED=true → jalankan seeder setelah migrasi (opt-in)
 	UploadDir    string // folder berkas bukti unggahan (di luar database)
 	AllowOrigins string // origin CORS untuk frontend
+	// PlatformSecretKey (SaaS Fase 2): frasa rahasia env untuk
+	// menurunkan kunci enkripsi AES-256 bagi pengaturan platform
+	// (token Midtrans & kredensial Google terenkripsi di
+	// platform_settings). WAJIB diganti di production — menggantinya
+	// membuat nilai lama tidak dapat didekripsi (isi ulang dari
+	// panel Master).
+	PlatformSecretKey string
 }
 
 // Load membaca konfigurasi dari environment.
@@ -33,6 +40,8 @@ func Load() Config {
 		SeedEnabled:  getEnvBool("SEED", false),
 		UploadDir:    getEnv("UPLOAD_DIR", "uploads"),
 		AllowOrigins: getEnv("CORS_ORIGIN", "http://localhost:3000"),
+		PlatformSecretKey: getEnv("PLATFORM_SECRET_KEY",
+			"inventrack-platform-dev-secret-ganti-di-production"),
 	}
 	// DSN default menyesuaikan driver.
 	if v := os.Getenv("DB_DSN"); v != "" {
@@ -56,6 +65,9 @@ func (c Config) Validate() error {
 	}
 	if c.JWTSecret == "" {
 		return fmt.Errorf("JWT_SECRET tidak boleh kosong")
+	}
+	if c.PlatformSecretKey == "" {
+		return fmt.Errorf("PLATFORM_SECRET_KEY tidak boleh kosong")
 	}
 	if c.UploadDir == "" {
 		return fmt.Errorf("UPLOAD_DIR tidak boleh kosong")

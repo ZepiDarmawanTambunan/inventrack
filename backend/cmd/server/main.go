@@ -10,7 +10,9 @@ package main
 import (
 	"flag"
 	"log/slog"
+	"net/http"
 	"os"
+	"time"
 
 	"inventrack/backend/internal/config"
 	"inventrack/backend/internal/database"
@@ -19,6 +21,7 @@ import (
 	"inventrack/backend/internal/repository"
 	"inventrack/backend/internal/router"
 	"inventrack/backend/internal/service"
+	"inventrack/backend/internal/util"
 )
 
 func main() {
@@ -140,9 +143,20 @@ func main() {
 		Repo: saasRepo, Users: userRepo, Logs: logRepo,
 		JWTSecret: cfg.JWTSecret, JWTTTL: cfg.JWTTTLHours,
 	}
+	// SaaS Fase 2: pengaturan platform terenkripsi (kunci diturunkan
+	// sekali dari PLATFORM_SECRET_KEY) + billing Midtrans Snap.
+	platformSvc := &service.PlatformSettingsService{
+		Repo: saasRepo, Kunci: util.TurunkanKunciPlatform(cfg.PlatformSecretKey),
+	}
+	billingSvc := &service.BillingService{
+		Repo: saasRepo, Saas: saasSvc, Platform: platformSvc, Logs: logRepo,
+		HTTPClient: &http.Client{Timeout: 30 * time.Second},
+	}
 	h := &handler.Handler{
 		Auth:         &service.AuthService{Users: userRepo, Logs: logRepo, JWTSecret: cfg.JWTSecret, JWTTTL: cfg.JWTTTLHours, Saas: saasSvc},
 		Saas:         saasSvc,
+		Platform:     platformSvc,
+		Billing:      billingSvc,
 		Items:        itemSvc,
 		DashboardSvc: &service.DashboardService{Items: itemRepo},
 		Logs:         logRepo,

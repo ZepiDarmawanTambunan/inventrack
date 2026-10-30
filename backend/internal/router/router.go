@@ -42,6 +42,11 @@ func New(cfg config.Config, h *handler.Handler) *gin.Engine {
 		middleware.CORS(cfg.AllowOrigins))
 
 	e.GET("/api/v1/health", h.Health)
+	// Webhook notifikasi Midtrans (SaaS Fase 2): PUBLIK tanpa JWT —
+	// keamanannya tanda tangan SHA-512 dengan server key platform
+	// yang diverifikasi BillingService. Harus di luar grup
+	// terproteksi & di luar SubscriptionGuard.
+	e.POST("/api/v1/webhooks/midtrans", h.MidtransWebhook)
 	e.POST("/api/v1/auth/login", h.Login)
 	// Pendaftaran perusahaan baru (publik): membuat perusahaan +
 	// Owner + trial 30 hari, membalas token (auto-login).
@@ -70,9 +75,19 @@ func New(cfg config.Config, h *handler.Handler) *gin.Engine {
 		// kunci membutuhkannya) maupun Master.
 		api.GET("/auth/me", h.Me)
 
+		// Konfigurasi publik platform (Fase 2): untuk pengguna
+		// terautentikasi mana pun (tenant & Master) — client key
+		// Snap, mode, client id Google. Di luar grup tenant agar
+		// tidak kena SubscriptionGuard/TenantOnly.
+		api.GET("/platform/public-config", h.PublicConfig)
+
 		// ---------- Area Master platform ----------
 		masterGrp := api.Group("/master", middleware.RequireMaster())
 		masterGrp.GET("/ringkasan", h.MasterSummary)
+		// Pengaturan platform terenkripsi (Fase 2): token Midtrans
+		// & Google — GET selalu ter-masking, PUT parsial.
+		masterGrp.GET("/pengaturan", h.MasterGetPengaturan)
+		masterGrp.PUT("/pengaturan", h.MasterPutPengaturan)
 
 		// ---------- Area tenant (aplikasi perusahaan) ----------
 		tenant := api.Group("", middleware.TenantOnly(),
@@ -81,6 +96,11 @@ func New(cfg config.Config, h *handler.Handler) *gin.Engine {
 			// Langganan: paket yang dijual (termasuk saat terkunci —
 			// prefix /billing/ ada di allowlist guard).
 			tenant.GET("/billing/paket", h.ListPlans)
+			// Billing (Fase 2): status/riwayat & checkout Snap —
+			// khusus pemegang izin billing.kelola (Owner bawaan).
+			billing := middleware.RequirePermission("billing.kelola")
+			tenant.GET("/billing/status", billing, h.BillingStatus)
+			tenant.POST("/billing/checkout", billing, h.BillingCheckout)
 
 			// ---------- Baca per modul (dijaga izin menu modulnya) ----------
 			tenant.GET("/dashboard", middleware.RequirePermission(rbac.MenuPerm("dashboard")), h.Dashboard)

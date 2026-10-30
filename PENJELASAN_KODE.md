@@ -2163,3 +2163,100 @@ disiapkan sekarang).
   `tiket.balas` sudah di katalog & matriks Owner; prefix
   `/tiket/*` sudah di allowlist SubscriptionGuard (perusahaan
   terkunci tetap dapat mengadu).
+
+### 22.7 Fase 2 — Billing Midtrans: pengaturan terenkripsi, checkout Snap, webhook (2026-10-30)
+
+*(Penomoran: catatan fase ini menempati 22.7 karena 22.1–22.6
+adalah dokumentasi Fase 1; isinya adalah dokumentasi Fase 2.)*
+
+**Migrasi 000008_billing** — dua kolom penghubung saja:
+`payments.redirect_url` (tautan halaman bayar Snap dari respons
+Midtrans) dan `subscriptions.payment_id` (+ indeks). Arah panah
+dari subscription ke payment karena urutan lahirnya memang begitu:
+payment dibuat saat checkout, subscription baru lahir saat webhook
+menyatakan lunas — satu payment membiayai tepat satu subscription,
+dan trial/manual tidak punya payment (payment_id NULL).
+
+**Pengaturan platform terenkripsi** (`service.PlatformSettingsService`
+di atas `platform_settings` Fase 1). Kunci yang dikenal:
+`midtrans_server_key`, `midtrans_client_key`, `midtrans_mode`
+(`sandbox` bawaan | `production`), `google_client_id`,
+`google_client_secret` (dipakai Fase 4). Semua nilai disimpan
+**terenkripsi AES-256-GCM** (`util.EnkripsiPlatform`; kunci 32 byte
+diturunkan SHA-256 dari env `PLATFORM_SECRET_KEY` — ditambahkan ke
+`docker-compose.yml` & `.env.example` dengan tanda WAJIB DIGANTI;
+mengganti frasa membuat nilai lama tak terbaca dan Master mengisi
+ulang). Endpoint Master (`RequireMaster`): `GET /master/pengaturan`
+mengembalikan token hanya sebagai `{diatur, ekor "…xxxx"}` — teks
+penuh token tidak pernah meninggalkan server; `PUT
+/master/pengaturan` bersifat parsial: field tak dikirim atau string
+kosong = nilai lama dipertahankan, penghapusan resmi lewat field
+`hapus_*` bernilai true; mode divalidasi dua nilai. `GET
+/platform/public-config` (pengguna terautentikasi mana pun)
+memaparkan hanya yang memang publik: `midtrans_terkonfigurasi`,
+`midtrans_client_key` utuh (memang untuk Snap JS), `midtrans_mode`,
+`google_terkonfigurasi`, `google_client_id`.
+
+**Alur billing** (`service.BillingService`, dijaga izin
+`billing.kelola` — bawaan hanya Owner):
+`POST /billing/checkout {plan_id}` memvalidasi plan aktif (404/422)
+dan konfigurasi (belum diatur → 422 "Pembayaran belum
+dikonfigurasi oleh pengelola platform."), membuat baris `payments`
+DULU (order_id `SUB-<companyID>-<unix>-<acak4>`, jumlah = harga plan
+saat itu, status `menunggu`), lalu memanggil Snap
+(`app.sandbox.midtrans.com` / `app.midtrans.com` menurut mode,
+Authorization Basic base64(server_key + ":"), timeout 30 dtk).
+Sukses → token + redirect_url disimpan; gagal (HTTP bukan 2xx /
+timeout) → payment ditandai `gagal` dan klien menerima **502
+berpesan ramah** tanpa rincian mentah Midtrans (kode HTTP Snap
+hanya dicatat di payload internal). Checkout TIDAK PERNAH
+menganggap pembayaran berhasil.
+`GET /billing/status` membalas langganan berjalan (jenis, status
+efektif, mulai, berakhir, sisa hari, nama paket) + riwayat
+subscriptions & payments perusahaan aktor sendiri.
+
+**Keamanan & idempotensi webhook** — `POST /webhooks/midtrans`
+publik tanpa JWT (di luar grup terproteksi), keamanannya tanda
+tangan resmi Midtrans: `signature_key = hex(sha512(order_id +
+status_code + gross_amount + server_key))`, dibandingkan konstan-
+waktu; server key diambil dari pengaturan platform terdekripsi
+(mode tak relevan untuk verifikasi). Signature salah / platform
+belum terkonfigurasi → **403**. Jumlah pada notifikasi harus sama
+dengan jumlah payment. Pemetaan: `settlement` atau `capture`
+(fraud `accept`) → **lunas**; `pending`/`capture` fraud
+`challenge` → menunggu; `deny`/`cancel` → gagal; `expire` →
+kedaluwarsa; status lain diabaikan. Transisi lunas berjalan dalam
+satu transaksi DB bersama penerbitan subscription-nya, dan
+**idempoten**: payment yang sudah lunas tidak diproses lagi —
+webhook yang sama dikirim ulang (Midtrans memang mengirim ulang)
+membalas 200 tanpa memperpanjang dua kali; notifikasi sah untuk
+order tak dikenal juga 200 tanpa perubahan. Masa periode baru
+**menumpuk**: mulai = berakhir langganan berjalan bila masih
+berlaku (trial pun dihitung), selain itu dari sekarang; berakhir =
+mulai + `durasi_bulan` plan (AddDate kalender).
+
+**Frontend /langganan**: kartu status (jenis berbahasa, tanggal
+mulai/berakhir, sisa hari, bilah proporsi masa berjalan), kisi
+paket dari `/billing/paket`, tombol "Pilih & Bayar" → checkout →
+snap.js dimuat dinamis sesuai mode dari public-config →
+`window.snap.pay` dengan callback Bahasa Indonesia (sukses/pending
+menyegarkan status + catatan bahwa konfirmasi resmi datang via
+webhook; tutup/error berpesan wajar). Belum terkonfigurasi →
+tombol nonaktif + keterangan. Tabel riwayat pembayaran &
+langganan dari `/billing/status`; pengguna tanpa `billing.kelola`
+melihat kartu ringkas dari /auth/me dan catatan bahwa pembayaran
+adalah wewenang Owner. AppShell kini juga mengecualikan `/tiket`
+dari layar kunci (selain `/langganan`), selaras allowlist guard.
+
+**Verifikasi (S24)**: Master PUT kunci dummy → GET ter-masking
+dengan asersi negatif teks penuh; checkout dummy dari VM uji
+membalas 502 terkendali (gerbang Midtrans tak terjangkau klien Go
+dalam batas waktu dari jaringan ini — payment tercatat `gagal`,
+order_id tetap ada); **simulasi webhook** bertanda tangan sah atas
+order itu melunasi & menerbitkan langganan yang menumpuk tepat
+dari akhir trial, pengiriman ulang tidak mengubah apa pun,
+signature salah 403; perusahaan kedaluwarsa tetap boleh checkout
+(dari allowlist) dan settlement-nya menghitung dari sekarang lalu
+membuka kunci; tanpa `billing.kelola` → 403; akhir seksi kunci
+dummy dihapus lagi lewat `hapus_*` sehingga platform_settings
+kembali kosong seperti seed.
