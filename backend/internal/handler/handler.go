@@ -50,6 +50,9 @@ type Handler struct {
 	// SaaS Fase 3 — panel Master penuh (perusahaan, akun, paket,
 	// pembayaran lintas perusahaan).
 	Admin *service.PlatformAdminService
+	// SaaS Fase 4 — Login dengan Google & tiket pengaduan.
+	Google *service.GoogleService
+	Tiket  *service.TicketService
 }
 
 // Health: pemeriksaan sederhana bahwa server hidup.

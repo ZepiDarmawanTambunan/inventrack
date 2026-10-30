@@ -1,0 +1,61 @@
+package handler
+
+// Handler Login dengan Google (SaaS Fase 4). Kedua endpoint ini
+// PUBLIK (tanpa token): browser dinavigasikan ke mari dari tombol
+// "Lanjutkan dengan Google", dan SEMUA hasil berupa pengalihan
+// 302 ke aplikasi web — tidak pernah JSON:
+//   - belum terkonfigurasi → /login?error=google_belum_diatur
+//   - state tidak sah      → /login?error=google_state
+//   - gagal lain           → /login?error=<kode service>
+//   - sukses               → /auth/google/selesai#token=<jwt>
+
+import (
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+
+	"inventrack/backend/internal/service"
+)
+
+// alihGoogle mengalihkan browser ke aplikasi web (basis
+// APP_PUBLIC_URL dari konfigurasi server).
+func (h *Handler) alihGoogle(c *gin.Context, tujuan string) {
+	c.Redirect(http.StatusFound, h.Google.Cfg.WebOrigin()+tujuan)
+}
+
+// GoogleStart: GET /api/v1/auth/google/start — awal alur OAuth.
+func (h *Handler) GoogleStart(c *gin.Context) {
+	if _, _, ok := h.Google.Terkonfigurasi(); !ok {
+		h.alihGoogle(c, "/login?error=google_belum_diatur")
+		return
+	}
+	urlTujuan, err := h.Google.URLMulai()
+	if err != nil {
+		h.alihGoogle(c, "/login?error=google_belum_diatur")
+		return
+	}
+	c.Redirect(http.StatusFound, urlTujuan)
+}
+
+// GoogleCallback: GET /api/v1/auth/google/callback?code&state —
+// tujuan pengalihan Google seusai pengguna memilih akun.
+func (h *Handler) GoogleCallback(c *gin.Context) {
+	// Pengguna membatalkan di sisi Google / Google menolak.
+	if c.Query("error") != "" || c.Query("code") == "" {
+		h.alihGoogle(c, "/login?error="+service.GoogleErrGagal)
+		return
+	}
+	if err := h.Google.VerifikasiState(c.Query("state")); err != nil {
+		h.alihGoogle(c, "/login?error=google_state")
+		return
+	}
+	_, token, kode := h.Google.Selesaikan(c.Request.Context(), c.Query("code"))
+	if kode != "" {
+		h.alihGoogle(c, "/login?error="+kode)
+		return
+	}
+	// Token di FRAGMENT (#) — tidak dikirim ke server mana pun
+	// dan tidak masuk log akses; halaman /auth/google/selesai
+	// membacanya dari location.hash lalu membersihkannya.
+	h.alihGoogle(c, "/auth/google/selesai#token="+token)
+}

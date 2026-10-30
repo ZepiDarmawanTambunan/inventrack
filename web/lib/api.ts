@@ -88,6 +88,8 @@ export interface RingkasanMaster {
   kedaluwarsa: number;
   suspend: number;
   total_akun: number;
+  /** SaaS Fase 4: tiket pengaduan yang masih terbuka. */
+  tiket_terbuka: number;
   pendapatan: { total_lunas: number; bulan_ini: number };
   berakhir_7_hari: { id: number; nama: string; berakhir: string; sisa_hari: number }[];
   pendaftaran_terbaru: {
@@ -170,6 +172,9 @@ export interface PengaturanPlatform {
   midtrans_client_key: StatusRahasia;
   google_client_id: string;
   google_client_secret: StatusRahasia;
+  /** Fase 4: redirect_uri efektif dari konfigurasi server —
+   *  daftarkan persis di Google Cloud Console. */
+  google_redirect_uri?: string;
 }
 
 /** Body PUT /master/pengaturan (parsial; kosong = tidak berubah). */
@@ -190,6 +195,49 @@ interface Halaman<T> {
   total: number;
   halaman: number;
   per_halaman: number;
+}
+
+// ---- Tiket pengaduan (SaaS Fase 4) ----
+
+/** Satu tiket pengaduan perusahaan ke Master platform. */
+export interface Tiket {
+  id: number;
+  company_id: number;
+  dibuat_oleh: number;
+  kategori: string; // Teknis | Pembayaran | Akun | Lainnya
+  prioritas: string; // Rendah | Sedang | Tinggi
+  judul: string;
+  status: string; // baru | diproses | menunggu | selesai | ditutup
+  progres: number; // 0..100
+  dibuat_pada: string;
+  diperbarui_pada: string;
+  ditutup_pada?: string;
+  nama_pembuat?: string;
+  nama_perusahaan?: string;
+}
+
+/** Satu pesan dalam utas tiket. */
+export interface TiketPesan {
+  id: number;
+  ticket_id: number;
+  pengirim_id?: number;
+  sisi: string; // owner | master | sistem
+  isi: string;
+  dibuat_pada: string;
+  nama_pengirim?: string;
+}
+
+/** Daftar tiket berpaginasi + hitungan per status. */
+export type DaftarTiket = Halaman<Tiket> & {
+  hitungan: Record<string, number>;
+};
+
+/** Detail tiket: tiket + utas (+ konteks untuk Master). */
+export interface DetailTiket {
+  tiket: Tiket;
+  pesan: TiketPesan[];
+  perusahaan?: { id: number; nama: string };
+  pembuat?: { id: number; nama: string; email: string };
 }
 
 export interface User {
@@ -468,6 +516,11 @@ export const api = {
   // pengguna terautentikasi mana pun.
   publicConfig: (token: string) =>
     request<KonfigurasiPublik>("/platform/public-config", token),
+  // SaaS Fase 4: varian ANONIM konfigurasi publik — endpoint-nya
+  // memang publik (semua nilai di dalamnya publik menurut desain),
+  // dibutuhkan halaman login/daftar SEBELUM sesi ada untuk
+  // memutuskan tombol "Lanjutkan dengan Google" aktif atau tidak.
+  konfigurasiPublik: () => request<KonfigurasiPublik>("/platform/public-config", null),
   // SaaS Fase 2: status + riwayat billing perusahaan sendiri
   // (server menjaga dengan izin billing.kelola).
   billingStatus: (token: string) => request<StatusBilling>("/billing/status", token),
@@ -661,6 +714,63 @@ export const apiMaster = {
       }
     >(`/master/pembayaran${u.toString() ? `?${u}` : ""}`, token);
   },
+
+  // ---- Tiket pengaduan (Fase 4) ----
+  daftarTiket: (
+    token: string,
+    p: { q?: string; status?: string; prioritas?: string; halaman?: number }
+  ) => {
+    const u = new URLSearchParams();
+    if (p.q) u.set("q", p.q);
+    if (p.status) u.set("status", p.status);
+    if (p.prioritas) u.set("prioritas", p.prioritas);
+    if (p.halaman) u.set("halaman", String(p.halaman));
+    return request<DaftarTiket>(`/master/tiket${u.toString() ? `?${u}` : ""}`, token);
+  },
+  detailTiket: (token: string, id: number) =>
+    request<DetailTiket>(`/master/tiket/${id}`, token),
+  balasTiket: (token: string, id: number, isi: string) =>
+    request<TiketPesan>(`/master/tiket/${id}/pesan`, token, {
+      method: "POST",
+      body: JSON.stringify({ isi }),
+    }),
+  kemajuanTiket: (
+    token: string,
+    id: number,
+    b: { status?: string; progres?: number }
+  ) =>
+    request<Tiket>(`/master/tiket/${id}/kemajuan`, token, {
+      method: "PUT",
+      body: JSON.stringify(b),
+    }),
+};
+
+/** Klien tiket pengaduan sisi TENANT (SaaS Fase 4) — route /tiket
+ * dijaga izin menu.tiket / tiket.buat / tiket.balas di server dan
+ * selalu tersaring perusahaan pemanggil. */
+export const apiTiket = {
+  daftar: (token: string, p: { status?: string; halaman?: number }) => {
+    const u = new URLSearchParams();
+    if (p.status) u.set("status", p.status);
+    if (p.halaman) u.set("halaman", String(p.halaman));
+    return request<DaftarTiket>(`/tiket${u.toString() ? `?${u}` : ""}`, token);
+  },
+  buat: (
+    token: string,
+    b: { kategori: string; prioritas: string; judul: string; isi: string }
+  ) =>
+    request<Tiket>("/tiket", token, {
+      method: "POST",
+      body: JSON.stringify(b),
+    }),
+  detail: (token: string, id: number) => request<DetailTiket>(`/tiket/${id}`, token),
+  balas: (token: string, id: number, isi: string) =>
+    request<TiketPesan>(`/tiket/${id}/pesan`, token, {
+      method: "POST",
+      body: JSON.stringify({ isi }),
+    }),
+  tutup: (token: string, id: number) =>
+    request<Tiket>(`/tiket/${id}/tutup`, token, { method: "POST", body: "{}" }),
 };
 
 // ---- M3: Persetujuan, Mutasi, Penghapusan, Perawatan ----

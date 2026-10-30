@@ -93,7 +93,14 @@ export default function PlatformPengaturanPage() {
       ? `Sudah diatur (berakhiran ${s.ekor ?? "••••"}) — kosongkan bila tidak berubah`
       : "Belum diatur";
 
-  const urlCallback = `${asal}/api/v1/auth/google/callback`;
+  // Fase 4: redirect_uri efektif kini DIHITUNG SERVER dari
+  // konfigurasinya (APP_PUBLIC_URL / GOOGLE_REDIRECT_BASE) dan
+  // dikirim sebagai google_redirect_uri — pakai itu bila ada,
+  // karena itulah yang benar-benar dipakai alur OAuth. Perkiraan
+  // dari origin browser hanya cadangan bila server belum
+  // mengirimnya.
+  const urlCallback =
+    cfg?.google_redirect_uri ?? `${asal}/api/v1/auth/google/callback`;
 
   return (
     <div style={{ maxWidth: 720 }}>

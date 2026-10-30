@@ -10,6 +10,8 @@ package service
 // baris baru dan semua pembaca langsung melihat keadaan terbaru.
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"math"
 	"sort"
@@ -32,9 +34,12 @@ func (e *ErrKonflik) Error() string { return e.Msg }
 
 // SaasService menampung repo platform SaaS.
 type SaasService struct {
-	Repo      *repository.SaasRepo
-	Users     *repository.UserRepo
-	Logs      *repository.LogRepo
+	Repo  *repository.SaasRepo
+	Users *repository.UserRepo
+	Logs  *repository.LogRepo
+	// Tiket (SaaS Fase 4, opsional): sumber hitungan tiket terbuka
+	// untuk ringkasan Master. Boleh kosong (hitungan 0).
+	Tiket     *repository.TicketRepo
 	JWTSecret string
 	JWTTTL    int
 }
@@ -219,6 +224,84 @@ func (s *SaasService) Register(in RegisterInput) (*RegisterResult, error) {
 	return &RegisterResult{Token: token, User: u}, nil
 }
 
+// DaftarkanDariGoogle (SaaS Fase 4) adalah PROVISIONING OTOMATIS
+// untuk pengguna Google yang emailnya belum dikenal: dalam SATU
+// transaksi dibuat perusahaan baru (nama bawaan dari profil
+// Google — dapat diganti Owner kemudian), peran & unit bawaan
+// tenant, akun Owner dengan google_sub tertaut, dan langganan
+// trial 30 hari — persis hasil akhir Register, hanya saja tanpa
+// kata sandi yang dipilih pengguna: kata sandinya ACAK dan tidak
+// pernah dipakai (masuk selalu lewat Google; pengguna dapat
+// menggantinya dari halaman Profil bila ingin punya kata sandi).
+// Token diterbitkan pemanggil (GoogleService) agar pembangun
+// klaimnya satu.
+func (s *SaasService) DaftarkanDariGoogle(email, namaPerusahaan, namaPemilik, googleSub string) (*models.User, error) {
+	email = strings.ToLower(strings.TrimSpace(email))
+	namaPerusahaan = strings.TrimSpace(namaPerusahaan)
+	if namaPerusahaan == "" {
+		namaPerusahaan = "Perusahaan Baru"
+	}
+	namaPemilik = strings.TrimSpace(namaPemilik)
+	if namaPemilik == "" {
+		namaPemilik = email
+	}
+	acak := make([]byte, 24)
+	if _, err := rand.Read(acak); err != nil {
+		return nil, err
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(hex.EncodeToString(acak)), bcrypt.DefaultCost)
+	if err != nil {
+		return nil, err
+	}
+	db := s.Repo.DB
+	var userID int64
+	err = db.Transaction(func(tx *gorm.DB) error {
+		saasTx := &repository.SaasRepo{DB: tx}
+		cid, err := saasTx.CreateCompany(namaPerusahaan)
+		if err != nil {
+			return err
+		}
+		if err := repository.SeedTenantDefaults(tx, cid, namaPerusahaan); err != nil {
+			return err
+		}
+		usersTx := &repository.UserRepo{DB: tx}
+		uid, err := usersTx.InsertUser(&models.User{
+			CompanyID: &cid, Name: namaPemilik, Email: email,
+			PasswordHash: string(hash), Role: models.RoleOwner, Active: true,
+		})
+		if err != nil {
+			return err
+		}
+		userID = uid
+		if err := tx.Table("users").Where("id = ?", uid).
+			Update("google_sub", googleSub).Error; err != nil {
+			return err
+		}
+		now := time.Now()
+		return saasTx.InsertSubscription(&models.Subscription{
+			CompanyID: cid, Jenis: "trial", Status: "aktif",
+			Mulai:    now.Format("2006-01-02 15:04:05"),
+			Berakhir: now.AddDate(0, 0, 30).Format("2006-01-02 15:04:05"),
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	u, err := s.Users.FindByID(userID)
+	if err != nil || u == nil {
+		return nil, err
+	}
+	_ = s.Logs.Insert(models.ActivityLog{
+		CompanyID: u.CompanyIDValue(), UserID: &u.ID, UserName: u.Name,
+		Action: "REGISTER_GOOGLE", Entity: "companies",
+		EntityID:    fmt.Sprint(u.CompanyIDValue()),
+		Description: "Mendaftarkan perusahaan " + namaPerusahaan + " lewat Google (trial 30 hari) dan menjadi Owner pertamanya",
+	})
+	u.PasswordHash = ""
+	s.PerkayaUser(u)
+	return u, nil
+}
+
 // PaketAktif mengembalikan paket yang sedang dijual (untuk halaman
 // Langganan & checkout Fase 2).
 func (s *SaasService) PaketAktif() ([]models.Plan, error) {
@@ -252,12 +335,15 @@ type PerusahaanTerbaruView struct {
 // /platform: perusahaan per status langganan, total akun, pendapatan,
 // dan daftar-daftar terbaru (Fase 3 memperluas bentuk Fase 1).
 type RingkasanMaster struct {
-	TotalPerusahaan    int                     `json:"total_perusahaan"`
-	Trial              int                     `json:"trial"`
-	Aktif              int                     `json:"aktif"`
-	Kedaluwarsa        int                     `json:"kedaluwarsa"`
-	Suspend            int                     `json:"suspend"`
-	TotalAkun          int                     `json:"total_akun"`
+	TotalPerusahaan int `json:"total_perusahaan"`
+	Trial           int `json:"trial"`
+	Aktif           int `json:"aktif"`
+	Kedaluwarsa     int `json:"kedaluwarsa"`
+	Suspend         int `json:"suspend"`
+	TotalAkun       int `json:"total_akun"`
+	// TiketTerbuka (SaaS Fase 4): tiket pengaduan yang masih
+	// menunggu tindak lanjut Master (baru + diproses + menunggu).
+	TiketTerbuka       int                     `json:"tiket_terbuka"`
 	Pendapatan         PendapatanRingkas       `json:"pendapatan"`
 	Berakhir7Hari      []BerakhirDekatView     `json:"berakhir_7_hari"`
 	PendaftaranTerbaru []PerusahaanTerbaruView `json:"pendaftaran_terbaru"`
@@ -326,6 +412,13 @@ func (s *SaasService) Ringkasan() (*RingkasanMaster, error) {
 		return nil, err
 	}
 	r.TotalAkun = total
+	// Tiket terbuka (Fase 4): best-effort dari repo tiket bila
+	// terpasang — kegagalannya tidak menggagalkan ringkasan.
+	if s.Tiket != nil {
+		if n, err := s.Tiket.HitunganTerbuka(); err == nil {
+			r.TiketTerbuka = n
+		}
+	}
 	totalLunas, lunasBulanIni, _, err := s.Repo.StatistikPembayaran()
 	if err != nil {
 		return nil, err

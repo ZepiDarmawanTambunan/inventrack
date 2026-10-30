@@ -157,12 +157,26 @@ func main() {
 	adminSvc := &service.PlatformAdminService{
 		Repo: saasRepo, Saas: saasSvc, Logs: logRepo,
 	}
+	// SaaS Fase 4: tiket pengaduan (sumber hitungan terbuka untuk
+	// ringkasan Master dipasang ke SaasService) + Login Google.
+	tiketRepo := &repository.TicketRepo{DB: gdb}
+	saasSvc.Tiket = tiketRepo
+	tiketSvc := &service.TicketService{
+		Repo: tiketRepo, Notif: notifRepo, Logs: logRepo,
+		Saas: saasRepo, Users: userRepo,
+	}
+	googleSvc := &service.GoogleService{
+		Cfg: cfg, Atur: platformSvc, Users: userRepo,
+		Saas: saasSvc, Logs: logRepo,
+	}
 	h := &handler.Handler{
 		Auth:         &service.AuthService{Users: userRepo, Logs: logRepo, JWTSecret: cfg.JWTSecret, JWTTTL: cfg.JWTTTLHours, Saas: saasSvc},
 		Saas:         saasSvc,
 		Platform:     platformSvc,
 		Billing:      billingSvc,
 		Admin:        adminSvc,
+		Google:       googleSvc,
+		Tiket:        tiketSvc,
 		Items:        itemSvc,
 		DashboardSvc: &service.DashboardService{Items: itemRepo},
 		Logs:         logRepo,

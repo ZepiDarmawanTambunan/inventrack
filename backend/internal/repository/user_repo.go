@@ -75,7 +75,7 @@ func (r *UserRepo) enrich(u *models.User) {
 // dibaca sekali jalan — bukan query per baris).
 func (r *UserRepo) userQuery() *gorm.DB {
 	return r.DB.Table("users").
-		Select("users.id, users.company_id, users.is_master, users.name, users.email, users.password_hash, users.role, users.extra_role, users.unit_id, units.name AS unit_name, users.active, users.created_at").
+		Select("users.id, users.company_id, users.is_master, users.name, users.email, users.password_hash, users.google_sub, users.role, users.extra_role, users.unit_id, units.name AS unit_name, users.active, users.created_at").
 		Joins("LEFT JOIN units ON units.id = users.unit_id")
 }
 
@@ -103,6 +103,15 @@ func (r *UserRepo) FindByID(id int64) (*models.User, error) {
 		r.enrich(&u)
 	}
 	return &u, err
+}
+
+// SetGoogleSub menautkan pengenal subjek Google ke akun (SaaS
+// Fase 4): dipanggil saat pengguna pertama kali masuk lewat Google
+// — pencocokan berikutnya cukup lewat email unik global, sub ini
+// menjadi bukti tautan & jangkar identitas Google-nya.
+func (r *UserRepo) SetGoogleSub(userID int64, sub string) error {
+	return r.DB.Table("users").Where("id = ?", userID).
+		Update("google_sub", sub).Error
 }
 
 // ListUnits mengembalikan unit kerja milik satu tenant

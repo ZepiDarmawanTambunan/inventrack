@@ -192,7 +192,14 @@ type PemeriksaLangganan func(companyID int64) (string, error)
 // tetap boleh diakses perusahaan yang langganannya KEDALUWARSA:
 // profil (untuk layar kunci), langganan & pembayaran (untuk
 // memperpanjang), tiket pengaduan, dan konfigurasi platform publik.
-var jalurBebasKedaluwarsa = []string{"/auth/me", "/billing/", "/tiket/", "/platform/"}
+//
+// PERBAIKAN Fase 4: entri tiket adalah "/tiket" TANPA garis miring
+// ekor. Sebelumnya "/tiket/" membuat jalur persis "/tiket" (GET
+// daftar & POST buat tiket tenant) TIDAK cocok dengan pencocokan
+// awalan di jalurBebas, sehingga perusahaan kedaluwarsa justru
+// terhalang 402 saat hendak membuat tiket — jalan keluar yang
+// justru harus selalu terbuka.
+var jalurBebasKedaluwarsa = []string{"/auth/me", "/billing/", "/tiket", "/platform/"}
 
 // jalurBebasSuspend jauh lebih sempit: perusahaan yang DISUSPEND
 // Master hanya boleh membaca profilnya dan memakai TIKET pengaduan
@@ -201,7 +208,7 @@ var jalurBebasKedaluwarsa = []string{"/auth/me", "/billing/", "/tiket/", "/platf
 // sekadar keterlambatan bayar; jalan keluarnya adalah menghubungi
 // Master lewat tiket, bukan membayar sendiri. Perbedaan ini
 // disengaja sejak Fase 3 dan didokumentasikan di PENJELASAN_KODE.
-var jalurBebasSuspend = []string{"/auth/me", "/tiket/"}
+var jalurBebasSuspend = []string{"/auth/me", "/tiket"}
 
 func jalurBebas(j string, daftar []string) bool {
 	for _, p := range daftar {

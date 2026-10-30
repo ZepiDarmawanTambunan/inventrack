@@ -51,6 +51,19 @@ func New(cfg config.Config, h *handler.Handler) *gin.Engine {
 	// Pendaftaran perusahaan baru (publik): membuat perusahaan +
 	// Owner + trial 30 hari, membalas token (auto-login).
 	e.POST("/api/v1/auth/register", h.RegisterCompany)
+	// Login dengan Google (SaaS Fase 4): PUBLIK — browser
+	// dinavigasikan ke start dari halaman login/daftar dan Google
+	// mengalihkan kembali ke callback. Selalu membalas 302 ke
+	// aplikasi web (tidak pernah JSON).
+	e.GET("/api/v1/auth/google/start", h.GoogleStart)
+	e.GET("/api/v1/auth/google/callback", h.GoogleCallback)
+	// Konfigurasi publik platform (Fase 2, dibuka publik Fase 4):
+	// client key Snap, mode & client id Google dibutuhkan SEBELUM
+	// login (tombol Google di /login & muat snap.js di halaman
+	// langganan pra-sesi) — semua nilainya memang publik menurut
+	// desain (server key/secret TIDAK pernah ikut). Boleh publik
+	// juga berarti bebas dari SubscriptionGuard.
+	e.GET("/api/v1/platform/public-config", h.PublicConfig)
 
 	// Pemeriksa langganan untuk SubscriptionGuard — nil bila layanan
 	// SaaS tidak terpasang (guard nonaktif; pemakaian tes lama).
@@ -75,12 +88,6 @@ func New(cfg config.Config, h *handler.Handler) *gin.Engine {
 		// kunci membutuhkannya) maupun Master.
 		api.GET("/auth/me", h.Me)
 
-		// Konfigurasi publik platform (Fase 2): untuk pengguna
-		// terautentikasi mana pun (tenant & Master) — client key
-		// Snap, mode, client id Google. Di luar grup tenant agar
-		// tidak kena SubscriptionGuard/TenantOnly.
-		api.GET("/platform/public-config", h.PublicConfig)
-
 		// ---------- Area Master platform ----------
 		masterGrp := api.Group("/master", middleware.RequireMaster())
 		masterGrp.GET("/ringkasan", h.MasterSummary)
@@ -104,6 +111,12 @@ func New(cfg config.Config, h *handler.Handler) *gin.Engine {
 		masterGrp.PUT("/paket/:id", h.MasterUpdatePaket)
 		masterGrp.DELETE("/paket/:id", h.MasterDeletePaket)
 		masterGrp.GET("/pembayaran", h.MasterListPembayaran)
+		// Tiket pengaduan (Fase 4): antrean lintas perusahaan,
+		// balasan Master, dan pembaruan kemajuan (status/progres).
+		masterGrp.GET("/tiket", h.MasterListTiket)
+		masterGrp.GET("/tiket/:id", h.MasterDetailTiket)
+		masterGrp.POST("/tiket/:id/pesan", h.MasterBalasTiket)
+		masterGrp.PUT("/tiket/:id/kemajuan", h.MasterKemajuanTiket)
 
 		// ---------- Area tenant (aplikasi perusahaan) ----------
 		tenant := api.Group("", middleware.TenantOnly(),
@@ -117,6 +130,15 @@ func New(cfg config.Config, h *handler.Handler) *gin.Engine {
 			billing := middleware.RequirePermission("billing.kelola")
 			tenant.GET("/billing/status", billing, h.BillingStatus)
 			tenant.POST("/billing/checkout", billing, h.BillingCheckout)
+			// Tiket pengaduan ke Master (Fase 4): lihat = izin menu
+			// tiket, buat = tiket.buat, balas = tiket.balas. Prefix
+			// /tiket ada di allowlist SubscriptionGuard — perusahaan
+			// kedaluwarsa/disuspend tetap dapat mengadu.
+			tenant.GET("/tiket", middleware.RequirePermission(rbac.MenuPerm("tiket")), h.ListTiket)
+			tenant.POST("/tiket", middleware.RequirePermission("tiket.buat"), h.CreateTiket)
+			tenant.GET("/tiket/:id", middleware.RequirePermission(rbac.MenuPerm("tiket")), h.DetailTiket)
+			tenant.POST("/tiket/:id/pesan", middleware.RequirePermission("tiket.balas"), h.BalasTiket)
+			tenant.POST("/tiket/:id/tutup", middleware.RequirePermission("tiket.balas"), h.TutupTiket)
 
 			// ---------- Baca per modul (dijaga izin menu modulnya) ----------
 			tenant.GET("/dashboard", middleware.RequirePermission(rbac.MenuPerm("dashboard")), h.Dashboard)

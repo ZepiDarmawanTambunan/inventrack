@@ -6,6 +6,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import TombolGoogle from "@/components/TombolGoogle";
 import { useAuthStore } from "@/store/auth";
 
 export default function DaftarPage() {
@@ -85,6 +86,12 @@ export default function DaftarPage() {
         <button className="btn" style={{ width: "100%", justifyContent: "center" }} disabled={loading}>
           {loading ? "Membuat akun…" : "Daftar & Mulai Trial"}
         </button>
+        <TombolGoogle />
+        <p className="hint" style={{ textAlign: "center" }}>
+          Dengan Google, perusahaan dibuat otomatis dari nama akun
+          Google Anda (dapat diganti kemudian) dan trial 30 hari
+          langsung berjalan.
+        </p>
         <p className="hint" style={{ textAlign: "center", marginBottom: 0 }}>
           Sudah punya akun? <Link href="/login">Masuk di sini</Link>
         </p>

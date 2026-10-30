@@ -104,7 +104,7 @@ reset_db() {
 
 echo "Reset database uji ke seed murni…"
 reset_db
-check_eq "skema database uji di versi terakhir (9)" "9" "$(schema_version)"
+check_eq "skema database uji di versi terakhir (10)" "10" "$(schema_version)"
 
 PORT="$TEST_PORT" JWT_SECRET="$JWT_SECRET_E2E" UPLOAD_DIR="$UPLOADS" \
   CORS_ORIGIN="http://localhost:3000" SEED=false \
@@ -1316,7 +1316,15 @@ check_eq "S24 public-config: Midtrans terkonfigurasi" "true" "$(jqget '.data.mid
 check_eq "S24 public-config: client key publik terbaca utuh" "$CK24" "$(jqget '.data.midtrans_client_key')"
 check_not_contains "S24 public-config TIDAK memuat server key" "$BODY" "$SK24"
 req GET /platform/public-config ""
-check_eq "S24 public-config tanpa token → 401" "401" "$CODE"
+# PENYESUAIAN FASE 4: endpoint ini DIBUKA PUBLIK (tombol Google di
+# /login & /daftar harus membaca status konfigurasi SEBELUM sesi
+# ada; semua nilai di dalamnya memang publik menurut desain —
+# client key Snap & client id Google — sedangkan server key tetap
+# TIDAK pernah ikut). Dulu diasertikan 401; kini 200 + negatif
+# server key dipertahankan.
+check_eq "S24 public-config tanpa token → 200 (dibuka publik di Fase 4)" "200" "$CODE"
+check_eq "S24 public-config anonim: Midtrans tetap terkonfigurasi" "true" "$(jqget '.data.midtrans_terkonfigurasi')"
+check_not_contains "S24 public-config anonim TIDAK memuat server key" "$BODY" "$SK24"
 
 # Perusahaan A: trial berjalan → checkout → webhook settlement →
 # langganan berbayar MENUMPUK dari akhir trial (bukan dari sekarang).
@@ -1655,6 +1663,213 @@ check_eq "S25 paket uji terhapus setelah rujukannya dibersihkan" "200" "$CODE"
   "DELETE FROM platform_settings" 2>/dev/null
 req GET /master/pengaturan "$MASTER_T"
 check_eq "S25 platform_settings kembali kosong (server key belum diatur)" "false" "$(jqget '.data.midtrans_server_key.diatur')"
+
+# =============================================================================
+section "S26 — SaaS Fase 4: Login dengan Google (alur HTTP)"
+# =============================================================================
+# Yang dikunci di sini: perilaku HTTP alur OAuth dari VM uji —
+# start belum terkonfigurasi → 302 ke /login?error=
+# google_belum_diatur; Master memasang kredensial DUMMY →
+# /master/pengaturan memuat google_redirect_uri TERHITUNG
+# (APP_PUBLIC_URL bawaan server uji = http://localhost:3000) dan
+# secret tetap ter-masking; start → 302 ke accounts.google.com
+# memuat client_id dummy + redirect_uri + scope + state + prompt;
+# callback state rusak → google_state; callback code palsu dengan
+# state SAH → google_gagal dan BUKAN 500 (penukaran kode ke Google
+# gagal terkendali apa pun sebab jaringannya). Pencocokan pengguna
+# & provisioning otomatisnya dibuktikan uji unit Go lewat jahitan
+# profil tersimulasi (google_service_test.go) — alur hidup penuh
+# butuh Client ID asli + redirect terdaftar di Google Cloud
+# Console. Kredensial dummy dibersihkan lagi di akhir seksi.
+MASTER_T="$(login master@inventrack.local)"
+LOC_S26=""; CODE_S26=""
+alihkan_cek() { # path -> mengisi LOC_S26 & CODE_S26 (tanpa mengikuti 302)
+  local out
+  out="$(curl -s -D - -o /dev/null -w '\n%{http_code}' "$API$1")"
+  CODE_S26="$(printf '%s' "$out" | tail -n 1)"
+  LOC_S26="$(printf '%s' "$out" | tr -d '\r' | awk 'tolower($1)=="location:" {print $2}')"
+}
+
+alihkan_cek /auth/google/start
+check_eq "S26 start belum terkonfigurasi → 302" "302" "$CODE_S26"
+check_eq "S26 start belum terkonfigurasi → /login?error=google_belum_diatur" \
+  "http://localhost:3000/login?error=google_belum_diatur" "$LOC_S26"
+
+req PUT /master/pengaturan "$MASTER_T" '{"google_client_id":"GOOGLE-DUMMY-s26.apps.googleusercontent.com","google_client_secret":"GOCSX-DUMMYs26"}'
+check_eq "S26 Master memasang kredensial Google dummy → 200" "200" "$CODE"
+req GET /master/pengaturan "$MASTER_T"
+check_eq "S26 pengaturan memuat google_redirect_uri efektif" \
+  "http://localhost:3000/api/v1/auth/google/callback" "$(jqget '.data.google_redirect_uri')"
+check_eq "S26 Google client secret ditandai diatur (ter-masking)" "true" "$(jqget '.data.google_client_secret.diatur')"
+check_not_contains "S26 respons pengaturan TIDAK memuat secret Google utuh" "$BODY" "GOCSX-DUMMYs26"
+req GET /platform/public-config ""
+check_eq "S26 public-config anonim: Google terkonfigurasi" "true" "$(jqget '.data.google_terkonfigurasi')"
+check_eq "S26 public-config anonim: client id Google terbaca" \
+  "GOOGLE-DUMMY-s26.apps.googleusercontent.com" "$(jqget '.data.google_client_id')"
+check_not_contains "S26 public-config anonim TIDAK memuat client secret" "$BODY" "GOCSX-DUMMYs26"
+
+alihkan_cek /auth/google/start
+check_eq "S26 start terkonfigurasi → 302" "302" "$CODE_S26"
+case "$LOC_S26" in
+  https://accounts.google.com/o/oauth2/v2/auth*) ok "S26 start → 302 ke accounts.google.com";;
+  *) fail "S26 start → 302 ke accounts.google.com — aktual [$LOC_S26]";;
+esac
+check_contains "S26 URL Google memuat client_id dummy" "$LOC_S26" "client_id=GOOGLE-DUMMY-s26.apps.googleusercontent.com"
+check_contains "S26 URL Google memuat redirect_uri efektif" "$LOC_S26" "redirect_uri=http%3A%2F%2Flocalhost%3A3000%2Fapi%2Fv1%2Fauth%2Fgoogle%2Fcallback"
+check_contains "S26 URL Google memuat scope openid email profile" "$LOC_S26" "scope=openid+email+profile"
+check_contains "S26 URL Google memuat prompt pilih akun" "$LOC_S26" "prompt=select_account"
+STATE26="$(printf '%s' "$LOC_S26" | sed -n 's/.*[?&]state=\([^&]*\).*/\1/p')"
+[ -n "$STATE26" ] && ok "S26 URL Google memuat state bertanda tangan" || fail "S26 URL Google memuat state bertanda tangan"
+
+alihkan_cek '/auth/google/callback?code=palsu&state=rusak.total'
+check_eq "S26 callback state rusak → 302 (bukan 500)" "302" "$CODE_S26"
+check_eq "S26 callback state rusak → /login?error=google_state" \
+  "http://localhost:3000/login?error=google_state" "$LOC_S26"
+alihkan_cek "/auth/google/callback?code=kode-palsu-s26&state=$STATE26"
+check_eq "S26 callback code palsu → 302 (bukan 500)" "302" "$CODE_S26"
+check_eq "S26 callback code palsu → /login?error=google_gagal" \
+  "http://localhost:3000/login?error=google_gagal" "$LOC_S26"
+alihkan_cek '/auth/google/callback?error=access_denied'
+check_eq "S26 callback ditolak pengguna di Google → google_gagal" \
+  "http://localhost:3000/login?error=google_gagal" "$LOC_S26"
+
+req PUT /master/pengaturan "$MASTER_T" '{"hapus_google_client_id":true,"hapus_google_client_secret":true}'
+check_eq "S26 kredensial Google dummy dibersihkan → 200" "200" "$CODE"
+req GET /platform/public-config ""
+check_eq "S26 public-config anonim: Google kembali belum terkonfigurasi" "false" "$(jqget '.data.google_terkonfigurasi')"
+alihkan_cek /auth/google/start
+check_eq "S26 start kembali ke google_belum_diatur" \
+  "http://localhost:3000/login?error=google_belum_diatur" "$LOC_S26"
+
+# =============================================================================
+section "S27 — SaaS Fase 4: tiket pengaduan Owner → Master"
+# =============================================================================
+# Alur penuh yang dikunci: Owner A membuat tiket → Master
+# melihatnya di antrean & ringkasan tiket_terbuka naik → Master
+# membalas + kemajuan diproses/50 → Owner membaca status, progres,
+# pesan sistem & NOTIFIKASInya → Owner membalas → Master
+# menyelesaikan (progres TERPAKSA 100) → Owner menutup → balasan
+# sesudah tutup 422 dari kedua sisi. Isolasi & gerbang: perusahaan
+# B ke tiket A = 404; Admin Inventaris (tanpa izin tiket) GET
+# /tiket = 403; token tenant ke /master/tiket = 403; Owner
+# perusahaan KEDALUWARSA tetap POST /tiket 201 (perbaikan
+# allowlist jalurBebas Fase 4 — path persis /tiket kini lolos).
+MASTER_T="$(login master@inventrack.local)"
+SA="$(login superadmin@inventrack.local)"
+BAGAS="$(login bagas@inventrack.local)"
+
+req POST /auth/register "" '{"nama_perusahaan":"PT Uji Tiket","nama":"Tito Tiket","email":"ownertiket@uji.local","kata_sandi":"inventrack123"}'
+check_eq "S27 register perusahaan A → 201" "201" "$CODE"
+OA27="$(jqget '.data.token // empty')"
+req POST /auth/register "" '{"nama_perusahaan":"PT Uji Tiket B","nama":"Bara Tiket","email":"ownerb@uji.local","kata_sandi":"inventrack123"}'
+check_eq "S27 register perusahaan B → 201" "201" "$CODE"
+OB27="$(jqget '.data.token // empty')"
+
+req GET /master/ringkasan "$MASTER_T"
+TERBUKA0="$(jqget '.data.tiket_terbuka')"
+
+req POST /tiket "$OA27" '{"kategori":"Teknis","prioritas":"Tinggi","judul":"Uji tiket S27 tombol simpan macet","isi":"Sejak pagi tombol simpan barang tidak merespons sama sekali."}'
+check_eq "S27 Owner A buat tiket → 201" "201" "$CODE"
+check_eq "S27 tiket baru berstatus baru" "baru" "$(jqget '.data.status')"
+check_eq "S27 tiket baru berprogres 0" "0" "$(jqget '.data.progres')"
+TID27="$(jqget '.data.id')"
+
+req GET /tiket "$OA27"
+check_eq "S27 daftar tiket A memuat tepat tiketnya" "1" "$(jqget '.data.total')"
+check_eq "S27 hitungan status A: baru = 1" "1" "$(jqget '.data.hitungan.baru')"
+req GET "/tiket/$TID27" "$OA27"
+check_eq "S27 detail A memuat pesan pertama dari isi pengaduan" "1" "$(jqget '.data.pesan | length')"
+check_eq "S27 pesan pertama bersisi owner" "owner" "$(jqget '.data.pesan[0].sisi')"
+
+req GET "/master/tiket?q=S27" "$MASTER_T"
+check_eq "S27 Master menemukan tiket A lewat pencarian" "$TID27" "$(jqget '.data.daftar[0].id')"
+check_eq "S27 daftar Master memuat nama perusahaan A" "PT Uji Tiket" "$(jqget '.data.daftar[0].nama_perusahaan')"
+req GET /master/ringkasan "$MASTER_T"
+check_eq "S27 ringkasan tiket_terbuka naik satu" "$((TERBUKA0 + 1))" "$(jqget '.data.tiket_terbuka')"
+
+req GET /tiket "$BAGAS"
+check_eq "S27 Admin Inventaris tanpa izin tiket GET /tiket → 403" "403" "$CODE"
+req GET "/tiket/$TID27" "$OB27"
+check_eq "S27 perusahaan B membuka tiket A → 404" "404" "$CODE"
+req POST "/tiket/$TID27/pesan" "$OB27" '{"isi":"ikut nimbrung"}'
+check_eq "S27 perusahaan B membalas tiket A → 404" "404" "$CODE"
+req GET /master/tiket "$OA27"
+check_eq "S27 token tenant ke /master/tiket → 403" "403" "$CODE"
+req GET /master/tiket ""
+check_eq "S27 tanpa token ke /master/tiket → 401" "401" "$CODE"
+
+req POST /tiket "$OA27" '{"kategori":"Ngawur","judul":"x","isi":"y"}'
+check_eq "S27 kategori tak dikenal → 422" "422" "$CODE"
+req POST /tiket "$OA27" '{"kategori":"Teknis","judul":"","isi":"y"}'
+check_eq "S27 judul kosong → 422" "422" "$CODE"
+req POST /tiket "$OA27" '{"kategori":"Teknis","judul":"tanpa isi"}'
+check_eq "S27 isi kosong → 422" "422" "$CODE"
+
+req POST "/master/tiket/$TID27/pesan" "$MASTER_T" '{"isi":"Terima kasih laporannya, kami periksa sekarang."}'
+check_eq "S27 Master membalas tiket → 201" "201" "$CODE"
+check_eq "S27 balasan Master bersisi master" "master" "$(jqget '.data.sisi')"
+req PUT "/master/tiket/$TID27/kemajuan" "$MASTER_T" '{"status":"diproses","progres":50}'
+check_eq "S27 Master kemajuan diproses/50 → 200" "200" "$CODE"
+check_eq "S27 status tiket menjadi diproses" "diproses" "$(jqget '.data.status')"
+check_eq "S27 progres tiket menjadi 50" "50" "$(jqget '.data.progres')"
+req PUT "/master/tiket/$TID27/kemajuan" "$MASTER_T" '{"progres":150}'
+check_eq "S27 progres di atas 100 → 422" "422" "$CODE"
+req PUT "/master/tiket/$TID27/kemajuan" "$MASTER_T" '{}'
+check_eq "S27 kemajuan kosong → 422" "422" "$CODE"
+
+req GET "/tiket/$TID27" "$OA27"
+check_eq "S27 Owner membaca status diproses" "diproses" "$(jqget '.data.tiket.status')"
+check_eq "S27 Owner membaca progres 50" "50" "$(jqget '.data.tiket.progres')"
+check_contains "S27 utas Owner memuat pesan sistem kemajuan" "$BODY" "Status diubah menjadi Diproses"
+check_contains "S27 utas Owner memuat balasan Master" "$BODY" "kami periksa sekarang"
+req GET "/notifications?limit=10" "$OA27"
+check_contains "S27 Owner menerima notifikasi kemajuan tiket" "$BODY" "Kemajuan tiket pengaduan"
+
+req POST "/tiket/$TID27/pesan" "$OA27" '{"isi":"Baik, kami tunggu kabar berikutnya."}'
+check_eq "S27 Owner membalas → 201" "201" "$CODE"
+
+req PUT "/master/tiket/$TID27/kemajuan" "$MASTER_T" '{"status":"selesai"}'
+check_eq "S27 Master menyelesaikan tiket → 200" "200" "$CODE"
+check_eq "S27 status menjadi selesai" "selesai" "$(jqget '.data.status')"
+check_eq "S27 progres TERPAKSA 100 saat selesai" "100" "$(jqget '.data.progres')"
+
+req POST "/tiket/$TID27/tutup" "$OA27" '{}'
+check_eq "S27 Owner menutup tiket selesai → 200" "200" "$CODE"
+check_eq "S27 status menjadi ditutup" "ditutup" "$(jqget '.data.status')"
+[ -n "$(jqget '.data.ditutup_pada')" ] && ok "S27 ditutup_pada terisi" || fail "S27 ditutup_pada terisi"
+req POST "/tiket/$TID27/pesan" "$OA27" '{"isi":"halo, masih di sana?"}'
+check_eq "S27 balas tiket ditutup (tenant) → 422" "422" "$CODE"
+req POST "/master/tiket/$TID27/pesan" "$MASTER_T" '{"isi":"halo?"}'
+check_eq "S27 balas tiket ditutup (Master) → 422" "422" "$CODE"
+req POST "/tiket/$TID27/tutup" "$OA27" '{}'
+check_eq "S27 menutup ulang tiket ditutup → 422" "422" "$CODE"
+
+req POST /tiket "$OA27" '{"kategori":"Akun","judul":"Tiket kedua S27 uji tutup dini","isi":"Tiket ini belum selesai tetapi dicoba ditutup."}'
+check_eq "S27 Owner A buat tiket kedua → 201" "201" "$CODE"
+TID27B="$(jqget '.data.id')"
+req POST "/tiket/$TID27B/tutup" "$OA27" '{}'
+check_eq "S27 menutup tiket yang belum selesai → 422" "422" "$CODE"
+
+# Perusahaan B dibuat kedaluwarsa: aplikasi terkunci (402) TETAPI
+# tiket tetap jalan — inilah perbaikan allowlist Fase 4.
+"$MYSQL_BIN" -h127.0.0.1 -uinventrack -pinventrack inventrack_test -e \
+  "UPDATE subscriptions SET berakhir = DATE_FORMAT(DATE_SUB(NOW(), INTERVAL 1 DAY), '%Y-%m-%d %H:%i:%s') WHERE company_id = (SELECT id FROM companies WHERE nama = 'PT Uji Tiket B')" 2>/dev/null
+req GET /items "$OB27"
+check_eq "S27 perusahaan B kedaluwarsa: GET /items → 402" "402" "$CODE"
+req POST /tiket "$OB27" '{"kategori":"Pembayaran","judul":"Tiket saat kedaluwarsa S27","isi":"Langganan kami berakhir, bagaimana cara memperpanjang?"}'
+check_eq "S27 Owner kedaluwarsa tetap POST /tiket → 201" "201" "$CODE"
+req GET /tiket "$OB27"
+check_eq "S27 Owner kedaluwarsa tetap GET /tiket → 200" "200" "$CODE"
+
+# Pembersihan S27 (tiket & pesan perusahaan uji ikut terhapus via
+# bersih_perusahaan untuk tabel ber-company_id; ticket_messages
+# yatim dibersihkan eksplisit).
+bersih_perusahaan "PT Uji Tiket"
+bersih_perusahaan "PT Uji Tiket B"
+"$MYSQL_BIN" -h127.0.0.1 -uinventrack -pinventrack inventrack_test -e \
+  "DELETE tm FROM ticket_messages tm LEFT JOIN tickets t ON t.id = tm.ticket_id WHERE t.id IS NULL" 2>/dev/null
+req GET /master/ringkasan "$MASTER_T"
+check_eq "S27 ringkasan tiket_terbuka kembali seperti semula" "$TERBUKA0" "$(jqget '.data.tiket_terbuka')"
 
 # =============================================================================
 echo

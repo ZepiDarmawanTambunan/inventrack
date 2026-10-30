@@ -55,6 +55,12 @@ services:
       JWT_TTL_HOURS: "${JWT_TTL_HOURS:-12}"
       UPLOAD_DIR: "/app/uploads"
       CORS_ORIGIN: "${CORS_ORIGIN:-http://localhost:3000}"
+      # SaaS Fase 4 (Login dengan Google): origin publik web adalah
+      # tujuan pengalihan seusai OAuth & basis bawaan redirect_uri.
+      APP_PUBLIC_URL: "${APP_PUBLIC_URL:-http://localhost:3000}"
+      # Basis redirect_uri Google bila yang terdaftar di Google
+      # Cloud Console berbeda dari APP_PUBLIC_URL (kosong = sama).
+      GOOGLE_REDIRECT_BASE: "${GOOGLE_REDIRECT_BASE:-}"
     volumes:
       - uploads_data:/app/uploads
     ports:

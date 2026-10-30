@@ -26,6 +26,12 @@ func (h *Handler) MasterGetPengaturan(c *gin.Context) {
 		util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca pengaturan platform")
 		return
 	}
+	// Fase 4: redirect_uri Google efektif adalah nilai terhitung
+	// dari konfigurasi server — tempelkan agar panel menampilkan
+	// persis URL yang harus didaftarkan di Google Cloud Console.
+	if h.Google != nil {
+		v.GoogleRedirectURI = h.Google.Cfg.GoogleRedirectURI()
+	}
 	util.OK(c.Writer, http.StatusOK, v)
 }
 
@@ -41,6 +47,9 @@ func (h *Handler) MasterPutPengaturan(c *gin.Context) {
 	if err != nil {
 		writeServiceError(c, err)
 		return
+	}
+	if h.Google != nil {
+		v.GoogleRedirectURI = h.Google.Cfg.GoogleRedirectURI()
 	}
 	util.OK(c.Writer, http.StatusOK, v)
 }

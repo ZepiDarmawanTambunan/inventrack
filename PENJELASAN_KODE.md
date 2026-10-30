@@ -2407,3 +2407,212 @@ semua data uji dibersihkan (perusahaan lewat
 `bersih_perusahaan`, paket uji terhapus lewat API sesudah
 rujukannya bersih, `platform_settings` dikosongkan) dan DB uji
 dikembalikan ke seed murni oleh skrip.
+
+### 22.9 Fase 4 (bagian A) — Login dengan Google: OAuth, provisioning otomatis, jahitan uji (2026-10-30)
+
+Login dengan Google menutup janji Fase 2 (kredensial Google di
+pengaturan platform) dan Fase 1 (tombol & katalog izinnya). Alur
+penuhnya navigasi browser, bukan panggilan API dari frontend:
+
+1. `GET /api/v1/auth/google/start` (**publik**) — kredensial
+   Google (Client ID/Secret dari `platform_settings` terenkripsi,
+   dibaca lewat `PlatformSettingsService.Ambil()`) belum lengkap →
+   **302 ke `<APP_PUBLIC_URL>/login?error=google_belum_diatur`**.
+   Lengkap → state dibuat dan **302 ke
+   `https://accounts.google.com/o/oauth2/v2/auth`** dengan
+   `client_id`, `redirect_uri` efektif, `response_type=code`,
+   `scope=openid email profile`, `state`, `prompt=select_account`.
+2. State adalah token anti-CSRF buatan sendiri: JSON
+   `{mode:"login", nonce acak, exp}` + tanda tangan
+   **HMAC-SHA256 memakai rahasia JWT server**, kedaluwarsa **10
+   menit**, format base64url `muatan.tanda-tangan`
+   (`GoogleService.BuatState/VerifikasiState`).
+3. `GET /api/v1/auth/google/callback` (**publik**) — parameter
+   `error` dari Google / `code` kosong → `google_gagal`; state
+   tidak sah → `google_state`; selain itu kode ditukar di
+   `https://oauth2.googleapis.com/token` lalu profil dibaca dari
+   `https://openidconnect.googleapis.com/v1/userinfo` (timeout 10
+   detik per panggilan).
+
+**Pencocokan pengguna dari email** (unik global sejak Fase 1),
+sesudah syarat mutlak **`email_verified=true`** (selain itu
+`google_email_belum_terverifikasi`):
+
+- dikenal & aktif → JWT diterbitkan dengan **pembangun klaim yang
+  sama seperti login kata sandi** (`service.KlaimUntuk`), dan
+  `users.google_sub` (kolom baru migrasi 000010, terindeks)
+  ditautkan bila masih kosong (`UserRepo.SetGoogleSub`).
+- dikenal & nonaktif → `akun_nonaktif`.
+- **belum dikenal → PROVISIONING OTOMATIS** — keputusan desain
+  fase ini: satu tombol "Lanjutkan dengan Google" melayani daftar
+  DAN masuk, pengguna tidak memilih alur dulu. Dalam satu
+  transaksi (`SaasService.DaftarkanDariGoogle`, meniru
+  `Register`): perusahaan baru — nama bawaan **"<Nama Google>
+  Company"** bila profil membawa nama, selain itu bagian lokal
+  email; dapat diganti Owner kemudian — + `SeedTenantDefaults`
+  (6 peran & matriks, organisasi, nama kop) + akun **Owner**
+  dengan kata sandi **acak yang tidak pernah dipakai** (masuk
+  selalu lewat Google; kata sandi dapat diatur belakangan dari
+  Profil) dan `google_sub` terisi + **langganan trial 30 hari**.
+
+Hasil akhir selalu pengalihan: sukses → **302 ke
+`<APP_PUBLIC_URL>/auth/google/selesai#token=<jwt>`** — token di
+*fragment* sehingga tidak dikirim ke server mana pun dan tidak
+masuk log akses; kegagalan → `/login?error=<kode>` tanpa
+membocorkan rincian (`google_gagal`, `google_state`,
+`google_belum_diatur`, `google_email_belum_terverifikasi`,
+`akun_nonaktif` — diterjemahkan halaman login menjadi kalimat
+Indonesia).
+
+**Konfigurasi baru**: env `APP_PUBLIC_URL` (origin publik web,
+bawaan `http://localhost:3000`) & `GOOGLE_REDIRECT_BASE` (opsional,
+bawaan = APP_PUBLIC_URL) di `config.Config`; redirect_uri efektif
+= basis + `/api/v1/auth/google/callback`
+(`Config.GoogleRedirectURI()`), dipasok juga ke
+`docker-compose.yml` & `.env.example`. `GET /master/pengaturan`
+kini memuat field terhitung **`google_redirect_uri`** (diisi
+handler dari `GoogleService.Cfg`) dan panel Pengaturan Platform
+menampilkannya sebagai URL callback yang harus didaftarkan —
+menggantikan perkiraan dari `window.location.origin` (tetap
+menjadi cadangan bila field absen).
+
+**Jahitan uji**: pengambilan profil berada di balik field fungsi
+`GoogleService.AmbilProfil` (produksi: `AmbilProfilGoogleHTTP`;
+uji: profil tersimulasi). Inti pencocokan/provisioning adalah
+`SelesaikanProfil(profil)` yang bebas jaringan — diuji unit
+(SQLite in-memory) untuk: state sah/rusak/kedaluwarsa/rahasia
+lain; pengguna lama → sesi + `google_sub` tertaut; email baru →
+perusahaan "Sinta Company" + Owner + `google_sub` + trial ±30
+hari + 6 peran bawaan, dan masuk kedua tidak menggandakan
+perusahaan; tanpa nama → nama perusahaan dari bagian lokal
+email; nonaktif → tertolak; `email_verified=false` → tertolak
+tanpa membuat apa pun.
+
+**Perubahan kontrak yang menyertai**: `GET
+/platform/public-config` dipindah ke grup **publik** — tombol
+Google di /login & /daftar harus tahu status konfigurasi SEBELUM
+sesi ada. Semua nilainya memang publik menurut desain Fase 2
+(client key Snap & client id Google; server key/secret tidak
+pernah ikut), jadi tidak ada kebocoran baru. Satu asersi S24
+disesuaikan (tanpa token: 401 → 200, dengan asersi negatif server
+key dipertahankan) dan dikomentari sebagai penyesuaian Fase 4 di
+skrip. Frontend memakai varian anonim `api.konfigurasiPublik()`.
+
+**Frontend**: komponen `components/TombolGoogle.tsx` (memuat
+konfigurasi publik; belum terkonfigurasi → tombol nonaktif +
+keterangan "Login Google belum diaktifkan pengelola platform.";
+terkonfigurasi → tautan navigasi ke `<API>/auth/google/start`)
+di /login & /daftar; halaman **`/auth/google/selesai`** membaca
+token dari fragment, segera membersihkan fragment dari riwayat
+(`history.replaceState`), menukar token menjadi sesi lewat
+`store.masukDenganToken` (token → `GET /auth/me`), lalu
+mengarahkan Master → `/platform`, tenant → `/dashboard`.
+
+**Batas jujur**: alur hidup penuh (memilih akun Google asli
+sampai sesi terbit) TIDAK dapat dibuktikan dari VM pengembangan
+ini — ia membutuhkan **Client ID & Secret asli dari Google Cloud
+Console milik Zepi** dengan **redirect URI persis
+`google_redirect_uri` di atas terdaftar** sebagai *Authorized
+redirect URI*, dan pertukaran kode dari server produksi. Yang
+dibuktikan di sini (S26): perilaku start/callback dari VM —
+belum terkonfigurasi → `google_belum_diatur`; dummy terpasang →
+302 ke accounts.google.com memuat client_id dummy, redirect_uri
+terenkripsi-URL yang benar, scope & state; callback state rusak
+→ `google_state`; callback code palsu dengan state sah → 302
+`google_gagal`, **bukan 500** (penukaran ke Google gagal
+terkendali apa pun sebab jaringannya). Pencocokan &
+provisioningnya dibuktikan uji unit lewat jahitan profil.
+
+### 22.10 Fase 4 (bagian B) — Tiket pengaduan Owner → Master dengan progres (2026-10-30)
+
+Tiket adalah saluran resmi perusahaan mengadu ke Master —
+sekaligus jalan keluar perusahaan yang terkunci (lihat perbaikan
+allowlist di bawah).
+
+**Model** (migrasi 000010, satu paket dengan `google_sub` di
+§22.9): `tickets` (id, company_id, dibuat_oleh, kategori, prioritas,
+judul, status, progres 0–100, dibuat_pada, diperbarui_pada,
+ditutup_pada NULL) + `ticket_messages` (id, ticket_id,
+pengirim_id NULL untuk sistem, sisi `owner|master|sistem`, isi,
+dibuat_pada). Berbeda dari tabel tenant biasa, tiket dibaca dari
+DUA sisi: tenant selalu tersaring `company_id` aktor (perusahaan
+lain → **404**, kaidah isolasi Fase 1), Master lintas perusahaan
+di bawah `RequireMaster`. `ticket_messages` adalah anak yang
+selalu diakses lewat tiket induknya.
+
+**Status & progres**: `baru → diproses → menunggu (Menunggu Info)
+→ selesai → ditutup`. Kemajuan hanya diubah Master lewat
+`PUT /master/tiket/:id/kemajuan {status?, progres?}`: progres
+tervalidasi 0–100; **status selesai memaksa progres 100**; status
+ditutup mengisi `ditutup_pada`; tiket ditutup bersifat akhir
+(balas/kemajuan → 422). Perusahaan menutup tiketnya sendiri
+(`POST /tiket/:id/tutup`) hanya dari status selesai. **Setiap
+perubahan kemajuan yang efektif** menulis `ticket_messages` sisi
+sistem berkalimat jelas (`"Status diubah menjadi Diproses •
+Progres 50%"`) DAN notifikasi dalam aplikasi
+(`notifications`, `RecipientRole: "Owner"`, judul "Kemajuan tiket
+pengaduan") — disisipkan langsung lewat `NotificationRepo.Insert`,
+bukan `NotifService.Emit`, karena Emit mensyaratkan pemicu
+peristiwa inventaris yang dikenal sedangkan tiket adalah
+peristiwa platform. Kemajuan yang nilainya sama dengan keadaan
+tidak menulis apa pun (tanpa pesan/notifikasi hampa).
+
+**Endpoint tenant** (izin katalog Fase 1: lihat `menu.tiket`,
+buat `tiket.buat`, balas `tiket.balas`): `GET /tiket` (saring
+status + paginasi + hitungan per status milik sendiri),
+`POST /tiket` (kategori Teknis/Pembayaran/Akun/Lainnya, prioritas
+Rendah/Sedang/Tinggi bawaan Sedang, judul & isi wajib → 201,
+pesan pertama = isi, sisi owner), `GET /tiket/:id` (detail +
+utas kronologis), `POST /tiket/:id/pesan`, `POST /tiket/:id/tutup`.
+**Endpoint Master**: `GET /master/tiket` (saring
+status/prioritas, cari judul/nama perusahaan, hitungan per
+status, paginasi), `GET /master/tiket/:id` (+ info perusahaan &
+pembuat), `POST /master/tiket/:id/pesan`,
+`PUT /master/tiket/:id/kemajuan`, dan `GET /master/ringkasan`
+kini memuat **`tiket_terbuka`** (baru+diproses+menunggu, dari
+`TicketRepo.HitunganTerbuka` yang dipasang opsional ke
+`SaasService`).
+
+**Perbaikan bug laten `jalurBebas`** (middleware
+SubscriptionGuard): allowlist memakai entri awalan `"/tiket/"`,
+sedangkan pencocokannya awalan-TEKS terhadap path penuh —
+akibatnya path persis `/api/v1/tiket` (GET daftar & **POST buat
+tiket**) TIDAK cocok dan perusahaan kedaluwarsa akan terhalang
+402 justru saat hendak mengadu. Entri allowlist kini `"/tiket"`
+(tanpa garis miring ekor) di daftar kedaluwarsa maupun suspend;
+S27 mengunci perilaku ini (Owner kedaluwarsa: `GET /items` 402,
+`POST /tiket` 201). AppShell sudah mengecualikan `/tiket` dari
+layar kunci untuk kedua status — terverifikasi tidak berubah.
+
+**Frontend tenant**: menu "Tiket Pengaduan" kini tampil di
+AppShell (kunci `tiket`); `/tiket` — chip saring status dengan
+hitungan, tabel (chip status berwarna, bilah progres, lencana
+prioritas, waktu), modal Buat Tiket validasi Indonesia;
+`/tiket/[id]` — kartu kemajuan, utas gaya percakapan
+(`components/tiket-ui.tsx`: owner kanan, master kiri, sistem di
+tengah), kotak balas (disaring izin `tiket.balas`), tombol Tutup
+Tiket saat selesai. **Frontend Master**: menu Tiket Pengaduan di
+MasterShell dengan **lencana jumlah terbuka** (dari ringkasan,
+disegarkan tiap pindah halaman); `/platform/tiket` — kartu
+hitungan per status yang dapat diklik, pencarian & saringan,
+tabel; `/platform/tiket/[id]` — utas + panel kemajuan (pilih
+status, penggeser + angka progres yang saling cermin, status
+selesai mencerminkan progres 100) + kotak balas Master.
+
+**Verifikasi Fase 4 (S26 + S27)**: S26 Google HTTP (diuraikan di
+§22.9) dan S27 alur tiket penuh: Owner buat tiket → Master
+menemukannya lewat pencarian + `tiket_terbuka` ringkasan naik →
+Master balas & kemajuan diproses/50 → Owner membaca status,
+progres, pesan sistem, dan notifikasi kemajuan → Owner balas →
+Master selesai (progres terpaksa 100 tanpa dikirim) → Owner
+tutup (`ditutup_pada` terisi) → balas lagi 422 dari kedua sisi;
+tutup tiket belum selesai → 422; validasi kategori/judul/isi →
+422; progres >100 & kemajuan kosong → 422. Isolasi: perusahaan B
+ke tiket A → 404 (baca & balas), Admin Inventaris tanpa izin
+tiket → 403, token tenant ke `/master/tiket` → 403, tanpa token
+→ 401, dan Owner perusahaan kedaluwarsa tetap `POST /tiket` 201.
+Data uji dibersihkan (`bersih_perusahaan` + pesan yatim), dan
+`tiket_terbuka` ringkasan kembali ke nilai awal. **Total regresi
+gabungan sesudah Fase 4: 614/614 pemeriksaan lulus** (540 warisan
+Fase 1–3 + S26 & S27 + penyesuaian S24), ditambah 6 uji unit Go
+untuk logika Google (state & provisioning) di paket service.

@@ -60,11 +60,15 @@ type User struct {
 	Name         string `gorm:"column:name" json:"nama"`
 	Email        string `gorm:"column:email" json:"email"`
 	PasswordHash string `gorm:"column:password_hash" json:"-"`
-	Role         string `gorm:"column:role" json:"peran"`
-	ExtraRole    string `gorm:"column:extra_role" json:"peran_tambahan,omitempty"` // peran gabungan unit kecil (M4)
-	UnitID       *int64 `gorm:"column:unit_id" json:"unit_id,omitempty"`           // nil = semua unit
-	UnitName     string `gorm:"column:unit_name;->" json:"unit_kerja,omitempty"`
-	Active       bool   `gorm:"column:active" json:"aktif"`
+	// GoogleSub (SaaS Fase 4, migrasi 000010): pengenal subjek akun
+	// Google yang tertaut — diisi saat pertama masuk lewat Google;
+	// kosong untuk akun yang belum menautkan. Tidak dipaparkan.
+	GoogleSub string `gorm:"column:google_sub" json:"-"`
+	Role      string `gorm:"column:role" json:"peran"`
+	ExtraRole string `gorm:"column:extra_role" json:"peran_tambahan,omitempty"` // peran gabungan unit kecil (M4)
+	UnitID    *int64 `gorm:"column:unit_id" json:"unit_id,omitempty"`           // nil = semua unit
+	UnitName  string `gorm:"column:unit_name;->" json:"unit_kerja,omitempty"`
+	Active    bool   `gorm:"column:active" json:"aktif"`
 	// DibuatPada: waktu pembuatan akun (migrasi 000009, SaaS Fase 3 —
 	// untuk monitoring akun di panel Master). Hanya-baca dari sisi
 	// GORM: sisipan tidak menulisnya, database mengisinya dari

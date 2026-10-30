@@ -124,6 +124,12 @@ type PengaturanMasterView struct {
 	MidtransClientKey  StatusRahasia `json:"midtrans_client_key"`
 	GoogleClientID     string        `json:"google_client_id"`
 	GoogleClientSecret StatusRahasia `json:"google_client_secret"`
+	// GoogleRedirectURI (SaaS Fase 4): nilai TERHITUNG dari
+	// konfigurasi server (bukan dari platform_settings) — diisi
+	// handler dari GoogleService agar panel menampilkan persis
+	// redirect_uri yang dipakai alur OAuth & harus didaftarkan
+	// di Google Cloud Console.
+	GoogleRedirectURI string `json:"google_redirect_uri,omitempty"`
 }
 
 // UntukMaster menyusun tampilan pengaturan yang aman untuk Master.

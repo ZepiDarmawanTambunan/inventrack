@@ -35,10 +35,12 @@ const MENU = [
   { kunci: "master", href: "/master", label: "Data Master" },
   { kunci: "organisasi", href: "/organisasi", label: "Organisasi & Unit" },
   { kunci: "pengaturan", href: "/pengaturan", label: "Pengaturan" },
-  // SaaS Fase 1: halaman langganan (status + paket). Menu tiket
-  // SENGAJA belum ditampilkan — halamannya lahir di Fase 4 walau
-  // kunci izinnya (menu.tiket) sudah ada di katalog server.
+  // SaaS Fase 1: halaman langganan (status + paket).
   { kunci: "langganan", href: "/langganan", label: "Langganan" },
+  // SaaS Fase 4: tiket pengaduan ke Master platform — kunci
+  // izinnya (menu.tiket) sudah ada di katalog sejak Fase 1;
+  // halamannya baru lahir di fase ini.
+  { kunci: "tiket", href: "/tiket", label: "Tiket Pengaduan" },
 ];
 
 // Lencana langganan di kartu pengguna sidebar: teks + warna menurut

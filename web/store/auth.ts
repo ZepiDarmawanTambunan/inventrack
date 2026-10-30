@@ -26,6 +26,12 @@ interface AuthState {
     email: string,
     kataSandi: string
   ) => Promise<boolean>;
+  /** SaaS Fase 4: masuk dengan token yang sudah diterbitkan server
+   *  (alur Login dengan Google — halaman /auth/google/selesai):
+   *  simpan token, lalu muat profil dari /auth/me. Mengembalikan
+   *  profil pengguna (agar pemanggil dapat mengarahkan master →
+   *  /platform, tenant → /dashboard); null bila token ditolak. */
+  masukDenganToken: (token: string) => Promise<User | null>;
   /** Muat ulang profil + hak_akses efektif dari server (/auth/me) —
    *  dipakai AppShell saat sesi dimuat agar perubahan peran/izin dari
    *  Owner langsung tercermin di tampilan tanpa login ulang. */
@@ -68,6 +74,17 @@ export const useAuthStore = create<AuthState>()(
             error: e instanceof Error ? e.message : "Pendaftaran gagal",
           });
           return false;
+        }
+      },
+      masukDenganToken: async (tokenBaru) => {
+        set({ loading: true, error: null });
+        try {
+          const user = await api.me(tokenBaru);
+          set({ token: tokenBaru, user, loading: false, sesiSiap: true });
+          return user;
+        } catch {
+          set({ token: null, user: null, loading: false });
+          return null;
         }
       },
       refreshMe: async () => {

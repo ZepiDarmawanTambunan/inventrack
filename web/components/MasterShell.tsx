@@ -9,7 +9,8 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { apiMaster } from "@/lib/api";
 import { useAuthStore } from "@/store/auth";
 
 const MENU = [
@@ -18,6 +19,9 @@ const MENU = [
   { href: "/platform/akun", label: "Akun" },
   { href: "/platform/paket", label: "Paket Langganan" },
   { href: "/platform/pembayaran", label: "Pembayaran" },
+  // SaaS Fase 4: antrean tiket pengaduan perusahaan — dengan
+  // lencana jumlah yang masih terbuka (dari ringkasan Master).
+  { href: "/platform/tiket", label: "Tiket Pengaduan", lencana: "tiket" as const },
   { href: "/platform/pengaturan", label: "Pengaturan Platform" },
 ];
 
@@ -25,6 +29,23 @@ export default function MasterShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const { user, token, logout, refreshMe, sesiSiap } = useAuthStore();
+  const [tiketTerbuka, setTiketTerbuka] = useState(0);
+
+  // Lencana tiket terbuka untuk menu Tiket Pengaduan — dimuat dari
+  // ringkasan Master dan disegarkan tiap pindah halaman panel.
+  useEffect(() => {
+    if (!token || user?.jenis_akun !== "master") return;
+    let hidup = true;
+    apiMaster
+      .ringkasan(token)
+      .then((r) => {
+        if (hidup) setTiketTerbuka(r.tiket_terbuka ?? 0);
+      })
+      .catch(() => { /* lencana best-effort */ });
+    return () => {
+      hidup = false;
+    };
+  }, [token, user, pathname]);
 
   // Sama seperti AppShell: WAJIB menunggu sesiSiap sebelum
   // memutuskan pengalihan (rehidrasi persist asinkron — memutuskan
@@ -75,6 +96,21 @@ export default function MasterShell({ children }: { children: ReactNode }) {
               className={aktif(m.href) ? "nav-item active" : "nav-item"}
             >
               {m.label}
+              {"lencana" in m && tiketTerbuka > 0 && (
+                <span
+                  style={{
+                    marginLeft: 8,
+                    fontSize: 11,
+                    fontWeight: 700,
+                    padding: "1px 7px",
+                    borderRadius: 999,
+                    color: "#fff",
+                    background: "#dc2626",
+                  }}
+                >
+                  {tiketTerbuka}
+                </span>
+              )}
             </Link>
           ))}
         </nav>

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 )
 
 // Config adalah konfigurasi runtime backend InvenTrack.
@@ -26,6 +27,35 @@ type Config struct {
 	// membuat nilai lama tidak dapat didekripsi (isi ulang dari
 	// panel Master).
 	PlatformSecretKey string
+	// AppPublicURL (SaaS Fase 4): origin PUBLIK aplikasi web
+	// (tempat browser pengguna berada) — tujuan pengalihan setelah
+	// Login dengan Google selesai/gagal dan basis bawaan
+	// redirect_uri Google. Bawaan http://localhost:3000.
+	AppPublicURL string
+	// GoogleRedirectBase (SaaS Fase 4, opsional): basis alternatif
+	// untuk redirect_uri Google bila origin yang terdaftar di
+	// Google Cloud Console berbeda dari AppPublicURL (mis. API
+	// di domain sendiri). Kosong → memakai AppPublicURL.
+	GoogleRedirectBase string
+}
+
+// WebOrigin mengembalikan origin web tanpa garis miring ekor —
+// tujuan pengalihan alur Google (selesai & galat).
+func (c Config) WebOrigin() string {
+	return strings.TrimRight(c.AppPublicURL, "/")
+}
+
+// GoogleRedirectURI mengembalikan redirect_uri OAuth Google yang
+// efektif: basis (GOOGLE_REDIRECT_BASE bila diisi, selain itu
+// APP_PUBLIC_URL) + jalur callback API. Nilai inilah yang WAJIB
+// didaftarkan persis di Google Cloud Console dan yang ditampilkan
+// panel Master.
+func (c Config) GoogleRedirectURI() string {
+	basis := c.GoogleRedirectBase
+	if basis == "" {
+		basis = c.AppPublicURL
+	}
+	return strings.TrimRight(basis, "/") + "/api/v1/auth/google/callback"
 }
 
 // Load membaca konfigurasi dari environment.
@@ -42,6 +72,8 @@ func Load() Config {
 		AllowOrigins: getEnv("CORS_ORIGIN", "http://localhost:3000"),
 		PlatformSecretKey: getEnv("PLATFORM_SECRET_KEY",
 			"inventrack-platform-dev-secret-ganti-di-production"),
+		AppPublicURL:       getEnv("APP_PUBLIC_URL", "http://localhost:3000"),
+		GoogleRedirectBase: getEnv("GOOGLE_REDIRECT_BASE", ""),
 	}
 	// DSN default menyesuaikan driver.
 	if v := os.Getenv("DB_DSN"); v != "" {
