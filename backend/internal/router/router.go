@@ -115,6 +115,10 @@ func New(cfg config.Config, h *handler.Handler) *gin.Engine {
 		masterGrp.POST("/perusahaan/:id/suspend", h.MasterSuspendPerusahaan)
 		masterGrp.POST("/perusahaan/:id/aktifkan", h.MasterAktifkanPerusahaan)
 		masterGrp.POST("/perusahaan/:id/perpanjang", h.MasterPerpanjangPerusahaan)
+		// Atur jangka waktu langganan (permintaan Master): tambah/
+		// kurangi hari-bulan berpenjaga & tetapkan tanggal berakhir
+		// langsung — melengkapi perpanjangan manual di atasnya.
+		masterGrp.POST("/perusahaan/:id/langganan/atur", h.MasterAturLanggananPerusahaan)
 		masterGrp.GET("/akun", h.MasterListAkun)
 		masterGrp.POST("/akun/:id/nonaktifkan", h.MasterNonaktifkanAkun)
 		masterGrp.POST("/akun/:id/aktifkan", h.MasterAktifkanAkun)

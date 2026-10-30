@@ -2980,3 +2980,154 @@ Regresi gabungan dari bersih: **679/679** (naik dari 648:
 +22 S30, +2 S26, sisanya penyesuaian S26), `go vet` bersih, uji
 unit Go lulus termasuk dua tes Google baru/diperluas. Stack
 utama dibangun ulang dari biner hasil perbaikan ini.
+
+## 25. Permintaan Master — Saklar Google, Mode Midtrans & Atur Jangka Waktu Owner (2026-10-30)
+
+Tiga permintaan Zepi di chat utama sore 30 Oktober: (1) di
+pengaturan Master, kunci Google Auth bisa dimasukkan DAN bisa
+diaktifkan/dinonaktifkan; (2) Midtrans bisa dimasukkan kuncinya
+dan diganti mode dev/production; (3) Master bisa MENGATUR jangka
+waktu akun Owner. Audit awal menemukan permintaan (2) dan
+separuh (1) sebenarnya SUDAH ada sejak Fase 2 — yang dibangun
+di bab ini adalah saklar Google yang independen dan kendali
+jangka waktu penuh; sisanya diverifikasi ujung-ke-ujung.
+
+### 25.1 Yang sudah ada (diverifikasi, tidak dibangun ulang)
+
+- **Kunci Midtrans + mode**: `PlatformSettingsService`
+  (Fase 2) sudah menyimpan `midtrans_server_key`,
+  `midtrans_client_key`, `midtrans_mode` (sandbox|production,
+  bawaan sandbox) terenkripsi AES-256-GCM dan ter-masking di
+  semua respons. Mode benar-benar mengganti host: checkout
+  memakai `snapBaseURL(mode)` (app.sandbox.midtrans.com ↔
+  app.midtrans.com — kini dikunci uji unit
+  `TestSnapBaseURLMenurutMode`, termasuk jatuh-ke-sandbox
+  untuk nilai tak dikenal), halaman Langganan memilih host
+  snap.js dari `midtrans_mode` di public-config, dan verifikasi
+  webhook memakai server key aktif. Perapian bab ini hanya di
+  label UI: kartu kini bernama **"Pembayaran — Midtrans"**
+  dengan radio **"Sandbox (pengembangan)" / "Production
+  (live)"**.
+- **Kunci Google**: Client ID + Client Secret sudah dapat
+  dimasukkan/diubah/dihapus dari kartu yang sama sejak Fase 2/4,
+  lengkap dengan URL callback siap salin.
+
+### 25.2 Saklar aktif/nonaktif Login Google (`google_aktif`)
+
+- Kunci platform baru `google_aktif` — baris key-value di
+  `platform_settings` yang sama (TANPA migrasi skema), disimpan
+  terenkripsi seperti nilai lain, berisi "1"/"0".
+  `NilaiPlatform.GoogleAktif` **bawaan TRUE**: baris yang belum
+  ada (atau gagal dekripsi) berarti aktif, sehingga perilaku
+  instalasi lama tidak berubah sedikit pun.
+- Predikat baru `GoogleBolehDipakai()` = kredensial terpasang
+  DAN saklar menyala. `GoogleService.Terkonfigurasi()` kini
+  memakai predikat ini, jadi SATU titik menentukan seluruh
+  alur: start, callback, dan `Selesaikan`.
+- Bila NONAKTIF: (a) `GET /platform/public-config` melaporkan
+  `google_terkonfigurasi: false` + memaparkan `google_aktif:
+  false` (tombol Google di /login & /daftar nonaktif dengan
+  keterangan, lewat komponen `TombolGoogle` yang sudah ada);
+  (b) start & callback menolak RAPI — 302 ke
+  `/login?error=google_nonaktif` (kode baru `GoogleErrDimatikan`,
+  diterjemahkan halaman login sebagai dinonaktifkan pengelola),
+  dibedakan dari `google_belum_diatur` lewat
+  `GoogleService.Dinonaktifkan()` (kredensial ada, saklar mati);
+  (c) kredensial TIDAK disentuh — `Simpan` menulis saklar di
+  jalur terpisah dari pola hapus/ganti kredensial, jadi
+  menyalakan lagi langsung memulihkan alur (terbukti di S31 &
+  uji browser).
+- UI: kartu **"Login Google"** di `/platform/pengaturan`
+  memuat Client ID, Client Secret ter-masking, URL callback,
+  dan checkbox saklar "Login Google aktif" yang selalu dikirim
+  `simpan()` sebagai `google_aktif`.
+
+### 25.3 Master mengatur jangka waktu Owner
+
+Endpoint baru `POST /master/perusahaan/:id/langganan/atur`
+(`PlatformAdminService.AturJangkaWaktu`, handler
+`MasterAturLanggananPerusahaan`, RequireMaster) — perluasan
+kendali di samping `PerpanjangManual` yang SENGAJA tetap
+hanya-menambah. Body: `{mode, hari?, bulan?, tanggal?,
+konfirmasi?, catatan?}` dengan mode `tambah_hari` |
+`tambah_bulan` | `kurangi_hari` | `kurangi_bulan` |
+`tetapkan_tanggal` (tepat satu isian sesuai mode; hari ≤ 3650,
+bulan ≤ 120).
+
+- Hasilnya diterbitkan sebagai baris langganan jenis baru
+  **`penyesuaian`** (label UI "Penyesuaian Master") dalam SATU
+  transaksi dengan baris perusahaan terkunci (`KunciPerusahaan`)
+  — pola anti-balapan yang sama dengan penerbitan lain; baris
+  lama ditandai selesai. Berlaku SEKETIKA ke gerbang 402 karena
+  `StatusLangganan` selalu membaca baris acuan terbaru.
+- **Tambah** menumpuk dari berakhir berjalan bila masih berlaku
+  (mulai tetap awal periode berjalan), selain itu periode baru
+  mulai sekarang — semantik yang sama dengan perpanjangan.
+- **Kurangi** berpenjaga dua lapis: (i) hasil TIDAK boleh
+  mendahului awal periode berjalan (`mulai` baris acuan) → 422,
+  dengan arahan memakai `tetapkan_tanggal` bila disengaja;
+  (ii) hasil di masa lalu mewajibkan `konfirmasi: true` → 422
+  tanpanya (dialog konfirmasi UI adalah pemicunya, server
+  menegakkan sisanya). Dengan konfirmasi, perusahaan terkunci
+  seketika (jalur langganan/tiket tetap terbuka).
+- **Tetapkan tanggal**: berakhir menjadi akhir hari tanggal
+  itu, termasuk tanggal lampau (kunci seketika) — satu-satunya
+  mode yang boleh melangkahi awal periode berjalan.
+- Status perusahaan TIDAK disentuh: menambah masa perusahaan
+  suspend TIDAK mencabut suspend-nya (aturan Fase 3 menang) —
+  dikunci di S31.
+- Setiap penyesuaian tercatat `SUBSCRIPTION_ADJUST` di log
+  aktivitas perusahaan sasaran (terlihat oleh Owner-nya)
+  lengkap dengan mode, berakhir lama → baru, dan catatan
+  Master; tindakan yang sama masuk log server.
+- UI: tombol **"Atur Jangka Waktu"** di detail perusahaan
+  /platform membuka modal dengan masa berakhir saat ini, lima
+  mode, pratinjau masa berakhir baru yang dihitung di klien
+  (basis tambah = berakhir berjalan bila masih di masa depan,
+  selain itu hari ini), dialog `window.confirm` berpenjelasan
+  untuk pengurangan & penetapan tanggal lampau, dan kolom
+  catatan.
+
+### 25.4 Verifikasi
+
+- **Seksi e2e baru S31 (68 pemeriksaan)**: saklar Google
+  (bawaan aktif tanpa baris → nonaktif: public-config mati,
+  start & callback 302 `google_nonaktif`, kredensial tetap
+  ada → aktif lagi: redirect Google terbentuk memuat
+  client_id), mode Midtrans (production tersimpan & terbaca
+  konsisten di pengaturan ter-masking + public-config, ganti
+  sandbox, mode "dev" → 422), dan atur jangka waktu (otorisasi
+  403/401, validasi 422, tambah hari/bulan menumpuk persis,
+  kurangi 5 hari, penjaga awal periode, konfirmasi lampau
+  422→200 + gerbang 402 seketika + jalur langganan tetap 200,
+  tetapkan lampau/depan, suspend tak tercabut, tepat 7 log
+  `SUBSCRIPTION_ADJUST` + catatan terbaca, pembersihan
+  mengembalikan pengaturan kosong & saklar bawaan).
+- **Regresi gabungan dari bersih: 747/747** (679 basis +
+  68 S31), `go vet` bersih, uji unit Go lulus termasuk
+  `TestSnapBaseURLMenurutMode` baru.
+- **Uji browser Chromium VM: 28/28 langkah, 0 page error,
+  0 console error** — tombol Google nonaktif→aktif→nonaktif→
+  aktif mengikuti kredensial & saklar (termasuk menyalakan
+  LEWAT UI pengaturan dan membuktikan public-config berubah),
+  label kartu Midtrans baru, modal Atur Jangka Waktu
+  (pratinjau +3 hari persis, tambah 3 hari & kurangi 1 hari
+  terverifikasi silang lewat API, label "Penyesuaian Master"
+  tampil di riwayat).
+- Stack utama dibangun ulang dari biner & build web hasil bab
+  ini; DB utama kembali ke seed SaaS bersih (`platform_settings`
+  kosong, saklar pada keadaan bawaan).
+
+### 25.5 Batas jujur
+
+- Alur OAuth Google ASLI dan Snap Midtrans ASLI tetap belum
+  teruji (butuh Client Google & kunci Midtrans asli Zepi +
+  pendaftaran callback/webhook) — yang terkunci di sini adalah
+  perilaku saklar/mode di kedua ujungnya: penolakan rapi,
+  redirect terbentuk, host terpilih, dan konsistensi
+  konfigurasi publik.
+- Mengurangi masa perusahaan yang periodenya SUDAH lampau
+  diperlakukan sama (hasil lampau → wajib konfirmasi);
+  menetapkan tanggal untuk perusahaan tanpa baris langganan
+  sama sekali memulai periode dari sekarang (jalur tepi —
+  semua perusahaan terdaftar selalu punya baris trial).

@@ -530,6 +530,235 @@ func (s *PlatformAdminService) PerpanjangManual(actor *util.Claims, id int64, in
 	}, nil
 }
 
+// ---------- Atur jangka waktu langganan (permintaan Master) ----------
+
+// Mode-mode AturJangkaWaktu: satu-satunya jalan Master MENGURANGI
+// masa langganan atau MENETAPKAN tanggal berakhir lampau —
+// PerpanjangManual sengaja hanya menambah & menolak tanggal lalu.
+const (
+	ModeTambahHari      = "tambah_hari"
+	ModeTambahBulan     = "tambah_bulan"
+	ModeKurangiHari     = "kurangi_hari"
+	ModeKurangiBulan    = "kurangi_bulan"
+	ModeTetapkanTanggal = "tetapkan_tanggal"
+)
+
+// Batas durasi penyesuaian (selaras batas perpanjangan manual:
+// 120 bulan; hari dibatasi setara ±10 tahun).
+const (
+	MaksAturBulan = 120
+	MaksAturHari  = 3650
+)
+
+// AturLanggananInput adalah body POST
+// /master/perusahaan/:id/langganan/atur. Tepat satu isian dipakai
+// sesuai Mode: Hari (mode *_hari), Bulan (mode *_bulan), atau
+// Tanggal (mode tetapkan_tanggal). Konfirmasi wajib bernilai true
+// bila pengurangan menghasilkan masa berakhir di masa lalu —
+// dialog konfirmasi UI adalah pemicunya, server menegakkan
+// sisanya (tanpa konfirmasi → 422).
+type AturLanggananInput struct {
+	Mode       string  `json:"mode"`
+	Hari       *int    `json:"hari"`
+	Bulan      *int    `json:"bulan"`
+	Tanggal    *string `json:"tanggal"`
+	Konfirmasi bool    `json:"konfirmasi"`
+	Catatan    *string `json:"catatan"`
+}
+
+// LabelModeAtur menerjemahkan mode penyesuaian untuk log.
+func LabelModeAtur(mode string) string {
+	switch mode {
+	case ModeTambahHari:
+		return "tambah hari"
+	case ModeTambahBulan:
+		return "tambah bulan"
+	case ModeKurangiHari:
+		return "kurangi hari"
+	case ModeKurangiBulan:
+		return "kurangi bulan"
+	case ModeTetapkanTanggal:
+		return "tetapkan tanggal berakhir"
+	}
+	return mode
+}
+
+// AturJangkaWaktu menyesuaikan masa langganan berjalan satu
+// perusahaan dan menerbitkannya sebagai baris langganan jenis
+// 'penyesuaian' (baris lama ditandai selesai, pola yang sama
+// dengan penerbitan lain), di dalam SATU transaksi dengan baris
+// perusahaan terkunci — penyesuaian paralel tidak saling
+// menimpa. Kaidah per mode:
+//
+//   - tambah_*: menumpuk dari berakhir berjalan bila masih di
+//     masa depan (mulai tetap awal periode berjalan), selain itu
+//     periode baru mulai sekarang — sama seperti PerpanjangManual.
+//   - kurangi_*: berakhir berjalan digeser mundur. PENJAGA:
+//     hasilnya TIDAK boleh mendahului awal periode berjalan
+//     (mulai baris acuan) → 422, arahkan ke tetapkan_tanggal
+//     bila memang disengaja; dan bila hasilnya di masa lalu,
+//     Konfirmasi wajib true → perusahaan terkunci SEKETIKA
+//     oleh gerbang 402 (kecuali jalur langganan/tiket).
+//   - tetapkan_tanggal: berakhir menjadi akhir hari tanggal itu,
+//     termasuk tanggal lampau (kunci seketika) — satu-satunya
+//     mode yang boleh melangkahi awal periode berjalan.
+//
+// Status perusahaan TIDAK disentuh: memperpanjang perusahaan
+// suspend tidak mencabut suspend-nya (aturan Fase 3 tetap
+// menang), dan hasil akhirnya langsung terbaca StatusLangganan.
+func (s *PlatformAdminService) AturJangkaWaktu(actor *util.Claims, id int64, in AturLanggananInput) (*HasilPerpanjangView, error) {
+	comp, err := s.Repo.FindCompany(id)
+	if err != nil {
+		return nil, err
+	}
+	if comp == nil {
+		return nil, ErrTidakKetemu{"perusahaan tidak ditemukan"}
+	}
+	tambah := in.Mode == ModeTambahHari || in.Mode == ModeTambahBulan
+	kurangi := in.Mode == ModeKurangiHari || in.Mode == ModeKurangiBulan
+	var tglTetapkan time.Time
+	switch in.Mode {
+	case ModeTambahHari, ModeKurangiHari:
+		if in.Hari == nil {
+			return nil, ErrValidasi{"mode " + in.Mode + " membutuhkan jumlah hari"}
+		}
+		if *in.Hari <= 0 {
+			return nil, ErrValidasi{"jumlah hari harus lebih dari 0"}
+		}
+		if *in.Hari > MaksAturHari {
+			return nil, ErrValidasi{"jumlah hari maksimal 3650 (10 tahun) per penyesuaian"}
+		}
+	case ModeTambahBulan, ModeKurangiBulan:
+		if in.Bulan == nil {
+			return nil, ErrValidasi{"mode " + in.Mode + " membutuhkan jumlah bulan"}
+		}
+		if *in.Bulan <= 0 {
+			return nil, ErrValidasi{"jumlah bulan harus lebih dari 0"}
+		}
+		if *in.Bulan > MaksAturBulan {
+			return nil, ErrValidasi{"jumlah bulan maksimal 120 (10 tahun) per penyesuaian"}
+		}
+	case ModeTetapkanTanggal:
+		if in.Tanggal == nil {
+			return nil, ErrValidasi{"mode tetapkan_tanggal membutuhkan tanggal berakhir"}
+		}
+		tgl, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(*in.Tanggal), time.Local)
+		if err != nil {
+			return nil, ErrValidasi{"format tanggal harus YYYY-MM-DD"}
+		}
+		// Tanggal yang dipilih berlaku sampai AKHIR harinya
+		// (kaidah yang sama dengan perpanjangan tanggal khusus).
+		tglTetapkan = tgl.Add(23*time.Hour + 59*time.Minute + 59*time.Second)
+	default:
+		return nil, ErrValidasi{"mode penyesuaian tidak dikenal: " + in.Mode +
+			" (pilihan: tambah_hari | tambah_bulan | kurangi_hari | kurangi_bulan | tetapkan_tanggal)"}
+	}
+	now := time.Now()
+	fmtT := "2006-01-02 15:04:05"
+	parseT := func(s string) (time.Time, error) {
+		if t, err := time.ParseInLocation(fmtT, s, time.Local); err == nil {
+			return t, nil
+		}
+		return time.ParseInLocation("2006-01-02 15:04", s, time.Local)
+	}
+	var sub *models.Subscription
+	var berakhirLama string
+	err = s.Repo.DB.Transaction(func(tx *gorm.DB) error {
+		txRepo := &repository.SaasRepo{DB: tx}
+		if err := txRepo.KunciPerusahaan(id); err != nil {
+			return err
+		}
+		ref, err := txRepo.SubscriptionTerakhir(id)
+		if err != nil {
+			return err
+		}
+		var mulaiRef, akhirRef time.Time
+		if ref != nil {
+			berakhirLama = ref.Berakhir
+			if t, err := parseT(ref.Mulai); err == nil {
+				mulaiRef = t
+			}
+			if t, err := parseT(ref.Berakhir); err == nil {
+				akhirRef = t
+			}
+		}
+		var mulai, berakhir time.Time
+		switch {
+		case tambah:
+			// Titik tumpuk: berakhir berjalan bila masih berlaku
+			// (periode berjalan dipertahankan — mulai tetap awal
+			// periodenya), selain itu periode baru dari sekarang.
+			mulai, berakhir = now, now
+			if ref != nil && akhirRef.After(now) {
+				mulai, berakhir = mulaiRef, akhirRef
+			}
+			if in.Hari != nil {
+				berakhir = berakhir.AddDate(0, 0, *in.Hari)
+			} else {
+				berakhir = berakhir.AddDate(0, *in.Bulan, 0)
+			}
+		case kurangi:
+			if ref == nil {
+				return ErrValidasi{"perusahaan ini belum memiliki langganan yang dapat dikurangi"}
+			}
+			berakhir = akhirRef
+			if in.Hari != nil {
+				berakhir = berakhir.AddDate(0, 0, -*in.Hari)
+			} else {
+				berakhir = berakhir.AddDate(0, -*in.Bulan, 0)
+			}
+			// PENJAGA AWAL PERIODE: pengurangan tidak boleh
+			// mengembalikan berakhir ke sebelum periode berjalan
+			// dimulai — itu wilayah penetapan tanggal eksplisit.
+			if !berakhir.After(mulaiRef) {
+				return ErrValidasi{"hasil pengurangan mendahului awal periode berjalan (" +
+					mulaiRef.Format("2006-01-02") + ") — gunakan mode tetapkan_tanggal bila memang disengaja"}
+			}
+			// PENJAGA KONFIRMASI: berakhir lampau = perusahaan
+			// terkunci seketika; Master harus menegaskan.
+			if berakhir.Before(now) && !in.Konfirmasi {
+				return ErrValidasi{"pengurangan ini membuat langganan berakhir di masa lalu (" +
+					berakhir.Format("2006-01-02") + ") dan perusahaan terkunci seketika — kirim konfirmasi:true setelah dipastikan"}
+			}
+			mulai = mulaiRef
+		default: // tetapkan_tanggal
+			berakhir = tglTetapkan
+			mulai = now
+			if ref != nil {
+				mulai = mulaiRef
+			}
+		}
+		sub = &models.Subscription{
+			CompanyID: id, Jenis: "penyesuaian", Status: "aktif",
+			Mulai: mulai.Format(fmtT), Berakhir: berakhir.Format(fmtT),
+		}
+		if err := txRepo.TandaiLanggananSelesai(id); err != nil {
+			return err
+		}
+		return txRepo.InsertSubscription(sub)
+	})
+	if err != nil {
+		return nil, err
+	}
+	lama := berakhirLama
+	if lama == "" {
+		lama = "—"
+	}
+	desc := fmt.Sprintf("Master mengatur jangka waktu langganan %s (%s) — berakhir %s → %s",
+		comp.Nama, LabelModeAtur(in.Mode), lama, sub.Berakhir)
+	if in.Catatan != nil && strings.TrimSpace(*in.Catatan) != "" {
+		desc += " — catatan: " + strings.TrimSpace(*in.Catatan)
+	}
+	s.logKePerusahaan(actor, id, "SUBSCRIPTION_ADJUST", desc)
+	lang, _, err := s.Saas.StatusLangganan(id)
+	if err != nil {
+		return nil, err
+	}
+	return &HasilPerpanjangView{
+		Jenis: "penyesuaian", Mulai: sub.Mulai, Berakhir: sub.Berakhir, Langganan: lang,
+	}, nil
+}
+
 // ---------- Akun lintas perusahaan ----------
 
 // DaftarAkun menyusun satu halaman akun tenant dari semua

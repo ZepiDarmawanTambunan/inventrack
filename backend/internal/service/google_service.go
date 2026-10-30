@@ -54,6 +54,9 @@ const (
 	GoogleErrGagal    = "google_gagal"
 	GoogleErrEmail    = "google_email_belum_terverifikasi"
 	GoogleErrNonaktif = "akun_nonaktif"
+	// GoogleErrDimatikan: Login Google sengaja DINONAKTIFKAN
+	// Master lewat saklar google_aktif (kredensial tetap ada).
+	GoogleErrDimatikan = "google_nonaktif"
 )
 
 // ProfilGoogle adalah profil ternormalisasi dari userinfo Google.
@@ -81,17 +84,32 @@ type GoogleService struct {
 	AmbilProfil PengambilProfilGoogle
 }
 
-// Terkonfigurasi melaporkan Client ID & Secret dari pengaturan
-// platform: keduanya harus terisi agar tombol Google aktif.
+// Terkonfigurasi melaporkan apakah Login Google dapat dipakai:
+// Client ID & Secret terisi DAN saklar Master (google_aktif)
+// menyala. Saklar mati membuat alur tertolak sama rapi-nya
+// dengan belum terkonfigurasi (handler membedakan pesannya
+// lewat Dinonaktifkan).
 func (g *GoogleService) Terkonfigurasi() (clientID, clientSecret string, ok bool) {
 	n, err := g.Atur.Ambil()
 	if err != nil {
 		return "", "", false
 	}
-	if n.GoogleClientID == "" || n.GoogleClientSecret == "" {
+	if !n.GoogleBolehDipakai() {
 		return "", "", false
 	}
 	return n.GoogleClientID, n.GoogleClientSecret, true
+}
+
+// Dinonaktifkan melaporkan keadaan khusus "kredensial ADA tetapi
+// saklar Master mati" — handler memakainya untuk membalas
+// google_nonaktif (bukan google_belum_diatur), dan halaman login
+// menerjemahkannya sebagai dinonaktifkan pengelola platform.
+func (g *GoogleService) Dinonaktifkan() bool {
+	n, err := g.Atur.Ambil()
+	if err != nil {
+		return false
+	}
+	return n.GoogleTerkonfigurasi() && !n.GoogleAktif
 }
 
 // ---------- State bertanda tangan (anti-CSRF OAuth) ----------

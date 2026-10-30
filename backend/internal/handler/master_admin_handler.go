@@ -140,6 +140,30 @@ func (h *Handler) MasterPerpanjangPerusahaan(c *gin.Context) {
 	util.OK(c.Writer, http.StatusOK, v)
 }
 
+// MasterAturLanggananPerusahaan: POST
+// /api/v1/master/perusahaan/:id/langganan/atur — Master mengatur
+// jangka waktu langganan Owner: tambah hari/bulan, kurangi
+// hari/bulan (berpenjaga), atau tetapkan tanggal berakhir
+// langsung (termasuk lampau → kunci seketika). Lihat
+// PlatformAdminService.AturJangkaWaktu untuk kaidahnya.
+func (h *Handler) MasterAturLanggananPerusahaan(c *gin.Context) {
+	id, ok := idParam(c)
+	if !ok {
+		return
+	}
+	var in service.AturLanggananInput
+	if err := c.ShouldBindJSON(&in); err != nil {
+		util.Fail(c.Writer, http.StatusBadRequest, "body JSON tidak valid")
+		return
+	}
+	v, err := h.Admin.AturJangkaWaktu(middleware.User(c), id, in)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	util.OK(c.Writer, http.StatusOK, v)
+}
+
 // MasterListAkun: GET /api/v1/master/akun?q=&perusahaan_id=&aktif=&halaman=&per_halaman=
 func (h *Handler) MasterListAkun(c *gin.Context) {
 	halaman, perHalaman := paginasi(c)

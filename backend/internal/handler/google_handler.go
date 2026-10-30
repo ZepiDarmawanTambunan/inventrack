@@ -5,6 +5,7 @@ package handler
 // "Lanjutkan dengan Google", dan SEMUA hasil berupa pengalihan
 // 302 ke aplikasi web — tidak pernah JSON:
 //   - belum terkonfigurasi → /login?error=google_belum_diatur
+//   - dinonaktifkan Master → /login?error=google_nonaktif
 //   - state tidak sah      → /login?error=google_state
 //   - gagal lain           → /login?error=<kode service>
 //   - sukses               → /auth/google/selesai#token=<jwt>
@@ -31,6 +32,13 @@ const NamaCookieStateGoogle = "it_gstate"
 // GoogleStart: GET /api/v1/auth/google/start — awal alur OAuth.
 func (h *Handler) GoogleStart(c *gin.Context) {
 	if _, _, ok := h.Google.Terkonfigurasi(); !ok {
+		// Saklar Master mati (kredensial tetap tersimpan) dibalas
+		// kode tersendiri agar halaman login dapat menjelaskan
+		// bahwa ini kebijakan pengelola, bukan belum diatur.
+		if h.Google.Dinonaktifkan() {
+			h.alihGoogle(c, "/login?error="+service.GoogleErrDimatikan)
+			return
+		}
 		h.alihGoogle(c, "/login?error=google_belum_diatur")
 		return
 	}
@@ -52,6 +60,12 @@ func (h *Handler) GoogleStart(c *gin.Context) {
 // GoogleCallback: GET /api/v1/auth/google/callback?code&state —
 // tujuan pengalihan Google seusai pengguna memilih akun.
 func (h *Handler) GoogleCallback(c *gin.Context) {
+	// Saklar Master dimatikan di tengah alur: tolak rapi dengan
+	// kode yang sama seperti start (bukan 500, bukan sesi).
+	if h.Google.Dinonaktifkan() {
+		h.alihGoogle(c, "/login?error="+service.GoogleErrDimatikan)
+		return
+	}
 	// Pengguna membatalkan di sisi Google / Google menolak.
 	if c.Query("error") != "" || c.Query("code") == "" {
 		h.alihGoogle(c, "/login?error="+service.GoogleErrGagal)

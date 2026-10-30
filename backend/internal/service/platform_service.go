@@ -27,6 +27,12 @@ const (
 	KunciMidtransMode       = "midtrans_mode"
 	KunciGoogleClientID     = "google_client_id"
 	KunciGoogleClientSecret = "google_client_secret"
+	// KunciGoogleAktif (permintaan Master 2026-10-30): saklar
+	// aktif/nonaktif Login Google yang INDEPENDEN dari
+	// kredensialnya — nilai terenkripsi "1" (aktif) / "0"
+	// (nonaktif). Baris yang BELUM ada berarti AKTIF (perilaku
+	// sebelum saklar ini ada tidak berubah).
+	KunciGoogleAktif = "google_aktif"
 )
 
 // ModeMidtrans yang sah.
@@ -52,6 +58,11 @@ type NilaiPlatform struct {
 	MidtransMode       string // sandbox | production (bawaan sandbox)
 	GoogleClientID     string
 	GoogleClientSecret string
+	// GoogleAktif adalah saklar Master untuk Login Google:
+	// bawaan TRUE (baris google_aktif belum ada = aktif, sama
+	// seperti sebelum saklar dikenalkan); false hanya bila
+	// Master secara eksplisit menonaktifkannya.
+	GoogleAktif bool
 }
 
 // MidtransTerkonfigurasi: checkout hanya mungkin bila server key
@@ -63,6 +74,13 @@ func (n *NilaiPlatform) MidtransTerkonfigurasi() bool {
 // GoogleTerkonfigurasi: kedua kredensial OAuth harus ada.
 func (n *NilaiPlatform) GoogleTerkonfigurasi() bool {
 	return n != nil && n.GoogleClientID != "" && n.GoogleClientSecret != ""
+}
+
+// GoogleBolehDipakai: Login Google benar-benar dapat dipakai —
+// kredensial terpasang DAN saklar Master menyala. Inilah yang
+// menentukan tombol Google tampil dan alur /auth/google/* jalan.
+func (n *NilaiPlatform) GoogleBolehDipakai() bool {
+	return n != nil && n.GoogleTerkonfigurasi() && n.GoogleAktif
 }
 
 // Ambil membaca & mendekripsi seluruh pengaturan platform. Nilai
@@ -91,6 +109,9 @@ func (s *PlatformSettingsService) Ambil() (*NilaiPlatform, error) {
 		MidtransMode:       baca(KunciMidtransMode),
 		GoogleClientID:     baca(KunciGoogleClientID),
 		GoogleClientSecret: baca(KunciGoogleClientSecret),
+		// Saklar Google: hanya nilai eksplisit "0" yang mematikan;
+		// baris belum ada / nilai lain = aktif (bawaan lama).
+		GoogleAktif: baca(KunciGoogleAktif) != "0",
 	}
 	if n.MidtransMode != ModeProduction {
 		n.MidtransMode = ModeSandbox
@@ -127,6 +148,8 @@ type PengaturanMasterView struct {
 	MidtransClientKey  StatusRahasia `json:"midtrans_client_key"`
 	GoogleClientID     string        `json:"google_client_id"`
 	GoogleClientSecret StatusRahasia `json:"google_client_secret"`
+	// GoogleAktif: keadaan saklar Login Google (bawaan true).
+	GoogleAktif bool `json:"google_aktif"`
 	// GoogleRedirectURI (SaaS Fase 4): nilai TERHITUNG dari
 	// konfigurasi server (bukan dari platform_settings) — diisi
 	// handler dari GoogleService agar panel menampilkan persis
@@ -147,6 +170,7 @@ func (s *PlatformSettingsService) UntukMaster() (*PengaturanMasterView, error) {
 		MidtransClientKey:  statusDari(n.MidtransClientKey),
 		GoogleClientID:     n.GoogleClientID,
 		GoogleClientSecret: statusDari(n.GoogleClientSecret),
+		GoogleAktif:        n.GoogleAktif,
 	}, nil
 }
 
@@ -157,8 +181,14 @@ type KonfigurasiPublik struct {
 	MidtransTerkonfigurasi bool   `json:"midtrans_terkonfigurasi"`
 	MidtransClientKey      string `json:"midtrans_client_key"`
 	MidtransMode           string `json:"midtrans_mode"`
-	GoogleTerkonfigurasi   bool   `json:"google_terkonfigurasi"`
-	GoogleClientID         string `json:"google_client_id"`
+	// GoogleTerkonfigurasi di sini berarti "tombol Google boleh
+	// tampil & alurnya jalan": kredensial terpasang DAN saklar
+	// Master menyala. GoogleAktif memaparkan saklarnya sendiri
+	// agar antarmuka dapat membedakan "belum diatur" dari
+	// "sengaja dinonaktifkan Master".
+	GoogleTerkonfigurasi bool   `json:"google_terkonfigurasi"`
+	GoogleAktif          bool   `json:"google_aktif"`
+	GoogleClientID       string `json:"google_client_id"`
 }
 
 // UntukPublik menyusun konfigurasi publik dari pengaturan platform.
@@ -171,7 +201,8 @@ func (s *PlatformSettingsService) UntukPublik() (*KonfigurasiPublik, error) {
 		MidtransTerkonfigurasi: n.MidtransTerkonfigurasi(),
 		MidtransClientKey:      n.MidtransClientKey,
 		MidtransMode:           n.MidtransMode,
-		GoogleTerkonfigurasi:   n.GoogleTerkonfigurasi(),
+		GoogleTerkonfigurasi:   n.GoogleBolehDipakai(),
+		GoogleAktif:            n.GoogleAktif,
 		GoogleClientID:         n.GoogleClientID,
 	}, nil
 }
@@ -185,15 +216,19 @@ func (s *PlatformSettingsService) UntukPublik() (*KonfigurasiPublik, error) {
 //     menghapus kredensial);
 //   - selain itu nilai baru menggantikan (disimpan terenkripsi).
 type PengaturanInput struct {
-	MidtransMode            *string `json:"midtrans_mode"`
-	MidtransServerKey       *string `json:"midtrans_server_key"`
-	MidtransClientKey       *string `json:"midtrans_client_key"`
-	GoogleClientID          *string `json:"google_client_id"`
-	GoogleClientSecret      *string `json:"google_client_secret"`
-	HapusMidtransServerKey  bool    `json:"hapus_midtrans_server_key"`
-	HapusMidtransClientKey  bool    `json:"hapus_midtrans_client_key"`
-	HapusGoogleClientID     bool    `json:"hapus_google_client_id"`
-	HapusGoogleClientSecret bool    `json:"hapus_google_client_secret"`
+	MidtransMode       *string `json:"midtrans_mode"`
+	MidtransServerKey  *string `json:"midtrans_server_key"`
+	MidtransClientKey  *string `json:"midtrans_client_key"`
+	GoogleClientID     *string `json:"google_client_id"`
+	GoogleClientSecret *string `json:"google_client_secret"`
+	// GoogleAktif: saklar Login Google — nil = tidak diubah;
+	// true/false disimpan sebagai baris google_aktif ("1"/"0").
+	// Mematikan saklar TIDAK menghapus Client ID/Secret.
+	GoogleAktif             *bool `json:"google_aktif"`
+	HapusMidtransServerKey  bool  `json:"hapus_midtrans_server_key"`
+	HapusMidtransClientKey  bool  `json:"hapus_midtrans_client_key"`
+	HapusGoogleClientID     bool  `json:"hapus_google_client_id"`
+	HapusGoogleClientSecret bool  `json:"hapus_google_client_secret"`
 }
 
 // Simpan menerapkan pembaruan parsial lalu mengembalikan tampilan
@@ -230,6 +265,22 @@ func (s *PlatformSettingsService) Simpan(in PengaturanInput) (*PengaturanMasterV
 		{KunciGoogleClientSecret, in.GoogleClientSecret, in.HapusGoogleClientSecret},
 	} {
 		if err := tulis(langkah.kunci, langkah.nilai, langkah.hapus); err != nil {
+			return nil, err
+		}
+	}
+	// Saklar Google disimpan terpisah dari pola hapus/ganti
+	// kredensial: nil = biarkan; selain itu tulis "1"/"0"
+	// terenkripsi seperti nilai platform lainnya.
+	if in.GoogleAktif != nil {
+		nilai := "0"
+		if *in.GoogleAktif {
+			nilai = "1"
+		}
+		sandi, err := util.EnkripsiPlatform(s.Kunci, nilai)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.Repo.SimpanPlatformSetting(KunciGoogleAktif, sandi); err != nil {
 			return nil, err
 		}
 	}

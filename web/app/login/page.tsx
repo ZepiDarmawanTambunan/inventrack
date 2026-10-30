@@ -15,6 +15,8 @@ import { useAuthStore } from "@/store/auth";
 const PESAN_GOOGLE: Record<string, string> = {
   google_belum_diatur:
     "Login Google belum diaktifkan pengelola platform. Masuklah dengan email & kata sandi.",
+  google_nonaktif:
+    "Login dengan Google sedang dinonaktifkan oleh pengelola platform. Masuklah dengan email & kata sandi.",
   google_state:
     "Sesi login Google tidak sah atau sudah kedaluwarsa. Silakan coba lagi.",
   google_gagal:

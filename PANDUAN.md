@@ -342,16 +342,23 @@ platform (Anda):
    sama, kunci Midtrans/Google yang tersimpan hanya pernah
    ditampilkan 4 karakter terakhirnya — dan kunci yang sangat
    pendek ditampilkan tersamar penuh.
-2. **Isi kunci Midtrans** di `/platform/pengaturan`: Server Key +
-   Client Key, lalu pilih mode **Sandbox** (uji) atau **Production**
-   (live). Tanpa kunci ini tombol bayar Owner nonaktif dengan
-   keterangan yang sopan — tidak ada error mentah. Token tersimpan
-   **terenkripsi** di database dan tidak pernah ditampilkan penuh.
+2. **Isi kunci Midtrans** di kartu **Pembayaran — Midtrans**
+   pada `/platform/pengaturan`: Server Key + Client Key, lalu
+   pilih mode **Sandbox (pengembangan)** atau **Production
+   (live)**. Mode yang tersimpan menentukan host Snap & alamat
+   verifikasi webhook yang dipakai semua checkout. Tanpa kunci
+   ini tombol bayar Owner nonaktif dengan keterangan yang sopan
+   — tidak ada error mentah. Token tersimpan **terenkripsi** di
+   database dan tidak pernah ditampilkan penuh.
 3. **Aktifkan Login Google** (opsional): buat OAuth Client di
    Google Cloud Console, daftarkan **URL callback yang tampil di
-   halaman `/platform/pengaturan` yang sama** sebagai Authorized
-   redirect URI, lalu isi Client ID + Client Secret di sana.
-   Selama belum diisi, tombol "Lanjutkan dengan Google" nonaktif.
+   kartu **Login Google** pada halaman `/platform/pengaturan`
+   yang sama** sebagai Authorized redirect URI, lalu isi Client
+   ID + Client Secret di sana. Selama belum diisi, tombol
+   "Lanjutkan dengan Google" nonaktif. Kartu yang sama memuat
+   saklar **Login Google aktif**: matikan untuk menyembunyikan
+   tombol Google & menolak alurnya sementara TANPA menghapus
+   Client ID/Secret — menyalakan lagi langsung memulihkannya.
    Alur login Google harus **diselesaikan di browser yang sama**
    dengan yang memulainya (ada cookie pengaman anti-CSRF) — jangan
    membuka tautan mulainya di satu browser lalu menyelesaikan
@@ -363,9 +370,17 @@ platform (Anda):
    Batas isian: nama paket maksimal 128 karakter dan durasi
    maksimal 120 bulan — pelanggaran ditolak dengan pesan 422.
 5. Sisanya di panel yang sama: **Perusahaan** (monitoring, suspend/
-   aktifkan, perpanjang manual beralasan), **Akun** (nonaktifkan
-   akun bermasalah lintas perusahaan), **Pembayaran** (pendapatan
-   platform), **Tiket Pengaduan** (antrean aduan Owner).
+   aktifkan, perpanjang manual beralasan, dan **Atur Jangka
+   Waktu** — tambah hari/bulan, KURANGI masa, atau tetapkan
+   tanggal berakhir langsung dari halaman detail perusahaan;
+   pengurangan yang membuat masa berakhir lampau meminta
+   konfirmasi dan mengunci perusahaan seketika, dan menambah
+   masa perusahaan yang ditangguhkan TIDAK mencabut
+   penangguhannya), **Akun** (nonaktifkan akun bermasalah
+   lintas perusahaan), **Pembayaran** (pendapatan platform),
+   **Tiket Pengaduan** (antrean aduan Owner). Setiap pengaturan
+   jangka waktu tercatat sebagai langganan jenis "Penyesuaian
+   Master" dan muncul di log aktivitas perusahaan bersangkutan.
 
 ### 12.2 Alur Owner perusahaan
 

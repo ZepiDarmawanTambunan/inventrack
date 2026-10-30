@@ -26,6 +26,7 @@ export default function PlatformPengaturanPage() {
   const [clientKey, setClientKey] = useState("");
   const [googleId, setGoogleId] = useState("");
   const [googleSecret, setGoogleSecret] = useState("");
+  const [googleAktif, setGoogleAktif] = useState(true);
   const [hapus, setHapus] = useState({
     server: false,
     client: false,
@@ -56,6 +57,7 @@ export default function PlatformPengaturanPage() {
         setCfg(v);
         setMode(v.midtrans_mode || "sandbox");
         setGoogleId(v.google_client_id || "");
+        setGoogleAktif(v.google_aktif !== false);
         setGagal(null);
       })
       .catch((e) =>
@@ -72,7 +74,10 @@ export default function PlatformPengaturanPage() {
     setSibuk(true);
     setPesan(null);
     setGagal(null);
-    const body: PengaturanPlatformInput = { midtrans_mode: mode };
+    const body: PengaturanPlatformInput = {
+      midtrans_mode: mode,
+      google_aktif: googleAktif,
+    };
     if (serverKey) body.midtrans_server_key = serverKey;
     if (clientKey) body.midtrans_client_key = clientKey;
     if (googleSecret) body.google_client_secret = googleSecret;
@@ -85,6 +90,9 @@ export default function PlatformPengaturanPage() {
     try {
       const v = await apiMaster.simpanPengaturan(token, body);
       setCfg(v);
+      setMode(v.midtrans_mode || "sandbox");
+      setGoogleId(v.google_client_id || "");
+      setGoogleAktif(v.google_aktif !== false);
       setServerKey("");
       setClientKey("");
       setGoogleSecret("");
@@ -164,7 +172,7 @@ export default function PlatformPengaturanPage() {
       {pesan && <div className="ok-note">{pesan}</div>}
 
       <div className="card" style={{ marginBottom: 16 }}>
-        <h2 style={{ fontSize: 16, marginTop: 0 }}>Midtrans (Pembayaran Langganan)</h2>
+        <h2 style={{ fontSize: 16, marginTop: 0 }}>Pembayaran — Midtrans</h2>
         <div className="field">
           <label>Mode Midtrans</label>
           <div style={{ display: "flex", gap: 16 }}>
@@ -175,7 +183,7 @@ export default function PlatformPengaturanPage() {
                 checked={mode === "sandbox"}
                 onChange={() => setMode("sandbox")}
               />{" "}
-              Sandbox (uji coba)
+              Sandbox (pengembangan)
             </label>
             <label className="check">
               <input
@@ -184,13 +192,13 @@ export default function PlatformPengaturanPage() {
                 checked={mode === "production"}
                 onChange={() => setMode("production")}
               />{" "}
-              Production (uang asli)
+              Production (live)
             </label>
           </div>
           <p className="hint" style={{ margin: "6px 0 0" }}>
-            Mode menentukan endpoint Snap & kunci yang dipakai. Gunakan
-            Production hanya bila Server Key & Client Key production
-            sudah terpasang.
+            Mode tersimpan menentukan host Snap & verifikasi webhook.
+            Gunakan Production hanya bila Server Key & Client Key
+            production sudah terpasang.
           </p>
         </div>
         <div className="field">
@@ -242,7 +250,23 @@ export default function PlatformPengaturanPage() {
       </div>
 
       <div className="card" style={{ marginBottom: 16 }}>
-        <h2 style={{ fontSize: 16, marginTop: 0 }}>Google Auth (Login dengan Google)</h2>
+        <h2 style={{ fontSize: 16, marginTop: 0 }}>Login Google</h2>
+        <div className="field">
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={googleAktif}
+              onChange={(e) => setGoogleAktif(e.target.checked)}
+            />{" "}
+            Login Google aktif
+          </label>
+          <p className="hint" style={{ margin: "6px 0 0" }}>
+            Bila nonaktif, tombol &apos;Lanjutkan dengan Google&apos;
+            disembunyikan di halaman masuk/daftar dan alur login Google
+            ditolak — Client ID & Secret TIDAK ikut terhapus, menyalakan
+            lagi langsung memulihkan.
+          </p>
+        </div>
         <div className="field">
           <label htmlFor="gid">Google Client ID</label>
           <input

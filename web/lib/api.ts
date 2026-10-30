@@ -37,6 +37,7 @@ export interface KonfigurasiPublik {
   midtrans_mode: string; // sandbox | production
   google_terkonfigurasi: boolean;
   google_client_id: string;
+  google_aktif?: boolean;
 }
 
 /** Status billing perusahaan sendiri (GET /billing/status). */
@@ -172,6 +173,7 @@ export interface PengaturanPlatform {
   midtrans_client_key: StatusRahasia;
   google_client_id: string;
   google_client_secret: StatusRahasia;
+  google_aktif: boolean;
   /** Fase 4: redirect_uri efektif dari konfigurasi server —
    *  daftarkan persis di Google Cloud Console. */
   google_redirect_uri?: string;
@@ -184,6 +186,7 @@ export interface PengaturanPlatformInput {
   midtrans_client_key?: string;
   google_client_id?: string;
   google_client_secret?: string;
+  google_aktif?: boolean;
   hapus_midtrans_server_key?: boolean;
   hapus_midtrans_client_key?: boolean;
   hapus_google_client_id?: boolean;
@@ -667,6 +670,29 @@ export const apiMaster = {
   ) =>
     request<{ berhasil: boolean; langganan: LanggananInfo }>(
       `/master/perusahaan/${id}/perpanjang`,
+      token,
+      { method: "POST", body: JSON.stringify(b) }
+    ),
+  aturJangkaWaktuPerusahaan: (
+    token: string,
+    id: number,
+    b: {
+      mode: "tambah_hari" | "tambah_bulan" | "kurangi_hari" | "kurangi_bulan" | "tetapkan_tanggal";
+      hari?: number;
+      bulan?: number;
+      tanggal?: string;
+      konfirmasi?: boolean;
+      catatan?: string;
+    }
+  ) =>
+    request<{
+      berhasil: boolean;
+      jenis?: string;
+      mulai?: string;
+      berakhir?: string;
+      langganan: LanggananInfo;
+    }>(
+      `/master/perusahaan/${id}/langganan/atur`,
       token,
       { method: "POST", body: JSON.stringify(b) }
     ),

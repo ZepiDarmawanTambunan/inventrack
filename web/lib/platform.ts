@@ -13,6 +13,7 @@ export const LABEL_JENIS_LANGGANAN: Record<string, string> = {
   trial: "Uji Coba (Trial)",
   berbayar: "Paket Berbayar",
   manual: "Perpanjangan Manual Master",
+  penyesuaian: "Penyesuaian Master",
 };
 
 export const LABEL_STATUS_BAYAR: Record<string, string> = {

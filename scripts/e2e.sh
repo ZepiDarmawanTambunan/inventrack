@@ -2172,6 +2172,188 @@ req PUT /master/pengaturan "$MASTER_T" '{"hapus_midtrans_server_key":true,"hapus
 check_eq "S30 kunci dummy dibersihkan → 200" "200" "$CODE"
 
 # =============================================================================
+section "S31 — Permintaan Master (2026-10-30): saklar Google, mode Midtrans & atur jangka waktu Owner"
+# =============================================================================
+# Yang dikunci di sini:
+#  (A) saklar google_aktif: baris belum ada = AKTIF (perilaku lama
+#      utuh); dinonaktifkan → public-config melaporkan tidak aktif,
+#      /auth/google/start & callback menolak RAPI ke
+#      /login?error=google_nonaktif (bukan 500), dan kredensial
+#      TIDAK ikut terhapus; diaktifkan lagi → alur redirect
+#      Google terbentuk kembali.
+#  (B) mode Midtrans tersimpan & terbaca konsisten (pengaturan
+#      Master ter-masking, public-config memaparkan mode + client
+#      key publik); mode tak sah → 422. Pemilihan HOST menurut
+#      mode dibuktikan uji unit Go TestSnapBaseURLMenurutMode
+#      (host Snap backend) — halaman Langganan memilih host
+#      snap.js dari nilai mode public-config yang sama.
+#  (C) POST /master/perusahaan/:id/langganan/atur: tambah hari &
+#      bulan menumpuk dari berakhir berjalan; kurangi berpenjaga
+#      (mendahului awal periode → 422; menghasilkan lampau tanpa
+#      konfirmasi → 422, dengan konfirmasi → terkunci SEKETIKA
+#      oleh gerbang 402); tetapkan tanggal lampau mengunci &
+#      tanggal depan membuka; perpanjangan TIDAK mencabut
+#      suspend; semua penyesuaian tercatat SUBSCRIPTION_ADJUST
+#      di log aktivitas perusahaan.
+sql31() { "$MYSQL_BIN" -h127.0.0.1 -uinventrack -pinventrack inventrack_test -N -e "$1" 2>/dev/null; }
+MASTER_T="$(login master@inventrack.local)"
+
+# --- (A) saklar Login Google ---
+req PUT /master/pengaturan "$MASTER_T" '{"google_client_id":"GOOGLE-DUMMY-s31.apps.googleusercontent.com","google_client_secret":"GOCSX-DUMMYs31"}'
+check_eq "S31 Master memasang kredensial Google dummy → 200" "200" "$CODE"
+req GET /platform/public-config ""
+check_eq "S31 public-config: Google terkonfigurasi" "true" "$(jqget '.data.google_terkonfigurasi')"
+check_eq "S31 public-config: google_aktif bawaan (baris belum ada) = true" "true" "$(jqget '.data.google_aktif')"
+alihkan_cek /auth/google/start
+case "$LOC_S26" in
+  https://accounts.google.com/o/oauth2/v2/auth*) ok "S31 start aktif → 302 ke accounts.google.com";;
+  *) fail "S31 start aktif → 302 ke accounts.google.com — aktual [$LOC_S26]";;
+esac
+req PUT /master/pengaturan "$MASTER_T" '{"google_aktif":false}'
+check_eq "S31 Master menonaktifkan Google → 200" "200" "$CODE"
+check_eq "S31 respons memuat google_aktif=false" "false" "$(jqget '.data.google_aktif')"
+req GET /master/pengaturan "$MASTER_T"
+check_eq "S31 google_aktif tersimpan false" "false" "$(jqget '.data.google_aktif')"
+check_eq "S31 Client ID TIDAK ikut terhapus saat dinonaktifkan" \
+  "GOOGLE-DUMMY-s31.apps.googleusercontent.com" "$(jqget '.data.google_client_id')"
+check_eq "S31 Client Secret TIDAK ikut terhapus (tetap diatur)" "true" "$(jqget '.data.google_client_secret.diatur')"
+req GET /platform/public-config ""
+check_eq "S31 public-config: Google dilaporkan TIDAK aktif" "false" "$(jqget '.data.google_terkonfigurasi')"
+check_eq "S31 public-config: google_aktif=false" "false" "$(jqget '.data.google_aktif')"
+alihkan_cek /auth/google/start
+check_eq "S31 start nonaktif → 302 (bukan 500)" "302" "$CODE_S26"
+check_eq "S31 start nonaktif → /login?error=google_nonaktif" \
+  "http://localhost:3000/login?error=google_nonaktif" "$LOC_S26"
+alihkan_cek '/auth/google/callback?code=apa&state=apa'
+check_eq "S31 callback nonaktif → 302 (bukan 500)" "302" "$CODE_S26"
+check_eq "S31 callback nonaktif → /login?error=google_nonaktif" \
+  "http://localhost:3000/login?error=google_nonaktif" "$LOC_S26"
+req PUT /master/pengaturan "$MASTER_T" '{"google_aktif":true}'
+check_eq "S31 Master mengaktifkan lagi Google → 200" "200" "$CODE"
+req GET /platform/public-config ""
+check_eq "S31 public-config: Google aktif lagi" "true" "$(jqget '.data.google_terkonfigurasi')"
+alihkan_cek /auth/google/start
+case "$LOC_S26" in
+  https://accounts.google.com/o/oauth2/v2/auth*) ok "S31 start pulih → 302 ke accounts.google.com";;
+  *) fail "S31 start pulih → 302 ke accounts.google.com — aktual [$LOC_S26]";;
+esac
+check_contains "S31 URL Google pulih memuat client_id dummy" "$LOC_S26" "client_id=GOOGLE-DUMMY-s31.apps.googleusercontent.com"
+req PUT /master/pengaturan "$MASTER_T" '{"hapus_google_client_id":true,"hapus_google_client_secret":true}'
+check_eq "S31 kredensial Google dummy dibersihkan → 200" "200" "$CODE"
+
+# --- (B) mode Midtrans tersimpan & konsisten ---
+req PUT /master/pengaturan "$MASTER_T" '{"midtrans_server_key":"SB-Mid-server-S31-0123456789abcdef","midtrans_client_key":"SB-Mid-client-S31-0123456789abcdef","midtrans_mode":"production"}'
+check_eq "S31 pasang kunci dummy + mode production → 200" "200" "$CODE"
+req GET /master/pengaturan "$MASTER_T"
+check_eq "S31 mode production tersimpan" "production" "$(jqget '.data.midtrans_mode')"
+check_eq "S31 server key ditandai diatur" "true" "$(jqget '.data.midtrans_server_key.diatur')"
+check_not_contains "S31 respons pengaturan TIDAK memuat server key utuh" "$BODY" "SB-Mid-server-S31"
+req GET /platform/public-config ""
+check_eq "S31 public-config: mode production terbaca" "production" "$(jqget '.data.midtrans_mode')"
+check_eq "S31 public-config: Midtrans terkonfigurasi" "true" "$(jqget '.data.midtrans_terkonfigurasi')"
+check_eq "S31 public-config: client key publik terbaca" \
+  "SB-Mid-client-S31-0123456789abcdef" "$(jqget '.data.midtrans_client_key')"
+req PUT /master/pengaturan "$MASTER_T" '{"midtrans_mode":"sandbox"}'
+check_eq "S31 ganti mode ke sandbox → 200" "200" "$CODE"
+req GET /platform/public-config ""
+check_eq "S31 public-config: mode sandbox terbaca" "sandbox" "$(jqget '.data.midtrans_mode')"
+req PUT /master/pengaturan "$MASTER_T" '{"midtrans_mode":"dev"}'
+check_eq "S31 mode tak sah (dev) → 422" "422" "$CODE"
+
+# --- (C) atur jangka waktu langganan Owner ---
+req POST /auth/register "" '{"nama_perusahaan":"PT Uji Jangka","nama":"Jajang Jangka","email":"ownerjangka@uji.local","kata_sandi":"inventrack123"}'
+check_eq "S31 register perusahaan E → 201" "201" "$CODE"
+OE31="$(jqget '.data.token // empty')"
+CID_E="$(sql31 "SELECT id FROM companies WHERE nama = 'PT Uji Jangka'")"
+req GET /items "$OE31"
+check_eq "S31 E baseline: GET /items → 200" "200" "$CODE"
+req GET "/master/perusahaan/$CID_E" "$MASTER_T"
+check_eq "S31 E status awal trial" "trial" "$(jqget '.data.langganan.status_efektif')"
+BERAKHIR0="$(jqget '.data.langganan.berakhir')"
+TGL0="${BERAKHIR0:0:10}"
+req POST "/master/perusahaan/$CID_E/langganan/atur" "$OE31" '{"mode":"tambah_hari","hari":1}'
+check_eq "S31 tenant Owner atur jangka waktu → 403" "403" "$CODE"
+req POST "/master/perusahaan/$CID_E/langganan/atur" "" '{"mode":"tambah_hari","hari":1}'
+check_eq "S31 tanpa token atur jangka waktu → 401" "401" "$CODE"
+req POST "/master/perusahaan/$CID_E/langganan/atur" "$MASTER_T" '{"mode":"acak"}'
+check_eq "S31 mode tak dikenal → 422" "422" "$CODE"
+req POST "/master/perusahaan/$CID_E/langganan/atur" "$MASTER_T" '{"mode":"tambah_hari"}'
+check_eq "S31 tambah_hari tanpa jumlah hari → 422" "422" "$CODE"
+req POST "/master/perusahaan/$CID_E/langganan/atur" "$MASTER_T" '{"mode":"tambah_hari","hari":0}'
+check_eq "S31 tambah_hari 0 → 422" "422" "$CODE"
+req POST "/master/perusahaan/$CID_E/langganan/atur" "$MASTER_T" '{"mode":"tetapkan_tanggal","tanggal":"31-12-2026"}'
+check_eq "S31 tetapkan format tanggal rusak → 422" "422" "$CODE"
+
+EXP1="$(date -d "$TGL0 +10 days" +%F)"
+req POST "/master/perusahaan/$CID_E/langganan/atur" "$MASTER_T" '{"mode":"tambah_hari","hari":10,"catatan":"uji S31 tambah hari"}'
+check_eq "S31 tambah 10 hari → 200" "200" "$CODE"
+check_eq "S31 hasil jenis penyesuaian" "penyesuaian" "$(jqget '.data.jenis')"
+check_contains "S31 berakhir = berjalan + 10 hari" "$(jqget '.data.berakhir')" "$EXP1"
+req GET "/master/perusahaan/$CID_E" "$MASTER_T"
+check_eq "S31 riwayat teratas jenis penyesuaian" "penyesuaian" "$(jqget '.data.riwayat_langganan[0].jenis')"
+EXP2="$(date -d "$EXP1 +1 month" +%F)"
+req POST "/master/perusahaan/$CID_E/langganan/atur" "$MASTER_T" '{"mode":"tambah_bulan","bulan":1}'
+check_eq "S31 tambah 1 bulan → 200" "200" "$CODE"
+check_contains "S31 berakhir menumpuk + 1 bulan" "$(jqget '.data.berakhir')" "$EXP2"
+EXP3="$(date -d "$EXP2 -5 days" +%F)"
+req POST "/master/perusahaan/$CID_E/langganan/atur" "$MASTER_T" '{"mode":"kurangi_hari","hari":5}'
+check_eq "S31 kurangi 5 hari → 200" "200" "$CODE"
+check_contains "S31 berakhir mundur 5 hari" "$(jqget '.data.berakhir')" "$EXP3"
+req POST "/master/perusahaan/$CID_E/langganan/atur" "$MASTER_T" '{"mode":"kurangi_bulan","bulan":120}'
+check_eq "S31 kurangi mendahului awal periode → 422 (penjaga)" "422" "$CODE"
+
+# Periode digeser via SQL: mulai 60 hari lalu, berakhir 5 hari lagi
+# — pengurangan 10 hari menghasilkan lampau (masih sesudah mulai).
+sql31 "UPDATE subscriptions SET mulai = DATE_FORMAT(DATE_SUB(NOW(), INTERVAL 60 DAY), '%Y-%m-%d %H:%i:%s'), berakhir = DATE_FORMAT(DATE_ADD(NOW(), INTERVAL 5 DAY), '%Y-%m-%d %H:%i:%s') WHERE company_id = $CID_E AND status = 'aktif'"
+req POST "/master/perusahaan/$CID_E/langganan/atur" "$MASTER_T" '{"mode":"kurangi_hari","hari":10}'
+check_eq "S31 kurangi ke lampau TANPA konfirmasi → 422" "422" "$CODE"
+req POST "/master/perusahaan/$CID_E/langganan/atur" "$MASTER_T" '{"mode":"kurangi_hari","hari":10,"konfirmasi":true}'
+check_eq "S31 kurangi ke lampau DENGAN konfirmasi → 200" "200" "$CODE"
+check_eq "S31 status efektif langsung kedaluwarsa" "kedaluwarsa" "$(jqget '.data.langganan.status_efektif')"
+req GET /items "$OE31"
+check_eq "S31 E terkunci SEKETIKA: GET /items → 402" "402" "$CODE"
+req GET /billing/status "$OE31"
+check_eq "S31 E terkunci: jalur langganan tetap terbuka → 200" "200" "$CODE"
+TGLKEMARIN="$(date -d '-1 day' +%F)"
+req POST "/master/perusahaan/$CID_E/langganan/atur" "$MASTER_T" "{\"mode\":\"tetapkan_tanggal\",\"tanggal\":\"$TGLKEMARIN\"}"
+check_eq "S31 tetapkan tanggal lampau → 200" "200" "$CODE"
+check_eq "S31 tetapkan lampau: status kedaluwarsa" "kedaluwarsa" "$(jqget '.data.langganan.status_efektif')"
+TGLDEPAN="$(date -d '+30 days' +%F)"
+req POST "/master/perusahaan/$CID_E/langganan/atur" "$MASTER_T" "{\"mode\":\"tetapkan_tanggal\",\"tanggal\":\"$TGLDEPAN\"}"
+check_eq "S31 tetapkan tanggal depan → 200" "200" "$CODE"
+check_eq "S31 tetapkan depan: status aktif" "aktif" "$(jqget '.data.langganan.status_efektif')"
+req GET /items "$OE31"
+check_eq "S31 E terbuka lagi: GET /items → 200" "200" "$CODE"
+
+# Suspend TIDAK tercabut oleh penyesuaian masa.
+req POST "/master/perusahaan/$CID_E/suspend" "$MASTER_T" '{"alasan":"uji S31"}'
+check_eq "S31 Master suspend E → 200" "200" "$CODE"
+req POST "/master/perusahaan/$CID_E/langganan/atur" "$MASTER_T" '{"mode":"tambah_bulan","bulan":2}'
+check_eq "S31 tambah masa saat suspend tetap boleh → 200" "200" "$CODE"
+req GET "/master/perusahaan/$CID_E" "$MASTER_T"
+check_eq "S31 status TETAP suspend sesudah ditambah masa" "suspend" "$(jqget '.data.langganan.status_efektif')"
+req GET /items "$OE31"
+check_eq "S31 E suspend tetap terkunci → 402" "402" "$CODE"
+req POST "/master/perusahaan/$CID_E/aktifkan" "$MASTER_T" '{}'
+check_eq "S31 Master aktifkan kembali E → 200" "200" "$CODE"
+req GET /items "$OE31"
+check_eq "S31 E pulih dengan masa hasil penyesuaian → 200" "200" "$CODE"
+
+# Semua penyesuaian sukses tercatat di log aktivitas perusahaan.
+check_eq "S31 log SUBSCRIPTION_ADJUST tercatat 7 kali" "7" \
+  "$(sql31 "SELECT COUNT(*) FROM activity_logs WHERE company_id = $CID_E AND action = 'SUBSCRIPTION_ADJUST'")"
+check_eq "S31 catatan Master ikut tercatat di log" "1" \
+  "$(sql31 "SELECT COUNT(*) FROM activity_logs WHERE company_id = $CID_E AND action = 'SUBSCRIPTION_ADJUST' AND description LIKE '%uji S31 tambah hari%'")"
+
+# Pembersihan S31: perusahaan uji dibersihkan; pengaturan platform
+# dikosongkan kembali (pola S25) agar run berikutnya mulai murni.
+bersih_perusahaan "PT Uji Jangka"
+sql31 "DELETE FROM platform_settings"
+req GET /master/pengaturan "$MASTER_T"
+check_eq "S31 platform_settings kembali kosong (server key belum diatur)" "false" "$(jqget '.data.midtrans_server_key.diatur')"
+check_eq "S31 google_aktif kembali bawaan true sesudah dibersihkan" "true" "$(jqget '.data.google_aktif')"
+
+# =============================================================================
 echo
 echo "==================================================================="
 TOTAL=$((PASS+FAIL))
