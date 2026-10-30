@@ -123,13 +123,16 @@ export default function AppShell({ children }: { children: ReactNode }) {
 
   // SaaS Fase 1 — layar kunci langganan: perusahaan kedaluwarsa /
   // disuspend TIDAK melihat aplikasi seperti biasa (API-nya sendiri
-  // menjawab 402), melainkan penjelasan sopan + jalan ke halaman
-  // Langganan & keluar. Halaman /langganan dikecualikan (Fase 2:
-  // pembayaran terjadi di sana), begitu juga /tiket (Fase 4:
-  // pengaduan harus tetap bisa dibuat saat terkunci — selaras
-  // allowlist SubscriptionGuard di backend).
+  // menjawab 402), melainkan penjelasan sopan + jalan keluar.
+  // Pengecualiannya BERBEDA per status, selaras allowlist
+  // SubscriptionGuard di backend (Fase 3): KEDALUWARSA boleh membuka
+  // /langganan (pembayaran terjadi di sana) dan /tiket; SUSPEND
+  // hanya boleh /tiket — billing-nya tertutup di server, jadi
+  // /langganan tidak dikecualikan agar layar kunci tetap tampil.
   const bolehSaatTerkunci =
-    pathname === "/langganan" || (pathname?.startsWith("/tiket") ?? false);
+    (pathname?.startsWith("/tiket") ?? false) ||
+    (user?.langganan?.status_efektif === "kedaluwarsa" &&
+      pathname === "/langganan");
   const terkunci =
     !!user &&
     user.jenis_akun !== "master" &&
@@ -216,13 +219,19 @@ export default function AppShell({ children }: { children: ReactNode }) {
             </h1>
             <p className="hint" style={{ fontSize: 14 }}>
               {user?.langganan?.status_efektif === "suspend"
-                ? "Akses InvenTrack perusahaan Anda sedang ditangguhkan oleh pengelola platform. Perpanjang langganan atau hubungi pengelola untuk mengaktifkannya kembali."
+                ? "Akses InvenTrack perusahaan Anda sedang ditangguhkan oleh pengelola platform. Selama penangguhan, halaman langganan & pembayaran ikut tertutup — jalan keluarnya adalah menghubungi pengelola lewat Tiket Pengaduan untuk meminta penjelasan dan pengaktifan kembali. Data Anda tetap aman tersimpan."
                 : "Masa langganan InvenTrack perusahaan Anda telah berakhir, sehingga data inventaris tidak dapat diakses untuk sementara. Data Anda tetap aman tersimpan — perpanjang langganan untuk melanjutkan."}
             </p>
             <div style={{ display: "flex", gap: 8, justifyContent: "center", marginTop: 16 }}>
-              <button className="btn" onClick={() => router.push("/langganan")}>
-                Lihat Paket Langganan
-              </button>
+              {user?.langganan?.status_efektif === "suspend" ? (
+                <button className="btn" onClick={() => router.push("/tiket")}>
+                  Buka Tiket Pengaduan
+                </button>
+              ) : (
+                <button className="btn" onClick={() => router.push("/langganan")}>
+                  Lihat Paket Langganan
+                </button>
+              )}
               <button
                 className="btn ghost"
                 onClick={() => {

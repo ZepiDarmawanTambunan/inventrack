@@ -12,6 +12,7 @@ package service
 import (
 	"fmt"
 	"math"
+	"sort"
 	"strings"
 	"time"
 
@@ -224,33 +225,68 @@ func (s *SaasService) PaketAktif() ([]models.Plan, error) {
 	return s.Repo.ListPlansAktif()
 }
 
-// RingkasanMaster adalah hitungan monitoring platform untuk
-// halaman /master: perusahaan per status langganan + total akun
-// pengguna di seluruh perusahaan.
+// PendapatanRingkas adalah agregat pembayaran lunas platform.
+type PendapatanRingkas struct {
+	TotalLunas int64 `json:"total_lunas"`
+	BulanIni   int64 `json:"bulan_ini"`
+}
+
+// BerakhirDekatView adalah satu perusahaan yang langganannya akan
+// berakhir dalam ≤ 7 hari (untuk daftar peringatan dashboard Master).
+type BerakhirDekatView struct {
+	ID       int64  `json:"id"`
+	Nama     string `json:"nama"`
+	Berakhir string `json:"berakhir"`
+	SisaHari int    `json:"sisa_hari"`
+}
+
+// PerusahaanTerbaruView adalah satu perusahaan yang baru mendaftar.
+type PerusahaanTerbaruView struct {
+	ID            int64  `json:"id"`
+	Nama          string `json:"nama"`
+	StatusEfektif string `json:"status_efektif"`
+	DibuatPada    string `json:"dibuat_pada"`
+}
+
+// RingkasanMaster adalah monitoring platform untuk dashboard
+// /platform: perusahaan per status langganan, total akun, pendapatan,
+// dan daftar-daftar terbaru (Fase 3 memperluas bentuk Fase 1).
 type RingkasanMaster struct {
-	TotalPerusahaan int `json:"total_perusahaan"`
-	Trial           int `json:"trial"`
-	Aktif           int `json:"aktif"`
-	Kedaluwarsa     int `json:"kedaluwarsa"`
-	Suspend         int `json:"suspend"`
-	TotalAkun       int `json:"total_akun"`
+	TotalPerusahaan    int                     `json:"total_perusahaan"`
+	Trial              int                     `json:"trial"`
+	Aktif              int                     `json:"aktif"`
+	Kedaluwarsa        int                     `json:"kedaluwarsa"`
+	Suspend            int                     `json:"suspend"`
+	TotalAkun          int                     `json:"total_akun"`
+	Pendapatan         PendapatanRingkas       `json:"pendapatan"`
+	Berakhir7Hari      []BerakhirDekatView     `json:"berakhir_7_hari"`
+	PendaftaranTerbaru []PerusahaanTerbaruView `json:"pendaftaran_terbaru"`
+	PembayaranTerbaru  []PembayaranMasterView  `json:"pembayaran_terbaru"`
 }
 
 // Ringkasan menyusun ringkasan monitoring dari data perusahaan +
-// langganan terakhir masing-masing.
+// langganan terakhir masing-masing + agregat pembayaran.
 func (s *SaasService) Ringkasan() (*RingkasanMaster, error) {
 	comps, err := s.Repo.ListCompanies()
 	if err != nil {
 		return nil, err
 	}
-	r := &RingkasanMaster{TotalPerusahaan: len(comps)}
+	r := &RingkasanMaster{
+		TotalPerusahaan:    len(comps),
+		Berakhir7Hari:      []BerakhirDekatView{},
+		PendaftaranTerbaru: []PerusahaanTerbaruView{},
+		PembayaranTerbaru:  []PembayaranMasterView{},
+	}
 	now := time.Now()
+	statusPerusahaan := map[int64]string{}
 	for _, c := range comps {
 		sub, err := s.Repo.SubscriptionTerakhir(c.ID)
 		if err != nil {
 			return nil, err
 		}
-		switch LanggananDari(sub, c.Status, now).StatusEfektif {
+		lang := LanggananDari(sub, c.Status, now)
+		statusPerusahaan[c.ID] = lang.StatusEfektif
+		switch lang.StatusEfektif {
 		case "trial":
 			r.Trial++
 		case "aktif":
@@ -260,11 +296,60 @@ func (s *SaasService) Ringkasan() (*RingkasanMaster, error) {
 		default:
 			r.Kedaluwarsa++
 		}
+		// Berakhir dekat: hanya yang masih berjalan (trial/aktif)
+		// dengan sisa ≤ 7 hari — yang sudah kedaluwarsa/suspend
+		// bukan "akan berakhir" lagi.
+		if (lang.StatusEfektif == "trial" || lang.StatusEfektif == "aktif") &&
+			lang.SisaHari <= 7 && lang.Berakhir != "" {
+			r.Berakhir7Hari = append(r.Berakhir7Hari, BerakhirDekatView{
+				ID: c.ID, Nama: c.Nama, Berakhir: lang.Berakhir, SisaHari: lang.SisaHari,
+			})
+		}
+	}
+	sort.Slice(r.Berakhir7Hari, func(i, j int) bool {
+		return r.Berakhir7Hari[i].Berakhir < r.Berakhir7Hari[j].Berakhir
+	})
+	if len(r.Berakhir7Hari) > 10 {
+		r.Berakhir7Hari = r.Berakhir7Hari[:10]
+	}
+	// Pendaftaran terbaru: 5 perusahaan terakhir yang mendaftar
+	// (ListCompanies berurutan id menaik — ambil dari ujung).
+	for i := len(comps) - 1; i >= 0 && len(r.PendaftaranTerbaru) < 5; i-- {
+		c := comps[i]
+		r.PendaftaranTerbaru = append(r.PendaftaranTerbaru, PerusahaanTerbaruView{
+			ID: c.ID, Nama: c.Nama,
+			StatusEfektif: statusPerusahaan[c.ID], DibuatPada: c.DibuatPada,
+		})
 	}
 	total, err := s.Repo.CountAllTenantUsers()
 	if err != nil {
 		return nil, err
 	}
 	r.TotalAkun = total
+	totalLunas, lunasBulanIni, _, err := s.Repo.StatistikPembayaran()
+	if err != nil {
+		return nil, err
+	}
+	r.Pendapatan = PendapatanRingkas{TotalLunas: totalLunas, BulanIni: lunasBulanIni}
+	terbaru, err := s.Repo.ListPaymentsTerbaru(5)
+	if err != nil {
+		return nil, err
+	}
+	if len(terbaru) > 0 {
+		namaPerusahaan := map[int64]string{}
+		for _, c := range comps {
+			namaPerusahaan[c.ID] = c.Nama
+		}
+		namaPaket := map[int64]string{}
+		if plans, err := s.Repo.ListPlans(); err == nil {
+			for _, p := range plans {
+				namaPaket[p.ID] = p.Nama
+			}
+		}
+		for _, p := range terbaru {
+			r.PembayaranTerbaru = append(r.PembayaranTerbaru,
+				PembayaranMasterViewDari(p, namaPerusahaan[p.CompanyID], namaPaket))
+		}
+	}
 	return r, nil
 }

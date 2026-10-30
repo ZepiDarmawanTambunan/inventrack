@@ -8,6 +8,7 @@ package repository
 
 import (
 	"errors"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -42,6 +43,223 @@ func (r *SaasRepo) ListCompanies() ([]models.Company, error) {
 	out := []models.Company{}
 	err := r.DB.Order("id").Find(&out).Error
 	return out, err
+}
+
+// UpdateCompanyStatus mengubah status perusahaan (aktif | suspend)
+// — penangguhan & pengaktifan oleh Master (Fase 3).
+func (r *SaasRepo) UpdateCompanyStatus(id int64, status string) error {
+	return r.DB.Model(&models.Company{}).Where("id = ?", id).
+		Update("status", status).Error
+}
+
+// CountItemsPerCompany menghitung total barang per perusahaan
+// (untuk daftar perusahaan panel Master, Fase 3).
+func (r *SaasRepo) CountItemsPerCompany() (map[int64]int, error) {
+	type row struct {
+		CompanyID int64
+		N         int
+	}
+	var rows []row
+	err := r.DB.Table("items").
+		Select("company_id, COUNT(*) AS n").
+		Group("company_id").Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	out := map[int64]int{}
+	for _, x := range rows {
+		out[x.CompanyID] = x.N
+	}
+	return out, nil
+}
+
+// OwnerOf mengembalikan akun Owner pertama (id terkecil) sebuah
+// perusahaan — pemilik yang mendaftar pertama kali. Nil bila
+// perusahaan belum memiliki akun berperan Owner.
+func (r *SaasRepo) OwnerOf(companyID int64) (*models.User, error) {
+	var u models.User
+	err := r.DB.Where("company_id = ? AND role = ?", companyID, models.RoleOwner).
+		Order("id").First(&u).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	return &u, err
+}
+
+// HitunganPerusahaan menghitung agregat ringkas satu perusahaan
+// untuk halaman detail Master: jumlah barang, peminjaman, dan
+// pengajuan persetujuan.
+func (r *SaasRepo) HitunganPerusahaan(companyID int64) (barang, peminjaman, pengajuan int, err error) {
+	hitung := func(tabel string) (int, error) {
+		var n int64
+		e := r.DB.Table(tabel).Where("company_id = ?", companyID).Count(&n).Error
+		return int(n), e
+	}
+	if barang, err = hitung("items"); err != nil {
+		return
+	}
+	if peminjaman, err = hitung("loans"); err != nil {
+		return
+	}
+	pengajuan, err = hitung("approvals")
+	return
+}
+
+// ListUsersOfCompany mengembalikan seluruh akun satu perusahaan
+// (untuk detail perusahaan panel Master), berurutan dibuat.
+func (r *SaasRepo) ListUsersOfCompany(companyID int64) ([]models.User, error) {
+	out := []models.User{}
+	err := r.DB.Where("company_id = ?", companyID).Order("id").Find(&out).Error
+	return out, err
+}
+
+// ListUsersSemua mengembalikan akun Master platform (is_master) —
+// dipakai penjaga nonaktifkan di service panel Master.
+func (r *SaasRepo) FindUserByID(id int64) (*models.User, error) {
+	var u models.User
+	err := r.DB.First(&u, id).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	return &u, err
+}
+
+// SetUserAktif mengubah status aktif satu akun (panel Master).
+func (r *SaasRepo) SetUserAktif(id int64, aktif bool) error {
+	return r.DB.Model(&models.User{}).Where("id = ?", id).
+		Update("active", aktif).Error
+}
+
+// AkunTenantBaris adalah satu akun tenant + nama perusahaannya,
+// hasil join untuk daftar akun global panel Master.
+type AkunTenantBaris struct {
+	ID             int64  `gorm:"column:id"`
+	Nama           string `gorm:"column:nama"`
+	Email          string `gorm:"column:email"`
+	Peran          string `gorm:"column:peran"`
+	PeranTambahan  string `gorm:"column:peran_tambahan"`
+	Aktif          bool   `gorm:"column:aktif"`
+	DibuatPada     string `gorm:"column:dibuat_pada"`
+	CompanyID      int64  `gorm:"column:company_id"`
+	NamaPerusahaan string `gorm:"column:nama_perusahaan"`
+}
+
+// AkunTenantFilter adalah saringan daftar akun global Master.
+type AkunTenantFilter struct {
+	Q         string // cocokkan nama / email / nama perusahaan (LIKE)
+	CompanyID int64  // 0 = semua perusahaan
+	Aktif     *bool  // nil = semua status
+	Limit     int
+	Offset    int
+}
+
+// ListAkunTenant mengembalikan satu halaman akun tenant (BUKAN akun
+// Master) beserta total keseluruhan hasil saringan.
+func (r *SaasRepo) ListAkunTenant(f AkunTenantFilter) ([]AkunTenantBaris, int, error) {
+	q := r.DB.Table("users").
+		Joins("JOIN companies ON companies.id = users.company_id")
+	if f.Q != "" {
+		suka := "%" + f.Q + "%"
+		q = q.Where("users.name LIKE ? OR users.email LIKE ? OR companies.nama LIKE ?", suka, suka, suka)
+	}
+	if f.CompanyID != 0 {
+		q = q.Where("users.company_id = ?", f.CompanyID)
+	}
+	if f.Aktif != nil {
+		q = q.Where("users.active = ?", *f.Aktif)
+	}
+	var total int64
+	if err := q.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	out := []AkunTenantBaris{}
+	err := q.Select("users.id AS id, users.name AS nama, users.email AS email, " +
+		"users.role AS peran, users.extra_role AS peran_tambahan, users.active AS aktif, " +
+		"users.created_at AS dibuat_pada, users.company_id AS company_id, companies.nama AS nama_perusahaan").
+		Order("users.id DESC").Limit(f.Limit).Offset(f.Offset).Scan(&out).Error
+	return out, int(total), err
+}
+
+// ---------- Paket (CRUD Master, Fase 3) ----------
+
+// UpdatePlan memperbarui kolom-kolom paket yang diberikan.
+func (r *SaasRepo) UpdatePlan(id int64, kolom map[string]any) error {
+	return r.DB.Model(&models.Plan{}).Where("id = ?", id).Updates(kolom).Error
+}
+
+// DeletePlan menghapus satu paket (penjaga riwayat ada di service).
+func (r *SaasRepo) DeletePlan(id int64) error {
+	return r.DB.Delete(&models.Plan{}, id).Error
+}
+
+// CountPlanReferences menghitung baris payments + subscriptions yang
+// merujuk satu paket — paket bersejarah tidak boleh dihapus.
+func (r *SaasRepo) CountPlanReferences(planID int64) (int, error) {
+	var nPay, nSub int64
+	if err := r.DB.Table("payments").Where("plan_id = ?", planID).Count(&nPay).Error; err != nil {
+		return 0, err
+	}
+	if err := r.DB.Table("subscriptions").Where("plan_id = ?", planID).Count(&nSub).Error; err != nil {
+		return 0, err
+	}
+	return int(nPay + nSub), nil
+}
+
+// ---------- Pembayaran lintas perusahaan (Master, Fase 3) ----------
+
+// ListPaymentsSemua mengembalikan satu halaman pembayaran dari
+// SEMUA perusahaan (terbaru lebih dulu), tersaring status bila
+// diberikan, beserta total hasil saringan.
+func (r *SaasRepo) ListPaymentsSemua(status string, limit, offset int) ([]models.Payment, int, error) {
+	q := r.DB.Model(&models.Payment{})
+	if status != "" {
+		q = q.Where("status = ?", status)
+	}
+	var total int64
+	if err := q.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	out := []models.Payment{}
+	err := q.Order("id DESC").Limit(limit).Offset(offset).Find(&out).Error
+	return out, int(total), err
+}
+
+// ListPaymentsTerbaru mengembalikan n pembayaran paling akhir
+// (untuk dashboard Master).
+func (r *SaasRepo) ListPaymentsTerbaru(n int) ([]models.Payment, error) {
+	out := []models.Payment{}
+	err := r.DB.Order("id DESC").Limit(n).Find(&out).Error
+	return out, err
+}
+
+// StatistikPembayaran menyusun agregat pendapatan platform:
+// total lunas sepanjang masa, lunas pada bulan berjalan (dari
+// paid_at), dan jumlah pembayaran per status.
+func (r *SaasRepo) StatistikPembayaran() (totalLunas, lunasBulanIni int64, perStatus map[string]int, err error) {
+	if err = r.DB.Table("payments").Where("status = 'lunas'").
+		Select("COALESCE(SUM(jumlah), 0)").Scan(&totalLunas).Error; err != nil {
+		return
+	}
+	awalBulan := time.Now().Format("2006-01") + "-01"
+	if err = r.DB.Table("payments").
+		Where("status = 'lunas' AND paid_at >= ?", awalBulan).
+		Select("COALESCE(SUM(jumlah), 0)").Scan(&lunasBulanIni).Error; err != nil {
+		return
+	}
+	type baris struct {
+		Status string
+		N      int
+	}
+	var rows []baris
+	if err = r.DB.Table("payments").Select("status, COUNT(*) AS n").
+		Group("status").Scan(&rows).Error; err != nil {
+		return
+	}
+	perStatus = map[string]int{}
+	for _, x := range rows {
+		perStatus[x.Status] = x.N
+	}
+	return
 }
 
 // CountUsersPerCompany menghitung total akun tenant per perusahaan.

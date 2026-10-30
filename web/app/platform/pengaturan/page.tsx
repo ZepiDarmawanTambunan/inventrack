@@ -1,0 +1,248 @@
+// Pengaturan Platform (SaaS Fase 3 — formulir di atas endpoint
+// Fase 2): mode & token Midtrans serta kredensial Google Auth,
+// tersimpan TERENKRIPSI di database platform. Nilai rahasia tidak
+// pernah ditampilkan utuh: placeholder hanya memperlihatkan ekor
+// ter-masking; kolom dikosongkan = tidak berubah; opsi "hapus"
+// menghapus nilai tersimpan. URL callback Google ditampilkan
+// hanya-baca siap salin untuk didaftarkan di Google Cloud Console
+// (dipakai Login dengan Google pada Fase 4).
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import {
+  apiMaster,
+  type PengaturanPlatform,
+  type PengaturanPlatformInput,
+} from "@/lib/api";
+import { useAuthStore } from "@/store/auth";
+
+export default function PlatformPengaturanPage() {
+  const { token } = useAuthStore();
+  const [cfg, setCfg] = useState<PengaturanPlatform | null>(null);
+  const [mode, setMode] = useState("sandbox");
+  const [serverKey, setServerKey] = useState("");
+  const [clientKey, setClientKey] = useState("");
+  const [googleId, setGoogleId] = useState("");
+  const [googleSecret, setGoogleSecret] = useState("");
+  const [hapus, setHapus] = useState({
+    server: false,
+    client: false,
+    gid: false,
+    gsecret: false,
+  });
+  const [gagal, setGagal] = useState<string | null>(null);
+  const [pesan, setPesan] = useState<string | null>(null);
+  const [sibuk, setSibuk] = useState(false);
+  const [asal, setAsal] = useState("");
+
+  useEffect(() => {
+    if (typeof window !== "undefined") setAsal(window.location.origin);
+  }, []);
+
+  const muat = useCallback(() => {
+    if (!token) return;
+    apiMaster
+      .pengaturan(token)
+      .then((v) => {
+        setCfg(v);
+        setMode(v.midtrans_mode || "sandbox");
+        setGoogleId(v.google_client_id || "");
+        setGagal(null);
+      })
+      .catch((e) =>
+        setGagal(e instanceof Error ? e.message : "Gagal memuat pengaturan")
+      );
+  }, [token]);
+
+  useEffect(() => {
+    muat();
+  }, [muat]);
+
+  async function simpan() {
+    if (!token) return;
+    setSibuk(true);
+    setPesan(null);
+    setGagal(null);
+    const body: PengaturanPlatformInput = { midtrans_mode: mode };
+    if (serverKey) body.midtrans_server_key = serverKey;
+    if (clientKey) body.midtrans_client_key = clientKey;
+    if (googleSecret) body.google_client_secret = googleSecret;
+    // Client ID teks biasa: kirim hanya bila berubah dari yang tampil.
+    if (cfg && googleId !== cfg.google_client_id) body.google_client_id = googleId;
+    if (hapus.server) body.hapus_midtrans_server_key = true;
+    if (hapus.client) body.hapus_midtrans_client_key = true;
+    if (hapus.gid) body.hapus_google_client_id = true;
+    if (hapus.gsecret) body.hapus_google_client_secret = true;
+    try {
+      const v = await apiMaster.simpanPengaturan(token, body);
+      setCfg(v);
+      setServerKey("");
+      setClientKey("");
+      setGoogleSecret("");
+      setHapus({ server: false, client: false, gid: false, gsecret: false });
+      setPesan("Pengaturan platform tersimpan.");
+    } catch (e) {
+      setGagal(e instanceof Error ? e.message : "Gagal menyimpan pengaturan");
+    } finally {
+      setSibuk(false);
+    }
+  }
+
+  const placeholderRahasia = (s?: { diatur: boolean; ekor?: string }) =>
+    s?.diatur
+      ? `Sudah diatur (berakhiran ${s.ekor ?? "••••"}) — kosongkan bila tidak berubah`
+      : "Belum diatur";
+
+  const urlCallback = `${asal}/api/v1/auth/google/callback`;
+
+  return (
+    <div style={{ maxWidth: 720 }}>
+      <h1 style={{ fontSize: 22, margin: "0 0 4px" }}>Pengaturan Platform</h1>
+      <p className="hint" style={{ marginTop: 0 }}>
+        Token Midtrans & kredensial Google milik platform — tersimpan
+        terenkripsi di database dan tidak pernah ditampilkan utuh.
+        Mengubah mode atau Server Key langsung memengaruhi checkout
+        semua perusahaan.
+      </p>
+      {gagal && <div className="error">{gagal}</div>}
+      {pesan && <div className="ok-note">{pesan}</div>}
+
+      <div className="card" style={{ marginBottom: 16 }}>
+        <h2 style={{ fontSize: 16, marginTop: 0 }}>Midtrans (Pembayaran Langganan)</h2>
+        <div className="field">
+          <label>Mode Midtrans</label>
+          <div style={{ display: "flex", gap: 16 }}>
+            <label className="check">
+              <input
+                type="radio"
+                name="midtrans-mode"
+                checked={mode === "sandbox"}
+                onChange={() => setMode("sandbox")}
+              />{" "}
+              Sandbox (uji coba)
+            </label>
+            <label className="check">
+              <input
+                type="radio"
+                name="midtrans-mode"
+                checked={mode === "production"}
+                onChange={() => setMode("production")}
+              />{" "}
+              Production (uang asli)
+            </label>
+          </div>
+          <p className="hint" style={{ margin: "6px 0 0" }}>
+            Mode menentukan endpoint Snap & kunci yang dipakai. Gunakan
+            Production hanya bila Server Key & Client Key production
+            sudah terpasang.
+          </p>
+        </div>
+        <div className="field">
+          <label htmlFor="sk">Server Key</label>
+          <input
+            id="sk"
+            type="password"
+            autoComplete="off"
+            placeholder={placeholderRahasia(cfg?.midtrans_server_key)}
+            value={serverKey}
+            onChange={(e) => setServerKey(e.target.value)}
+          />
+          {cfg?.midtrans_server_key.diatur && (
+            <label className="check" style={{ marginTop: 6 }}>
+              <input
+                type="checkbox"
+                checked={hapus.server}
+                onChange={(e) => setHapus({ ...hapus, server: e.target.checked })}
+              />{" "}
+              Hapus Server Key tersimpan
+            </label>
+          )}
+        </div>
+        <div className="field">
+          <label htmlFor="ck">Client Key</label>
+          <input
+            id="ck"
+            type="password"
+            autoComplete="off"
+            placeholder={placeholderRahasia(cfg?.midtrans_client_key)}
+            value={clientKey}
+            onChange={(e) => setClientKey(e.target.value)}
+          />
+          {cfg?.midtrans_client_key.diatur && (
+            <label className="check" style={{ marginTop: 6 }}>
+              <input
+                type="checkbox"
+                checked={hapus.client}
+                onChange={(e) => setHapus({ ...hapus, client: e.target.checked })}
+              />{" "}
+              Hapus Client Key tersimpan
+            </label>
+          )}
+        </div>
+        <p className="hint" style={{ margin: 0 }}>
+          URL notifikasi (webhook) yang didaftarkan di dashboard Midtrans:{" "}
+          <code>{asal}/api/v1/webhooks/midtrans</code>
+        </p>
+      </div>
+
+      <div className="card" style={{ marginBottom: 16 }}>
+        <h2 style={{ fontSize: 16, marginTop: 0 }}>Google Auth (Login dengan Google)</h2>
+        <div className="field">
+          <label htmlFor="gid">Google Client ID</label>
+          <input
+            id="gid"
+            type="text"
+            autoComplete="off"
+            placeholder="Belum diatur"
+            value={googleId}
+            onChange={(e) => setGoogleId(e.target.value)}
+          />
+          {cfg?.google_client_id && (
+            <label className="check" style={{ marginTop: 6 }}>
+              <input
+                type="checkbox"
+                checked={hapus.gid}
+                onChange={(e) => setHapus({ ...hapus, gid: e.target.checked })}
+              />{" "}
+              Hapus Google Client ID tersimpan
+            </label>
+          )}
+        </div>
+        <div className="field">
+          <label htmlFor="gs">Google Client Secret</label>
+          <input
+            id="gs"
+            type="password"
+            autoComplete="off"
+            placeholder={placeholderRahasia(cfg?.google_client_secret)}
+            value={googleSecret}
+            onChange={(e) => setGoogleSecret(e.target.value)}
+          />
+          {cfg?.google_client_secret.diatur && (
+            <label className="check" style={{ marginTop: 6 }}>
+              <input
+                type="checkbox"
+                checked={hapus.gsecret}
+                onChange={(e) => setHapus({ ...hapus, gsecret: e.target.checked })}
+              />{" "}
+              Hapus Google Client Secret tersimpan
+            </label>
+          )}
+        </div>
+        <div className="field">
+          <label htmlFor="gcb">URL Callback Google (hanya-baca)</label>
+          <input id="gcb" type="text" readOnly value={urlCallback} onFocus={(e) => e.target.select()} />
+          <p className="hint" style={{ margin: "6px 0 0" }}>
+            Daftarkan URL persis ini sebagai <i>Authorized redirect URI</i> di
+            Google Cloud Console agar Login dengan Google (Fase 4) dapat
+            bekerja.
+          </p>
+        </div>
+      </div>
+
+      <button className="btn" onClick={simpan} disabled={sibuk || !cfg}>
+        {sibuk ? "Menyimpan…" : "Simpan Pengaturan"}
+      </button>
+    </div>
+  );
+}

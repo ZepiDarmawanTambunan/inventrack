@@ -152,11 +152,17 @@ func main() {
 		Repo: saasRepo, Saas: saasSvc, Platform: platformSvc, Logs: logRepo,
 		HTTPClient: &http.Client{Timeout: 30 * time.Second},
 	}
+	// SaaS Fase 3: panel Master penuh — monitoring & pengelolaan
+	// perusahaan, akun, paket, dan pembayaran lintas perusahaan.
+	adminSvc := &service.PlatformAdminService{
+		Repo: saasRepo, Saas: saasSvc, Logs: logRepo,
+	}
 	h := &handler.Handler{
 		Auth:         &service.AuthService{Users: userRepo, Logs: logRepo, JWTSecret: cfg.JWTSecret, JWTTTL: cfg.JWTTTLHours, Saas: saasSvc},
 		Saas:         saasSvc,
 		Platform:     platformSvc,
 		Billing:      billingSvc,
+		Admin:        adminSvc,
 		Items:        itemSvc,
 		DashboardSvc: &service.DashboardService{Items: itemRepo},
 		Logs:         logRepo,

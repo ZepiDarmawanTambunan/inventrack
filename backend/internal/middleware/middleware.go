@@ -188,19 +188,39 @@ func RequireMaster() gin.HandlerFunc {
 // (trial|aktif|kedaluwarsa|suspend) satu perusahaan.
 type PemeriksaLangganan func(companyID int64) (string, error)
 
-// jalurBebasKunci adalah awalan jalur (relatif /api/v1) yang tetap
-// boleh diakses perusahaan yang terkunci: profil (untuk layar
-// kunci), langganan (untuk memperpanjang), tiket pengaduan, dan
-// konfigurasi platform publik. Awalan fase berikut diizinkan dari
-// sekarang sesuai rancangan.
-var jalurBebasKunci = []string{"/auth/me", "/billing/", "/tiket/", "/platform/"}
+// jalurBebasKedaluwarsa adalah awalan jalur (relatif /api/v1) yang
+// tetap boleh diakses perusahaan yang langganannya KEDALUWARSA:
+// profil (untuk layar kunci), langganan & pembayaran (untuk
+// memperpanjang), tiket pengaduan, dan konfigurasi platform publik.
+var jalurBebasKedaluwarsa = []string{"/auth/me", "/billing/", "/tiket/", "/platform/"}
+
+// jalurBebasSuspend jauh lebih sempit: perusahaan yang DISUSPEND
+// Master hanya boleh membaca profilnya dan memakai TIKET pengaduan
+// — jalur billing IKUT TERTUTUP, karena penangguhan adalah tindakan
+// penegakan oleh Master (sengketa, penyalahgunaan, dst.), bukan
+// sekadar keterlambatan bayar; jalan keluarnya adalah menghubungi
+// Master lewat tiket, bukan membayar sendiri. Perbedaan ini
+// disengaja sejak Fase 3 dan didokumentasikan di PENJELASAN_KODE.
+var jalurBebasSuspend = []string{"/auth/me", "/tiket/"}
+
+func jalurBebas(j string, daftar []string) bool {
+	for _, p := range daftar {
+		if j == "/api/v1"+p || strings.HasPrefix(j, "/api/v1"+p) {
+			return true
+		}
+	}
+	return false
+}
 
 // SubscriptionGuard mengunci API tenant bila langganan perusahaan
 // kedaluwarsa atau perusahaan disuspend Master: respons 402 dengan
 // kode mesin (LANGGANAN_BERAKHIR / PERUSAHAAN_DISUSP) agar frontend
-// dapat menampilkan layar kunci yang tepat. Akun Master tidak
-// pernah dikunci guard ini (ia tidak punya langganan). Checker nil
-// → guard nonaktif (pemakaian tes lama).
+// dapat menampilkan layar kunci yang tepat. Allowlist-nya BERBEDA
+// per status (lihat jalurBebasSuspend): suspend hanya menyisakan
+// /auth/me + /tiket/*, sedangkan kedaluwarsa tetap boleh memakai
+// /billing/* untuk memperpanjang. Akun Master tidak pernah dikunci
+// guard ini (ia tidak punya langganan). Checker nil → guard
+// nonaktif (pemakaian tes lama).
 func SubscriptionGuard(check PemeriksaLangganan) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		u := User(c)
@@ -209,11 +229,11 @@ func SubscriptionGuard(check PemeriksaLangganan) gin.HandlerFunc {
 			return
 		}
 		j := c.Request.URL.Path
-		for _, p := range jalurBebasKunci {
-			if j == "/api/v1"+p || strings.HasPrefix(j, "/api/v1"+p) {
-				c.Next()
-				return
-			}
+		// Jalur yang bebas untuk SEMUA status terkunci dinilai dulu
+		// (profil & tiket) agar layar kunci selalu bisa menyala.
+		if jalurBebas(j, jalurBebasSuspend) {
+			c.Next()
+			return
 		}
 		status, err := check(u.CompanyID)
 		if err != nil {
@@ -225,6 +245,10 @@ func SubscriptionGuard(check PemeriksaLangganan) gin.HandlerFunc {
 		}
 		switch status {
 		case "kedaluwarsa":
+			if jalurBebas(j, jalurBebasKedaluwarsa) {
+				c.Next()
+				return
+			}
 			c.JSON(http.StatusPaymentRequired, gin.H{
 				"error": "Langganan perusahaan Anda telah berakhir — perpanjang langganan untuk melanjutkan menggunakan InvenTrack",
 				"code":  "LANGGANAN_BERAKHIR",
@@ -232,7 +256,7 @@ func SubscriptionGuard(check PemeriksaLangganan) gin.HandlerFunc {
 			c.Abort()
 		case "suspend":
 			c.JSON(http.StatusPaymentRequired, gin.H{
-				"error": "Perusahaan Anda sedang ditangguhkan oleh pengelola platform — hubungi dukungan lewat menu Tiket atau perpanjang langganan",
+				"error": "Perusahaan Anda sedang ditangguhkan oleh pengelola platform — billing ikut tertutup selama penangguhan; hubungi pengelola lewat menu Tiket Pengaduan untuk meminta pengaktifan kembali",
 				"code":  "PERUSAHAAN_DISUSP",
 			})
 			c.Abort()

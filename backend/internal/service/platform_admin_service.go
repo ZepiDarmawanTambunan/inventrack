@@ -1,0 +1,675 @@
+package service
+
+// PlatformAdminService (SaaS Fase 3): panel Master penuh —
+// monitoring & pengelolaan perusahaan, akun lintas perusahaan,
+// CRUD paket langganan, dan daftar pembayaran platform.
+//
+// Berbeda dari service tenant, service ini LINTAS perusahaan:
+// pemanggilnya selalu akun Master (dijaga RequireMaster di router).
+// Tindakan Master yang menyentuh satu perusahaan dicatat di log
+// aktivitas perusahaan itu (terlihat oleh Owner-nya) DAN di log
+// server (slog) — tidak ada perubahan senyap dari level platform.
+
+import (
+	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+
+	"inventrack/backend/internal/models"
+	"inventrack/backend/internal/repository"
+	"inventrack/backend/internal/util"
+)
+
+// PlatformAdminService menampung repo platform untuk panel Master.
+type PlatformAdminService struct {
+	Repo *repository.SaasRepo
+	Saas *SaasService
+	Logs *repository.LogRepo
+}
+
+// ---------- Bentuk tampilan (view) panel Master ----------
+
+// PerusahaanMasterView adalah satu baris daftar perusahaan.
+type PerusahaanMasterView struct {
+	ID         int64                     `json:"id"`
+	Nama       string                    `json:"nama"`
+	Status     string                    `json:"status"` // companies.status: aktif | suspend
+	Owner      *models.PerusahaanRingkas `json:"owner,omitempty"`
+	OwnerEmail string                    `json:"owner_email,omitempty"`
+	JmlAkun    int                       `json:"jml_akun"`
+	JmlBarang  int                       `json:"jml_barang"`
+	Langganan  *models.LanggananRingkas  `json:"langganan"`
+	DibuatPada string                    `json:"dibuat_pada"`
+}
+
+// DaftarPerusahaanView adalah satu halaman daftar perusahaan.
+type DaftarPerusahaanView struct {
+	Daftar     []PerusahaanMasterView `json:"daftar"`
+	Total      int                    `json:"total"`
+	Halaman    int                    `json:"halaman"`
+	PerHalaman int                    `json:"per_halaman"`
+}
+
+// AkunMasterView adalah satu akun tenant pada panel Master.
+type AkunMasterView struct {
+	ID            int64                     `json:"id"`
+	Nama          string                    `json:"nama"`
+	Email         string                    `json:"email"`
+	Peran         string                    `json:"peran"`
+	PeranTambahan string                    `json:"peran_tambahan,omitempty"`
+	Aktif         bool                      `json:"aktif"`
+	DibuatPada    string                    `json:"dibuat_pada,omitempty"`
+	Perusahaan    *models.PerusahaanRingkas `json:"perusahaan,omitempty"`
+}
+
+// DaftarAkunView adalah satu halaman daftar akun global.
+type DaftarAkunView struct {
+	Daftar     []AkunMasterView `json:"daftar"`
+	Total      int              `json:"total"`
+	Halaman    int              `json:"halaman"`
+	PerHalaman int              `json:"per_halaman"`
+}
+
+// LanggananRiwayatView adalah satu baris riwayat langganan lengkap
+// dengan nama paketnya (bila berasal dari paket).
+type LanggananRiwayatView struct {
+	ID        int64  `json:"id"`
+	Jenis     string `json:"jenis"`
+	Status    string `json:"status"`
+	Mulai     string `json:"mulai"`
+	Berakhir  string `json:"berakhir"`
+	PlanID    *int64 `json:"plan_id,omitempty"`
+	NamaPaket string `json:"nama_paket,omitempty"`
+	PaymentID *int64 `json:"payment_id,omitempty"`
+}
+
+// DetailPerusahaanView adalah halaman detail satu perusahaan.
+type DetailPerusahaanView struct {
+	Perusahaan        *models.Company          `json:"perusahaan"`
+	Owner             *AkunMasterView          `json:"owner,omitempty"`
+	Langganan         *models.LanggananRingkas `json:"langganan"`
+	Akun              []AkunMasterView         `json:"akun"`
+	Hitungan          HitunganPerusahaanView   `json:"hitungan"`
+	RiwayatLangganan  []LanggananRiwayatView   `json:"riwayat_langganan"`
+	RiwayatPembayaran []PembayaranMasterView   `json:"riwayat_pembayaran"`
+}
+
+// HitunganPerusahaanView adalah agregat isi satu perusahaan.
+type HitunganPerusahaanView struct {
+	Barang     int `json:"barang"`
+	Peminjaman int `json:"peminjaman"`
+	Pengajuan  int `json:"pengajuan"`
+}
+
+// PembayaranMasterView adalah satu baris pembayaran lintas
+// perusahaan (dipakai daftar pembayaran & dashboard Master).
+type PembayaranMasterView struct {
+	ID         int64                     `json:"id"`
+	Perusahaan *models.PerusahaanRingkas `json:"perusahaan"`
+	PlanID     *int64                    `json:"plan_id,omitempty"`
+	NamaPaket  string                    `json:"nama_paket,omitempty"`
+	OrderID    string                    `json:"order_id"`
+	Jumlah     int64                     `json:"jumlah"`
+	Status     string                    `json:"status"`
+	DibuatPada string                    `json:"dibuat_pada,omitempty"`
+	PaidAt     string                    `json:"paid_at,omitempty"`
+}
+
+// PembayaranMasterViewDari menyusun tampilan satu pembayaran.
+func PembayaranMasterViewDari(p models.Payment, namaPerusahaan string, namaPaket map[int64]string) PembayaranMasterView {
+	v := PembayaranMasterView{
+		ID: p.ID, PlanID: p.PlanID, OrderID: p.OrderID, Jumlah: p.Jumlah,
+		Status: p.Status, DibuatPada: p.Dibuat, PaidAt: p.PaidAt,
+		Perusahaan: &models.PerusahaanRingkas{ID: p.CompanyID, Nama: namaPerusahaan},
+	}
+	if p.PlanID != nil {
+		v.NamaPaket = namaPaket[*p.PlanID]
+	}
+	return v
+}
+
+// PembayaranRingkasanView adalah agregat pendapatan untuk halaman
+// pembayaran Master.
+type PembayaranRingkasanView struct {
+	TotalLunas    int64          `json:"total_lunas"`
+	LunasBulanIni int64          `json:"lunas_bulan_ini"`
+	PerStatus     map[string]int `json:"per_status"`
+}
+
+// DaftarPembayaranView adalah ringkasan + satu halaman pembayaran.
+type DaftarPembayaranView struct {
+	Ringkasan  PembayaranRingkasanView `json:"ringkasan"`
+	Daftar     []PembayaranMasterView  `json:"daftar"`
+	Total      int                     `json:"total"`
+	Halaman    int                     `json:"halaman"`
+	PerHalaman int                     `json:"per_halaman"`
+}
+
+// HasilPerpanjangView adalah keadaan langganan sesudah perpanjangan
+// manual oleh Master.
+type HasilPerpanjangView struct {
+	Jenis     string                   `json:"jenis"`
+	Mulai     string                   `json:"mulai"`
+	Berakhir  string                   `json:"berakhir"`
+	Langganan *models.LanggananRingkas `json:"langganan"`
+}
+
+// ---------- Pembantu ----------
+
+func (s *PlatformAdminService) petaNamaPaket() map[int64]string {
+	out := map[int64]string{}
+	if plans, err := s.Repo.ListPlans(); err == nil {
+		for _, p := range plans {
+			out[p.ID] = p.Nama
+		}
+	}
+	return out
+}
+
+func (s *PlatformAdminService) petaNamaPerusahaan() map[int64]string {
+	out := map[int64]string{}
+	if comps, err := s.Repo.ListCompanies(); err == nil {
+		for _, c := range comps {
+			out[c.ID] = c.Nama
+		}
+	}
+	return out
+}
+
+// logKePerusahaan mencatat tindakan Master ke log aktivitas
+// perusahaan sasaran (CompanyID = perusahaan sasaran, pelaku =
+// akun Master) — Owner perusahaan itu dapat melihatnya di menu
+// Log Aktivitas, dan tindakan yang sama juga masuk log server.
+func (s *PlatformAdminService) logKePerusahaan(actor *util.Claims, companyID int64, action, desc string) {
+	_ = s.Logs.Insert(models.ActivityLog{
+		CompanyID: companyID,
+		UserID:    &actor.UserID, UserName: actor.Name,
+		Action: action, Entity: "companies", EntityID: fmt.Sprint(companyID),
+		Description: desc,
+	})
+	slog.Info("tindakan master pada perusahaan",
+		"aksi", action, "company_id", companyID, "oleh", actor.Email, "keterangan", desc)
+}
+
+func akunViewDari(u *models.User, namaPerusahaan string) AkunMasterView {
+	v := AkunMasterView{
+		ID: u.ID, Nama: u.Name, Email: u.Email, Peran: u.Role,
+		PeranTambahan: u.ExtraRole, Aktif: u.Active, DibuatPada: u.DibuatPada,
+	}
+	if u.CompanyID != nil {
+		v.Perusahaan = &models.PerusahaanRingkas{ID: *u.CompanyID, Nama: namaPerusahaan}
+	}
+	return v
+}
+
+// ---------- Perusahaan ----------
+
+// DaftarPerusahaan menyusun daftar perusahaan untuk panel Master:
+// cari bebas (nama perusahaan / nama / email owner), saring status
+// EFEKTIF langganan, dan paginasi. Penyaringan status dilakukan di
+// memori sesudah status efektif dihitung per perusahaan — jumlah
+// perusahaan platform masih kecil dan cara ini menjamin saringan
+// selalu konsisten dengan status yang ditampilkan.
+func (s *PlatformAdminService) DaftarPerusahaan(q, status string, halaman, perHalaman int) (*DaftarPerusahaanView, error) {
+	comps, err := s.Repo.ListCompanies()
+	if err != nil {
+		return nil, err
+	}
+	jmlAkun, err := s.Repo.CountUsersPerCompany()
+	if err != nil {
+		return nil, err
+	}
+	jmlBarang, err := s.Repo.CountItemsPerCompany()
+	if err != nil {
+		return nil, err
+	}
+	q = strings.ToLower(strings.TrimSpace(q))
+	semua := []PerusahaanMasterView{}
+	now := time.Now()
+	for _, c := range comps {
+		owner, err := s.Repo.OwnerOf(c.ID)
+		if err != nil {
+			return nil, err
+		}
+		sub, err := s.Repo.SubscriptionTerakhir(c.ID)
+		if err != nil {
+			return nil, err
+		}
+		v := PerusahaanMasterView{
+			ID: c.ID, Nama: c.Nama, Status: c.Status,
+			JmlAkun: jmlAkun[c.ID], JmlBarang: jmlBarang[c.ID],
+			Langganan: LanggananDari(sub, c.Status, now), DibuatPada: c.DibuatPada,
+		}
+		if owner != nil {
+			v.Owner = &models.PerusahaanRingkas{ID: owner.ID, Nama: owner.Name}
+			v.OwnerEmail = owner.Email
+		}
+		if status != "" && v.Langganan.StatusEfektif != status {
+			continue
+		}
+		if q != "" {
+			cocok := strings.Contains(strings.ToLower(c.Nama), q) ||
+				(owner != nil && (strings.Contains(strings.ToLower(owner.Name), q) ||
+					strings.Contains(strings.ToLower(owner.Email), q)))
+			if !cocok {
+				continue
+			}
+		}
+		semua = append(semua, v)
+	}
+	total := len(semua)
+	mulai := (halaman - 1) * perHalaman
+	if mulai > total {
+		mulai = total
+	}
+	akhir := mulai + perHalaman
+	if akhir > total {
+		akhir = total
+	}
+	return &DaftarPerusahaanView{
+		Daftar: semua[mulai:akhir], Total: total,
+		Halaman: halaman, PerHalaman: perHalaman,
+	}, nil
+}
+
+// DetailPerusahaan menyusun halaman detail satu perusahaan.
+func (s *PlatformAdminService) DetailPerusahaan(id int64) (*DetailPerusahaanView, error) {
+	comp, err := s.Repo.FindCompany(id)
+	if err != nil {
+		return nil, err
+	}
+	if comp == nil {
+		return nil, ErrTidakKetemu{"perusahaan tidak ditemukan"}
+	}
+	lang, _, err := s.Saas.StatusLangganan(id)
+	if err != nil {
+		return nil, err
+	}
+	owner, err := s.Repo.OwnerOf(id)
+	if err != nil {
+		return nil, err
+	}
+	users, err := s.Repo.ListUsersOfCompany(id)
+	if err != nil {
+		return nil, err
+	}
+	barang, peminjaman, pengajuan, err := s.Repo.HitunganPerusahaan(id)
+	if err != nil {
+		return nil, err
+	}
+	subs, err := s.Repo.ListSubscriptionsByCompany(id)
+	if err != nil {
+		return nil, err
+	}
+	pays, err := s.Repo.ListPaymentsByCompany(id)
+	if err != nil {
+		return nil, err
+	}
+	namaPaket := s.petaNamaPaket()
+	v := &DetailPerusahaanView{
+		Perusahaan: comp, Langganan: lang,
+		Akun:              []AkunMasterView{},
+		Hitungan:          HitunganPerusahaanView{Barang: barang, Peminjaman: peminjaman, Pengajuan: pengajuan},
+		RiwayatLangganan:  []LanggananRiwayatView{},
+		RiwayatPembayaran: []PembayaranMasterView{},
+	}
+	if owner != nil {
+		ov := akunViewDari(owner, comp.Nama)
+		v.Owner = &ov
+	}
+	for _, u := range users {
+		u2 := u
+		v.Akun = append(v.Akun, akunViewDari(&u2, comp.Nama))
+	}
+	for _, sb := range subs {
+		rv := LanggananRiwayatView{
+			ID: sb.ID, Jenis: sb.Jenis, Status: sb.Status, Mulai: sb.Mulai,
+			Berakhir: sb.Berakhir, PlanID: sb.PlanID, PaymentID: sb.PaymentID,
+		}
+		if sb.PlanID != nil {
+			rv.NamaPaket = namaPaket[*sb.PlanID]
+		}
+		v.RiwayatLangganan = append(v.RiwayatLangganan, rv)
+	}
+	for _, p := range pays {
+		v.RiwayatPembayaran = append(v.RiwayatPembayaran,
+			PembayaranMasterViewDari(p, comp.Nama, namaPaket))
+	}
+	return v, nil
+}
+
+// UbahStatusPerusahaan menangguhkan (suspend) atau mengaktifkan
+// kembali satu perusahaan. Status perusahaan menang atas hitungan
+// langganan: perusahaan suspend langsung terkunci (lihat
+// SubscriptionGuard — allowlist-nya menyempit ke /auth/me + /tiket).
+func (s *PlatformAdminService) UbahStatusPerusahaan(actor *util.Claims, id int64, statusBaru, alasan string) (*models.Company, error) {
+	comp, err := s.Repo.FindCompany(id)
+	if err != nil {
+		return nil, err
+	}
+	if comp == nil {
+		return nil, ErrTidakKetemu{"perusahaan tidak ditemukan"}
+	}
+	if statusBaru != "aktif" && statusBaru != "suspend" {
+		return nil, ErrValidasi{"status perusahaan tidak sah: " + statusBaru}
+	}
+	if err := s.Repo.UpdateCompanyStatus(id, statusBaru); err != nil {
+		return nil, err
+	}
+	comp.Status = statusBaru
+	if statusBaru == "suspend" {
+		desc := "Master menangguhkan perusahaan " + comp.Nama
+		if a := strings.TrimSpace(alasan); a != "" {
+			desc += " — alasan: " + a
+		}
+		s.logKePerusahaan(actor, id, "COMPANY_SUSPEND", desc)
+	} else {
+		s.logKePerusahaan(actor, id, "COMPANY_ACTIVATE",
+			"Master mengaktifkan kembali perusahaan "+comp.Nama)
+	}
+	return comp, nil
+}
+
+// PerpanjangInput adalah body perpanjangan manual: tepat SATU dari
+// Bulan / Tanggal yang diisi.
+type PerpanjangInput struct {
+	Bulan   *int    `json:"bulan"`
+	Tanggal *string `json:"tanggal"`
+	Catatan *string `json:"catatan"`
+}
+
+// PerpanjangManual menerbitkan langganan jenis 'manual' untuk satu
+// perusahaan: dengan Bulan, masa baru MENUMPUK dari berakhir
+// langganan berjalan bila masih berlaku (selain itu dari sekarang);
+// dengan Tanggal, berakhir menjadi tanggal itu (mulai mengikuti
+// kaidah menumpuk yang sama). Baris lama ditandai selesai lebih
+// dulu — pola yang sama dengan penerbitan langganan oleh webhook.
+func (s *PlatformAdminService) PerpanjangManual(actor *util.Claims, id int64, in PerpanjangInput) (*HasilPerpanjangView, error) {
+	comp, err := s.Repo.FindCompany(id)
+	if err != nil {
+		return nil, err
+	}
+	if comp == nil {
+		return nil, ErrTidakKetemu{"perusahaan tidak ditemukan"}
+	}
+	if (in.Bulan == nil) == (in.Tanggal == nil) {
+		return nil, ErrValidasi{"isi tepat satu: jumlah bulan ATAU tanggal berakhir"}
+	}
+	now := time.Now()
+	ref, err := s.Repo.SubscriptionTerakhir(id)
+	if err != nil {
+		return nil, err
+	}
+	// Titik tumpuk: berakhir langganan berjalan bila masih di masa
+	// depan; selain itu sekarang.
+	mulai := now
+	if ref != nil {
+		if akhirRef, err := time.ParseInLocation("2006-01-02 15:04:05", ref.Berakhir, time.Local); err == nil && akhirRef.After(now) {
+			mulai = akhirRef
+		}
+	}
+	var berakhir time.Time
+	if in.Bulan != nil {
+		if *in.Bulan <= 0 {
+			return nil, ErrValidasi{"jumlah bulan harus lebih dari 0"}
+		}
+		if *in.Bulan > 120 {
+			return nil, ErrValidasi{"jumlah bulan maksimal 120 (10 tahun) per perpanjangan"}
+		}
+		berakhir = mulai.AddDate(0, *in.Bulan, 0)
+	} else {
+		tgl, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(*in.Tanggal), time.Local)
+		if err != nil {
+			return nil, ErrValidasi{"format tanggal harus YYYY-MM-DD"}
+		}
+		// Tanggal yang dipilih berlaku sampai AKHIR harinya.
+		berakhir = tgl.Add(23*time.Hour + 59*time.Minute + 59*time.Second)
+		if berakhir.Before(now) {
+			return nil, ErrValidasi{"tanggal berakhir tidak boleh di masa lalu"}
+		}
+	}
+	fmtT := "2006-01-02 15:04:05"
+	sub := &models.Subscription{
+		CompanyID: id, Jenis: "manual", Status: "aktif",
+		Mulai: mulai.Format(fmtT), Berakhir: berakhir.Format(fmtT),
+	}
+	if err := s.Repo.TandaiLanggananSelesai(id); err != nil {
+		return nil, err
+	}
+	if err := s.Repo.InsertSubscription(sub); err != nil {
+		return nil, err
+	}
+	desc := fmt.Sprintf("Master memperpanjang langganan %s secara manual — periode baru %s s.d. %s",
+		comp.Nama, sub.Mulai, sub.Berakhir)
+	if in.Catatan != nil && strings.TrimSpace(*in.Catatan) != "" {
+		desc += " — catatan: " + strings.TrimSpace(*in.Catatan)
+	}
+	s.logKePerusahaan(actor, id, "SUBSCRIPTION_EXTEND", desc)
+	lang, _, err := s.Saas.StatusLangganan(id)
+	if err != nil {
+		return nil, err
+	}
+	return &HasilPerpanjangView{
+		Jenis: "manual", Mulai: sub.Mulai, Berakhir: sub.Berakhir, Langganan: lang,
+	}, nil
+}
+
+// ---------- Akun lintas perusahaan ----------
+
+// DaftarAkun menyusun satu halaman akun tenant dari semua
+// perusahaan (akun Master TIDAK ikut — ia bukan akun tenant).
+func (s *PlatformAdminService) DaftarAkun(q string, companyID int64, aktif *bool, halaman, perHalaman int) (*DaftarAkunView, error) {
+	rows, total, err := s.Repo.ListAkunTenant(repository.AkunTenantFilter{
+		Q: q, CompanyID: companyID, Aktif: aktif,
+		Limit: perHalaman, Offset: (halaman - 1) * perHalaman,
+	})
+	if err != nil {
+		return nil, err
+	}
+	daftar := []AkunMasterView{}
+	for _, r := range rows {
+		v := AkunMasterView{
+			ID: r.ID, Nama: r.Nama, Email: r.Email, Peran: r.Peran,
+			PeranTambahan: r.PeranTambahan, Aktif: r.Aktif, DibuatPada: r.DibuatPada,
+			Perusahaan: &models.PerusahaanRingkas{ID: r.CompanyID, Nama: r.NamaPerusahaan},
+		}
+		daftar = append(daftar, v)
+	}
+	return &DaftarAkunView{
+		Daftar: daftar, Total: total, Halaman: halaman, PerHalaman: perHalaman,
+	}, nil
+}
+
+// SetAktifAkun menonaktifkan/mengaktifkan satu akun tenant dari
+// panel Master. Penjaga: akun Master tidak dapat diubah dari sini
+// (ia lapis platform, bukan akun tenant), dan akun sendiri tidak
+// dapat diubah. Token akun yang dinonaktifkan langsung mati lewat
+// pemeriksaan AuthChecked per request — tanpa perlu menunggu
+// kedaluwarsa token.
+func (s *PlatformAdminService) SetAktifAkun(actor *util.Claims, id int64, aktif bool) (*AkunMasterView, error) {
+	target, err := s.Repo.FindUserByID(id)
+	if err != nil {
+		return nil, err
+	}
+	if target == nil {
+		return nil, ErrTidakKetemu{"akun tidak ditemukan"}
+	}
+	if target.IsMaster {
+		return nil, ErrValidasi{"akun Master platform tidak dapat dinonaktifkan/diaktifkan dari panel ini"}
+	}
+	if target.ID == actor.UserID {
+		return nil, ErrValidasi{"Anda tidak dapat mengubah status akun Anda sendiri"}
+	}
+	if err := s.Repo.SetUserAktif(id, aktif); err != nil {
+		return nil, err
+	}
+	target.Active = aktif
+	namaPerusahaan := ""
+	if target.CompanyID != nil {
+		if comp, err := s.Repo.FindCompany(*target.CompanyID); err == nil && comp != nil {
+			namaPerusahaan = comp.Nama
+		}
+		aksi := "USER_ACTIVATE_BY_MASTER"
+		desc := "Master mengaktifkan kembali akun " + target.Email + " (" + target.Name + ")"
+		if !aktif {
+			aksi = "USER_DEACTIVATE_BY_MASTER"
+			desc = "Master menonaktifkan akun " + target.Email + " (" + target.Name + ")"
+		}
+		s.logKePerusahaan(actor, *target.CompanyID, aksi, desc)
+	}
+	v := akunViewDari(target, namaPerusahaan)
+	return &v, nil
+}
+
+// ---------- Paket langganan ----------
+
+// PaketInput adalah body pembuatan paket oleh Master.
+type PaketInput struct {
+	Nama        string `json:"nama"`
+	DurasiBulan int    `json:"durasi_bulan"`
+	Harga       int64  `json:"harga"`
+	Keterangan  string `json:"keterangan"`
+	Urutan      int    `json:"urutan"`
+	Aktif       *bool  `json:"aktif"`
+}
+
+// BuatPaket membuat paket langganan baru.
+func (s *PlatformAdminService) BuatPaket(in PaketInput) (*models.Plan, error) {
+	if strings.TrimSpace(in.Nama) == "" {
+		return nil, ErrValidasi{"nama paket wajib diisi"}
+	}
+	if in.DurasiBulan <= 0 {
+		return nil, ErrValidasi{"durasi paket harus lebih dari 0 bulan"}
+	}
+	if in.Harga < 0 {
+		return nil, ErrValidasi{"harga paket tidak boleh negatif"}
+	}
+	p := &models.Plan{
+		Nama: strings.TrimSpace(in.Nama), DurasiBulan: in.DurasiBulan,
+		Harga: in.Harga, Keterangan: strings.TrimSpace(in.Keterangan),
+		Urutan: in.Urutan, Aktif: true,
+	}
+	if in.Aktif != nil {
+		p.Aktif = *in.Aktif
+	}
+	if err := s.Repo.InsertPlan(p); err != nil {
+		return nil, err
+	}
+	slog.Info("master membuat paket langganan", "paket", p.Nama, "durasi_bulan", p.DurasiBulan, "harga", p.Harga)
+	return p, nil
+}
+
+// PaketUbahInput adalah body perubahan paket (parsial — field nil
+// tidak diubah), termasuk sakelar aktif.
+type PaketUbahInput struct {
+	Nama        *string `json:"nama"`
+	DurasiBulan *int    `json:"durasi_bulan"`
+	Harga       *int64  `json:"harga"`
+	Keterangan  *string `json:"keterangan"`
+	Urutan      *int    `json:"urutan"`
+	Aktif       *bool   `json:"aktif"`
+}
+
+// UbahPaket mengubah paket yang sudah ada.
+func (s *PlatformAdminService) UbahPaket(id int64, in PaketUbahInput) (*models.Plan, error) {
+	p, err := s.Repo.FindPlan(id)
+	if err != nil {
+		return nil, err
+	}
+	if p == nil {
+		return nil, ErrTidakKetemu{"paket tidak ditemukan"}
+	}
+	kolom := map[string]any{}
+	if in.Nama != nil {
+		if strings.TrimSpace(*in.Nama) == "" {
+			return nil, ErrValidasi{"nama paket wajib diisi"}
+		}
+		kolom["nama"] = strings.TrimSpace(*in.Nama)
+	}
+	if in.DurasiBulan != nil {
+		if *in.DurasiBulan <= 0 {
+			return nil, ErrValidasi{"durasi paket harus lebih dari 0 bulan"}
+		}
+		kolom["durasi_bulan"] = *in.DurasiBulan
+	}
+	if in.Harga != nil {
+		if *in.Harga < 0 {
+			return nil, ErrValidasi{"harga paket tidak boleh negatif"}
+		}
+		kolom["harga"] = *in.Harga
+	}
+	if in.Keterangan != nil {
+		kolom["keterangan"] = strings.TrimSpace(*in.Keterangan)
+	}
+	if in.Urutan != nil {
+		kolom["urutan"] = *in.Urutan
+	}
+	if in.Aktif != nil {
+		kolom["aktif"] = *in.Aktif
+	}
+	if len(kolom) > 0 {
+		if err := s.Repo.UpdatePlan(id, kolom); err != nil {
+			return nil, err
+		}
+	}
+	slog.Info("master mengubah paket langganan", "paket_id", id, "kolom", fmt.Sprint(kolom))
+	return s.Repo.FindPlan(id)
+}
+
+// HapusPaket menghapus paket yang BELUM pernah dipakai. Paket yang
+// sudah dirujuk payments/subscriptions tidak boleh hilang (riwayat
+// keuangan & langganan akan yatim) — Master diarahkan menonaktifkan.
+func (s *PlatformAdminService) HapusPaket(id int64) error {
+	p, err := s.Repo.FindPlan(id)
+	if err != nil {
+		return err
+	}
+	if p == nil {
+		return ErrTidakKetemu{"paket tidak ditemukan"}
+	}
+	refs, err := s.Repo.CountPlanReferences(id)
+	if err != nil {
+		return err
+	}
+	if refs > 0 {
+		return ErrValidasi{"paket sudah memiliki riwayat — nonaktifkan saja"}
+	}
+	if err := s.Repo.DeletePlan(id); err != nil {
+		return err
+	}
+	slog.Info("master menghapus paket langganan", "paket_id", id, "paket", p.Nama)
+	return nil
+}
+
+// ---------- Pembayaran ----------
+
+// DaftarPembayaran menyusun ringkasan pendapatan + satu halaman
+// pembayaran lintas perusahaan, tersaring status bila diberikan.
+func (s *PlatformAdminService) DaftarPembayaran(status string, halaman, perHalaman int) (*DaftarPembayaranView, error) {
+	switch status {
+	case "", "menunggu", "lunas", "gagal", "kedaluwarsa":
+	default:
+		return nil, ErrValidasi{"status pembayaran tidak dikenal: " + status}
+	}
+	totalLunas, lunasBulanIni, perStatus, err := s.Repo.StatistikPembayaran()
+	if err != nil {
+		return nil, err
+	}
+	rows, total, err := s.Repo.ListPaymentsSemua(status, perHalaman, (halaman-1)*perHalaman)
+	if err != nil {
+		return nil, err
+	}
+	namaPerusahaan := s.petaNamaPerusahaan()
+	namaPaket := s.petaNamaPaket()
+	daftar := []PembayaranMasterView{}
+	for _, p := range rows {
+		daftar = append(daftar, PembayaranMasterViewDari(p, namaPerusahaan[p.CompanyID], namaPaket))
+	}
+	return &DaftarPembayaranView{
+		Ringkasan: PembayaranRingkasanView{
+			TotalLunas: totalLunas, LunasBulanIni: lunasBulanIni, PerStatus: perStatus,
+		},
+		Daftar: daftar, Total: total, Halaman: halaman, PerHalaman: perHalaman,
+	}, nil
+}

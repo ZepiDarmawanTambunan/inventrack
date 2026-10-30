@@ -65,6 +65,11 @@ type User struct {
 	UnitID       *int64 `gorm:"column:unit_id" json:"unit_id,omitempty"`           // nil = semua unit
 	UnitName     string `gorm:"column:unit_name;->" json:"unit_kerja,omitempty"`
 	Active       bool   `gorm:"column:active" json:"aktif"`
+	// DibuatPada: waktu pembuatan akun (migrasi 000009, SaaS Fase 3 —
+	// untuk monitoring akun di panel Master). Hanya-baca dari sisi
+	// GORM: sisipan tidak menulisnya, database mengisinya dari
+	// nilai bawaan CURRENT_TIMESTAMP.
+	DibuatPada string `gorm:"column:created_at;<-:false" json:"dibuat_pada,omitempty"`
 	// RBAC dinamis (bukan kolom users — diisi UserRepo dari tabel
 	// roles/role_permissions pada setiap pemuatan pengguna):
 	Permissions []string  `gorm:"-" json:"-"` // izin efektif gabungan peran utama + tambahan

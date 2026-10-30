@@ -47,6 +47,9 @@ type Handler struct {
 	// SaaS Fase 2 — pengaturan platform terenkripsi & billing Midtrans.
 	Platform *service.PlatformSettingsService
 	Billing  *service.BillingService
+	// SaaS Fase 3 — panel Master penuh (perusahaan, akun, paket,
+	// pembayaran lintas perusahaan).
+	Admin *service.PlatformAdminService
 }
 
 // Health: pemeriksaan sederhana bahwa server hidup.

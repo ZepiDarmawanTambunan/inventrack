@@ -75,7 +75,7 @@ func (r *UserRepo) enrich(u *models.User) {
 // dibaca sekali jalan — bukan query per baris).
 func (r *UserRepo) userQuery() *gorm.DB {
 	return r.DB.Table("users").
-		Select("users.id, users.company_id, users.is_master, users.name, users.email, users.password_hash, users.role, users.extra_role, users.unit_id, units.name AS unit_name, users.active").
+		Select("users.id, users.company_id, users.is_master, users.name, users.email, users.password_hash, users.role, users.extra_role, users.unit_id, units.name AS unit_name, users.active, users.created_at").
 		Joins("LEFT JOIN units ON units.id = users.unit_id")
 }
 

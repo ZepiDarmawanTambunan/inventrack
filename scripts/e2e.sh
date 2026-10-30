@@ -104,7 +104,7 @@ reset_db() {
 
 echo "Reset database uji ke seed murni…"
 reset_db
-check_eq "skema database uji di versi terakhir (8)" "8" "$(schema_version)"
+check_eq "skema database uji di versi terakhir (9)" "9" "$(schema_version)"
 
 PORT="$TEST_PORT" JWT_SECRET="$JWT_SECRET_E2E" UPLOAD_DIR="$UPLOADS" \
   CORS_ORIGIN="http://localhost:3000" SEED=false \
@@ -1442,6 +1442,219 @@ bersih_perusahaan() { # nama perusahaan uji -> hapus seluruh datanya
 }
 bersih_perusahaan "PT Uji Bayar"
 bersih_perusahaan "PT Uji Lampau"
+
+# =============================================================================
+section "S25 — SaaS Fase 3: panel Master penuh (perusahaan, akun, paket, pembayaran)"
+# =============================================================================
+# Yang dikunci di sini: matriks otorisasi endpoint Master baru
+# (tenant 403, tanpa token 401); CRUD paket Master yang tercermin
+# ke daftar & harga checkout Owner; guard langganan yang DIPERHALUS
+# (suspend menutup billing juga — hanya /auth/me & /tiket bebas,
+# kedaluwarsa tetap seperti Fase 1); perpanjangan manual Master
+# (bulan & tanggal + validasi 422); nonaktif/aktifkan akun lintas
+# perusahaan (token langsung mati; akun Master kebal); ringkasan
+# pendapatan dari payment lunas tersimulasi (pola webhook S24).
+MASTER_T="$(login master@inventrack.local)"
+
+ENDPOINT25=(
+  "GET /master/perusahaan"
+  "GET /master/perusahaan/1"
+  "POST /master/perusahaan/1/suspend"
+  "POST /master/perusahaan/1/aktifkan"
+  "POST /master/perusahaan/1/perpanjang"
+  "GET /master/akun"
+  "POST /master/akun/1/nonaktifkan"
+  "POST /master/akun/1/aktifkan"
+  "GET /master/paket"
+  "POST /master/paket"
+  "PUT /master/paket/1"
+  "DELETE /master/paket/1"
+  "GET /master/pembayaran"
+)
+for e in "${ENDPOINT25[@]}"; do
+  set -- $e
+  req "$1" "$2" "$SA" '{}'
+  check_eq "S25 tenant Owner $1 $2 → 403" "403" "$CODE"
+  req "$1" "$2" "$BAGAS" '{}'
+  check_eq "S25 tenant Admin $1 $2 → 403" "403" "$CODE"
+  req "$1" "$2" "" '{}'
+  check_eq "S25 tanpa token $1 $2 → 401" "401" "$CODE"
+done
+
+# Dua perusahaan uji: C untuk paket/pendapatan/akun, D untuk
+# suspend & perpanjangan manual.
+req POST /auth/register "" '{"nama_perusahaan":"PT Uji Panel","nama":"Panji Panel","email":"ownerpanel@uji.local","kata_sandi":"inventrack123"}'
+check_eq "S25 register perusahaan C → 201" "201" "$CODE"
+OC25="$(jqget '.data.token // empty')"
+req POST /auth/register "" '{"nama_perusahaan":"PT Uji Tangguh","nama":"Tania Tangguh","email":"ownertangguh@uji.local","kata_sandi":"inventrack123"}'
+check_eq "S25 register perusahaan D → 201" "201" "$CODE"
+OD25="$(jqget '.data.token // empty')"
+CID_C="$("$MYSQL_BIN" -h127.0.0.1 -uinventrack -pinventrack inventrack_test -N -e \
+  "SELECT id FROM companies WHERE nama = 'PT Uji Panel'" 2>/dev/null)"
+CID_D="$("$MYSQL_BIN" -h127.0.0.1 -uinventrack -pinventrack inventrack_test -N -e \
+  "SELECT id FROM companies WHERE nama = 'PT Uji Tangguh'" 2>/dev/null)"
+
+# Daftar & detail perusahaan.
+req GET "/master/perusahaan?q=Uji%20Panel" "$MASTER_T"
+check_eq "S25 daftar perusahaan: cari nama → 200" "200" "$CODE"
+check_contains "S25 hasil cari memuat PT Uji Panel" "$BODY" "PT Uji Panel"
+check_contains "S25 baris perusahaan memuat email owner" "$BODY" "ownerpanel@uji.local"
+req GET "/master/perusahaan?status=trial" "$MASTER_T"
+check_contains "S25 saring status trial memuat perusahaan C" "$BODY" "PT Uji Panel"
+check_contains "S25 saring status trial memuat perusahaan D" "$BODY" "PT Uji Tangguh"
+req GET "/master/perusahaan/$CID_C" "$MASTER_T"
+check_eq "S25 detail perusahaan C → 200" "200" "$CODE"
+check_eq "S25 detail C: nama perusahaan" "PT Uji Panel" "$(jqget '.data.perusahaan.nama')"
+check_eq "S25 detail C: owner email" "ownerpanel@uji.local" "$(jqget '.data.owner.email')"
+check_eq "S25 detail C: satu akun (Owner)" "1" "$(jqget '.data.akun | length')"
+check_eq "S25 detail C: hitungan barang 0" "0" "$(jqget '.data.hitungan.barang')"
+req GET /master/perusahaan/999999 "$MASTER_T"
+check_eq "S25 detail perusahaan tak ada → 404" "404" "$CODE"
+
+# Daftar akun lintas perusahaan.
+req GET "/master/akun?q=ownerpanel@uji.local" "$MASTER_T"
+check_eq "S25 daftar akun: cari email owner C → 200" "200" "$CODE"
+check_contains "S25 baris akun memuat nama perusahaannya" "$BODY" "PT Uji Panel"
+check_not_contains "S25 daftar akun TIDAK memuat akun Master" "$BODY" "master@inventrack.local"
+
+# Paket: buat → tampil di Owner → ubah harga → checkout membuktikan
+# harga baru → settlement (webhook S24) → pendapatan ringkasan.
+req POST /master/paket "$MASTER_T" '{"nama":"Paket Uji S25","durasi_bulan":2,"harga":111000,"keterangan":"paket uji fase 3","urutan":9}'
+check_eq "S25 Master buat paket uji → 201" "201" "$CODE"
+PLAN25_ID="$(jqget '.data.id')"
+req GET /billing/paket "$OC25"
+check_contains "S25 paket uji tampil di daftar Owner" "$BODY" "Paket Uji S25"
+req PUT "/master/paket/$PLAN25_ID" "$MASTER_T" '{"harga":222000}'
+check_eq "S25 Master ubah harga paket → 200" "200" "$CODE"
+check_eq "S25 harga paket berubah" "222000" "$(jqget '.data.harga')"
+SK24="SB-Mid-server-DUMMYs25"
+CK24="SB-Mid-client-DUMMYs25"
+req PUT /master/pengaturan "$MASTER_T" "{\"midtrans_server_key\":\"$SK24\",\"midtrans_client_key\":\"$CK24\",\"midtrans_mode\":\"sandbox\"}"
+check_eq "S25 Master memasang kunci dummy → 200" "200" "$CODE"
+req POST /billing/checkout "$OC25" "{\"plan_id\":$PLAN25_ID}"
+check_eq "S25 checkout Owner paket uji → 502 terkendali" "502" "$CODE"
+req GET /billing/status "$OC25"
+ORDER_C="$(jqget '.data.riwayat_pembayaran[0].order_id')"
+check_eq "S25 payment checkout memakai HARGA BARU paket" "222000" "$(jqget '.data.riwayat_pembayaran[0].jumlah')"
+webhook "$ORDER_C" "222000.00" ok
+check_eq "S25 webhook settlement paket uji → 200" "200" "$CODE"
+req GET /master/ringkasan "$MASTER_T"
+check_eq "S25 ringkasan: total_lunas = payment lunas uji" "222000" "$(jqget '.data.pendapatan.total_lunas')"
+check_eq "S25 ringkasan: pendapatan bulan ini sama" "222000" "$(jqget '.data.pendapatan.bulan_ini')"
+check_contains "S25 ringkasan: perusahaan uji di pendaftaran terbaru" "$BODY" "PT Uji Panel"
+req GET "/master/pembayaran?status=lunas" "$MASTER_T"
+check_eq "S25 pembayaran Master saring lunas → 200" "200" "$CODE"
+check_contains "S25 daftar pembayaran memuat order perusahaan C" "$BODY" "$ORDER_C"
+check_eq "S25 ringkasan pembayaran: total_lunas benar" "222000" "$(jqget '.data.ringkasan.total_lunas')"
+
+# Geser berakhir langganan C ke +3 hari → muncul di berakhir_7_hari.
+"$MYSQL_BIN" -h127.0.0.1 -uinventrack -pinventrack inventrack_test -e \
+  "UPDATE subscriptions SET berakhir = DATE_FORMAT(DATE_ADD(NOW(), INTERVAL 3 DAY), '%Y-%m-%d %H:%i:%s') WHERE company_id = $CID_C AND status = 'aktif'" 2>/dev/null
+req GET /master/ringkasan "$MASTER_T"
+check_contains "S25 berakhir_7_hari memuat perusahaan C (+3 hari)" "$BODY" "PT Uji Panel"
+
+# Nonaktifkan paket → hilang dari daftar Owner; hapus paket
+# bersejarah → 422; paket tanpa riwayat → terhapus.
+req PUT "/master/paket/$PLAN25_ID" "$MASTER_T" '{"aktif":false}'
+check_eq "S25 Master nonaktifkan paket uji → 200" "200" "$CODE"
+req GET /billing/paket "$OC25"
+check_not_contains "S25 paket nonaktif hilang dari daftar Owner" "$BODY" "Paket Uji S25"
+req DELETE "/master/paket/$PLAN25_ID" "$MASTER_T"
+check_eq "S25 hapus paket bersejarah → 422" "422" "$CODE"
+check_contains "S25 pesan penjaga hapus paket" "$BODY" "paket sudah memiliki riwayat"
+req POST /master/paket "$MASTER_T" '{"nama":"Paket Singkat S25","durasi_bulan":1,"harga":1000,"urutan":10}'
+PLAN25B_ID="$(jqget '.data.id')"
+req DELETE "/master/paket/$PLAN25B_ID" "$MASTER_T"
+check_eq "S25 hapus paket tanpa riwayat → 200" "200" "$CODE"
+req GET /master/paket "$MASTER_T"
+check_not_contains "S25 paket tanpa riwayat benar terhapus" "$BODY" "Paket Singkat S25"
+req PUT /master/pengaturan "$MASTER_T" '{"hapus_midtrans_server_key":true,"hapus_midtrans_client_key":true}'
+check_eq "S25 Master menghapus kunci dummy → 200" "200" "$CODE"
+
+# Akun turunan perusahaan C: dinonaktifkan Master → token mati;
+# diaktifkan → pulih. Akun Master kebal (422).
+req POST /users "$OC25" '{"nama":"Turunan Panel","email":"turunan@uji.local","kata_sandi":"inventrack123","peran":"Admin Inventaris"}'
+check_eq "S25 Owner C membuat akun turunan → 201" "201" "$CODE"
+SUB25_ID="$(jqget '.data.id')"
+SUB25_T="$(login turunan@uji.local)"
+req GET /auth/me "$SUB25_T"
+check_eq "S25 token akun turunan awalnya sah → 200" "200" "$CODE"
+req POST "/master/akun/$SUB25_ID/nonaktifkan" "$MASTER_T" '{}'
+check_eq "S25 Master nonaktifkan akun turunan → 200" "200" "$CODE"
+req GET /auth/me "$SUB25_T"
+check_eq "S25 token akun yang dinonaktifkan → 401" "401" "$CODE"
+req POST "/master/akun/$SUB25_ID/aktifkan" "$MASTER_T" '{}'
+check_eq "S25 Master aktifkan kembali akun turunan → 200" "200" "$CODE"
+req GET /auth/me "$SUB25_T"
+check_eq "S25 token akun pulih setelah diaktifkan → 200" "200" "$CODE"
+MASTER_UID="$("$MYSQL_BIN" -h127.0.0.1 -uinventrack -pinventrack inventrack_test -N -e \
+  "SELECT id FROM users WHERE email = 'master@inventrack.local'" 2>/dev/null)"
+req POST "/master/akun/$MASTER_UID/nonaktifkan" "$MASTER_T" '{}'
+check_eq "S25 nonaktifkan akun Master → 422 tertolak" "422" "$CODE"
+
+# Suspend perusahaan D: aplikasi 402 PERUSAHAAN_DISUSP dan billing
+# IKUT tertutup (perbedaan Fase 3), /auth/me tetap 200; aktifkan →
+# pulih.
+req GET /items "$OD25"
+check_eq "S25 D awalnya dapat memakai aplikasi → 200" "200" "$CODE"
+req POST "/master/perusahaan/$CID_D/suspend" "$MASTER_T" '{"alasan":"uji penangguhan S25"}'
+check_eq "S25 Master suspend perusahaan D → 200" "200" "$CODE"
+check_eq "S25 status perusahaan D menjadi suspend" "suspend" "$(jqget '.data.status')"
+req GET /items "$OD25"
+check_eq "S25 D disuspend: GET /items → 402" "402" "$CODE"
+check_contains "S25 respons 402 berkode PERUSAHAAN_DISUSP" "$BODY" "PERUSAHAAN_DISUSP"
+req GET /billing/status "$OD25"
+check_eq "S25 D disuspend: /billing/status IKUT tertutup → 402" "402" "$CODE"
+req GET /billing/paket "$OD25"
+check_eq "S25 D disuspend: /billing/paket IKUT tertutup → 402" "402" "$CODE"
+req GET /auth/me "$OD25"
+check_eq "S25 D disuspend: /auth/me tetap 200" "200" "$CODE"
+req POST "/master/perusahaan/$CID_D/aktifkan" "$MASTER_T" '{}'
+check_eq "S25 Master aktifkan kembali perusahaan D → 200" "200" "$CODE"
+req GET /items "$OD25"
+check_eq "S25 D pulih setelah diaktifkan → 200" "200" "$CODE"
+
+# Perpanjangan manual: D dibuat kedaluwarsa → masukan tak sah 422 →
+# perpanjang 1 bulan (jenis manual, dari sekarang) → tanggal khusus.
+"$MYSQL_BIN" -h127.0.0.1 -uinventrack -pinventrack inventrack_test -e \
+  "UPDATE subscriptions SET berakhir = DATE_FORMAT(DATE_SUB(NOW(), INTERVAL 5 DAY), '%Y-%m-%d %H:%i:%s') WHERE company_id = $CID_D" 2>/dev/null
+req GET /items "$OD25"
+check_eq "S25 D kedaluwarsa: GET /items → 402" "402" "$CODE"
+req POST "/master/perusahaan/$CID_D/perpanjang" "$MASTER_T" '{}'
+check_eq "S25 perpanjang kosong → 422" "422" "$CODE"
+req POST "/master/perusahaan/$CID_D/perpanjang" "$MASTER_T" '{"bulan":0}'
+check_eq "S25 perpanjang bulan 0 → 422" "422" "$CODE"
+req POST "/master/perusahaan/$CID_D/perpanjang" "$MASTER_T" '{"bulan":-3}'
+check_eq "S25 perpanjang bulan negatif → 422" "422" "$CODE"
+req POST "/master/perusahaan/$CID_D/perpanjang" "$MASTER_T" '{"bulan":1,"tanggal":"2030-01-01"}'
+check_eq "S25 perpanjang bulan+tanggal bersamaan → 422" "422" "$CODE"
+req POST "/master/perusahaan/$CID_D/perpanjang" "$MASTER_T" '{"bulan":1,"catatan":"perpanjangan uji S25"}'
+check_eq "S25 Master perpanjang D 1 bulan → 200" "200" "$CODE"
+check_eq "S25 langganan D aktif lagi" "aktif" "$(jqget '.data.langganan.status_efektif')"
+SISA_D="$(jqget '.data.langganan.sisa_hari')"
+case "$SISA_D" in 2[7-9]|3[0-2]) ok "S25 berakhir D ≈ sekarang + 1 bulan ($SISA_D hari)";; *) fail "S25 berakhir D ≈ sekarang + 1 bulan — aktual $SISA_D hari";; esac
+req GET "/master/perusahaan/$CID_D" "$MASTER_T"
+check_eq "S25 riwayat langganan D: teratas jenis manual" "manual" "$(jqget '.data.riwayat_langganan[0].jenis')"
+req GET /items "$OD25"
+check_eq "S25 D terbuka lagi setelah perpanjang → 200" "200" "$CODE"
+TANGGAL25="$(date -d '+40 days' +%F)"
+"$MYSQL_BIN" -h127.0.0.1 -uinventrack -pinventrack inventrack_test -e \
+  "UPDATE subscriptions SET berakhir = DATE_FORMAT(DATE_SUB(NOW(), INTERVAL 5 DAY), '%Y-%m-%d %H:%i:%s') WHERE company_id = $CID_D AND status = 'aktif'" 2>/dev/null
+req POST "/master/perusahaan/$CID_D/perpanjang" "$MASTER_T" "{\"tanggal\":\"$TANGGAL25\"}"
+check_eq "S25 Master perpanjang D sampai tanggal khusus → 200" "200" "$CODE"
+check_contains "S25 berakhir D persis tanggal yang diminta" "$(jqget '.data.langganan.berakhir')" "$TANGGAL25"
+
+# Pembersihan S25: perusahaan uji dibersihkan (payments &
+# subscriptions-nya ikut), paket uji kini tanpa rujukan → hapus
+# lewat API, dan platform_settings dikosongkan kembali via SQL.
+bersih_perusahaan "PT Uji Panel"
+bersih_perusahaan "PT Uji Tangguh"
+req DELETE "/master/paket/$PLAN25_ID" "$MASTER_T"
+check_eq "S25 paket uji terhapus setelah rujukannya dibersihkan" "200" "$CODE"
+"$MYSQL_BIN" -h127.0.0.1 -uinventrack -pinventrack inventrack_test -e \
+  "DELETE FROM platform_settings" 2>/dev/null
+req GET /master/pengaturan "$MASTER_T"
+check_eq "S25 platform_settings kembali kosong (server key belum diatur)" "false" "$(jqget '.data.midtrans_server_key.diatur')"
 
 # =============================================================================
 echo

@@ -88,6 +88,22 @@ func New(cfg config.Config, h *handler.Handler) *gin.Engine {
 		// & Google — GET selalu ter-masking, PUT parsial.
 		masterGrp.GET("/pengaturan", h.MasterGetPengaturan)
 		masterGrp.PUT("/pengaturan", h.MasterPutPengaturan)
+		// Panel Master penuh (Fase 3): monitoring & pengelolaan
+		// perusahaan, akun lintas perusahaan, katalog paket, dan
+		// pembayaran platform.
+		masterGrp.GET("/perusahaan", h.MasterListPerusahaan)
+		masterGrp.GET("/perusahaan/:id", h.MasterDetailPerusahaan)
+		masterGrp.POST("/perusahaan/:id/suspend", h.MasterSuspendPerusahaan)
+		masterGrp.POST("/perusahaan/:id/aktifkan", h.MasterAktifkanPerusahaan)
+		masterGrp.POST("/perusahaan/:id/perpanjang", h.MasterPerpanjangPerusahaan)
+		masterGrp.GET("/akun", h.MasterListAkun)
+		masterGrp.POST("/akun/:id/nonaktifkan", h.MasterNonaktifkanAkun)
+		masterGrp.POST("/akun/:id/aktifkan", h.MasterAktifkanAkun)
+		masterGrp.GET("/paket", h.MasterListPaket)
+		masterGrp.POST("/paket", h.MasterCreatePaket)
+		masterGrp.PUT("/paket/:id", h.MasterUpdatePaket)
+		masterGrp.DELETE("/paket/:id", h.MasterDeletePaket)
+		masterGrp.GET("/pembayaran", h.MasterListPembayaran)
 
 		// ---------- Area tenant (aplikasi perusahaan) ----------
 		tenant := api.Group("", middleware.TenantOnly(),

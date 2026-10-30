@@ -80,7 +80,7 @@ export interface HasilCheckout {
   jumlah: number;
 }
 
-/** Ringkasan monitoring platform untuk akun Master. */
+/** Ringkasan monitoring platform untuk akun Master (Fase 3: diperluas). */
 export interface RingkasanMaster {
   total_perusahaan: number;
   trial: number;
@@ -88,6 +88,108 @@ export interface RingkasanMaster {
   kedaluwarsa: number;
   suspend: number;
   total_akun: number;
+  pendapatan: { total_lunas: number; bulan_ini: number };
+  berakhir_7_hari: { id: number; nama: string; berakhir: string; sisa_hari: number }[];
+  pendaftaran_terbaru: {
+    id: number;
+    nama: string;
+    status_efektif: string;
+    dibuat_pada: string;
+  }[];
+  pembayaran_terbaru: PembayaranMaster[];
+}
+
+// ---- Panel Master penuh (SaaS Fase 3) ----
+
+/** Satu perusahaan pada daftar panel Master. */
+export interface PerusahaanMaster {
+  id: number;
+  nama: string;
+  status: string; // aktif | suspend (status baris companies)
+  owner?: { id: number; nama: string };
+  owner_email?: string;
+  jml_akun: number;
+  jml_barang: number;
+  langganan: LanggananInfo;
+  dibuat_pada: string;
+}
+
+/** Satu akun tenant pada panel Master. */
+export interface AkunMaster {
+  id: number;
+  nama: string;
+  email: string;
+  peran: string;
+  peran_tambahan?: string;
+  aktif: boolean;
+  dibuat_pada?: string;
+  perusahaan?: { id: number; nama: string };
+}
+
+/** Satu pembayaran lintas perusahaan pada panel Master. */
+export interface PembayaranMaster {
+  id: number;
+  perusahaan: { id: number; nama: string };
+  plan_id?: number;
+  nama_paket?: string;
+  order_id: string;
+  jumlah: number;
+  status: string; // menunggu | lunas | gagal | kedaluwarsa
+  dibuat_pada?: string;
+  paid_at?: string;
+}
+
+/** Detail lengkap satu perusahaan untuk panel Master. */
+export interface DetailPerusahaanMaster {
+  perusahaan: { id: number; nama: string; status: string; dibuat_pada: string };
+  owner?: AkunMaster;
+  langganan: LanggananInfo;
+  akun: AkunMaster[];
+  hitungan: { barang: number; peminjaman: number; pengajuan: number };
+  riwayat_langganan: {
+    id: number;
+    jenis: string;
+    status: string;
+    mulai: string;
+    berakhir: string;
+    plan_id?: number;
+    nama_paket?: string;
+    payment_id?: number;
+  }[];
+  riwayat_pembayaran: PembayaranMaster[];
+}
+
+/** Pengaturan platform dari sisi Master (token TER-MASKING). */
+export interface StatusRahasia {
+  diatur: boolean;
+  ekor?: string;
+}
+export interface PengaturanPlatform {
+  midtrans_mode: string; // sandbox | production
+  midtrans_server_key: StatusRahasia;
+  midtrans_client_key: StatusRahasia;
+  google_client_id: string;
+  google_client_secret: StatusRahasia;
+}
+
+/** Body PUT /master/pengaturan (parsial; kosong = tidak berubah). */
+export interface PengaturanPlatformInput {
+  midtrans_mode?: string;
+  midtrans_server_key?: string;
+  midtrans_client_key?: string;
+  google_client_id?: string;
+  google_client_secret?: string;
+  hapus_midtrans_server_key?: boolean;
+  hapus_midtrans_client_key?: boolean;
+  hapus_google_client_id?: boolean;
+  hapus_google_client_secret?: boolean;
+}
+
+interface Halaman<T> {
+  daftar: T[];
+  total: number;
+  halaman: number;
+  per_halaman: number;
 }
 
 export interface User {
@@ -444,6 +546,121 @@ export const api = {
     request<Loan>(`/loans/${id}/checkout`, token, { method: "POST", body: "{}" }),
   returnLoan: (token: string, id: number) =>
     request<Loan>(`/loans/${id}/return`, token, { method: "POST", body: "{}" }),
+};
+
+/** Klien panel Master (SaaS Fase 3) — semua route /master/*
+ * dijaga RequireMaster di server; token akun tenant menerima 403. */
+export const apiMaster = {
+  ringkasan: (token: string) => request<RingkasanMaster>("/master/ringkasan", token),
+  pengaturan: (token: string) => request<PengaturanPlatform>("/master/pengaturan", token),
+  simpanPengaturan: (token: string, b: PengaturanPlatformInput) =>
+    request<PengaturanPlatform>("/master/pengaturan", token, {
+      method: "PUT",
+      body: JSON.stringify(b),
+    }),
+
+  daftarPerusahaan: (token: string, p: { q?: string; status?: string; halaman?: number }) => {
+    const u = new URLSearchParams();
+    if (p.q) u.set("q", p.q);
+    if (p.status) u.set("status", p.status);
+    if (p.halaman) u.set("halaman", String(p.halaman));
+    return request<Halaman<PerusahaanMaster>>(
+      `/master/perusahaan${u.toString() ? `?${u}` : ""}`,
+      token
+    );
+  },
+  detailPerusahaan: (token: string, id: number) =>
+    request<DetailPerusahaanMaster>(`/master/perusahaan/${id}`, token),
+  suspendPerusahaan: (token: string, id: number, alasan: string) =>
+    request<{ id: number; nama: string; status: string }>(
+      `/master/perusahaan/${id}/suspend`,
+      token,
+      { method: "POST", body: JSON.stringify({ alasan }) }
+    ),
+  aktifkanPerusahaan: (token: string, id: number) =>
+    request<{ id: number; nama: string; status: string }>(
+      `/master/perusahaan/${id}/aktifkan`,
+      token,
+      { method: "POST", body: "{}" }
+    ),
+  perpanjangPerusahaan: (
+    token: string,
+    id: number,
+    b: { bulan?: number; tanggal?: string; catatan?: string }
+  ) =>
+    request<{ berhasil: boolean; langganan: LanggananInfo }>(
+      `/master/perusahaan/${id}/perpanjang`,
+      token,
+      { method: "POST", body: JSON.stringify(b) }
+    ),
+
+  daftarAkun: (
+    token: string,
+    p: { q?: string; perusahaan_id?: number; aktif?: boolean; halaman?: number }
+  ) => {
+    const u = new URLSearchParams();
+    if (p.q) u.set("q", p.q);
+    if (p.perusahaan_id) u.set("perusahaan_id", String(p.perusahaan_id));
+    if (p.aktif !== undefined) u.set("aktif", String(p.aktif));
+    if (p.halaman) u.set("halaman", String(p.halaman));
+    return request<Halaman<AkunMaster>>(
+      `/master/akun${u.toString() ? `?${u}` : ""}`,
+      token
+    );
+  },
+  nonaktifkanAkun: (token: string, id: number) =>
+    request<AkunMaster>(`/master/akun/${id}/nonaktifkan`, token, {
+      method: "POST",
+      body: "{}",
+    }),
+  aktifkanAkun: (token: string, id: number) =>
+    request<AkunMaster>(`/master/akun/${id}/aktifkan`, token, {
+      method: "POST",
+      body: "{}",
+    }),
+
+  daftarPaket: (token: string) => request<PaketLangganan[]>("/master/paket", token),
+  buatPaket: (
+    token: string,
+    b: { nama: string; durasi_bulan: number; harga: number; keterangan?: string; urutan?: number }
+  ) =>
+    request<PaketLangganan>("/master/paket", token, {
+      method: "POST",
+      body: JSON.stringify(b),
+    }),
+  ubahPaket: (
+    token: string,
+    id: number,
+    b: Partial<{
+      nama: string;
+      durasi_bulan: number;
+      harga: number;
+      keterangan: string;
+      urutan: number;
+      aktif: boolean;
+    }>
+  ) =>
+    request<PaketLangganan>(`/master/paket/${id}`, token, {
+      method: "PUT",
+      body: JSON.stringify(b),
+    }),
+  hapusPaket: (token: string, id: number) =>
+    request<{ status: string }>(`/master/paket/${id}`, token, { method: "DELETE" }),
+
+  daftarPembayaran: (token: string, p: { status?: string; halaman?: number }) => {
+    const u = new URLSearchParams();
+    if (p.status) u.set("status", p.status);
+    if (p.halaman) u.set("halaman", String(p.halaman));
+    return request<
+      Halaman<PembayaranMaster> & {
+        ringkasan: {
+          total_lunas: number;
+          lunas_bulan_ini: number;
+          per_status: Record<string, number>;
+        };
+      }
+    >(`/master/pembayaran${u.toString() ? `?${u}` : ""}`, token);
+  },
 };
 
 // ---- M3: Persetujuan, Mutasi, Penghapusan, Perawatan ----

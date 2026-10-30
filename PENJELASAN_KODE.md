@@ -2260,3 +2260,150 @@ signature salah 403; perusahaan kedaluwarsa tetap boleh checkout
 membuka kunci; tanpa `billing.kelola` → 403; akhir seksi kunci
 dummy dihapus lagi lewat `hapus_*` sehingga platform_settings
 kembali kosong seperti seed.
+
+### 22.8 Fase 3 — Panel Master penuh: perusahaan, akun, paket, pembayaran (2026-10-30)
+
+> Catatan penomoran: draf awal fase ini menyebut dokumentasinya
+> "§22.3", tetapi §22.3 sudah terisi dokumentasi pendaftaran &
+> kunci langganan Fase 1, dan Fase 2 memakai §22.7 — jadi Fase 3
+> didokumentasikan di sini sebagai **§22.8** agar urutan bab tetap
+> kronologis.
+
+Panel Master berubah dari ringkasan tunggal menjadi panel
+pengelolaan platform penuh. Semua endpoint baru berada di grup
+`/master/*` yang sama (dijaga `RequireMaster`): token tenant
+(Owner maupun Admin) menerima 403 dan tanpa token 401.
+
+**Backend** (`service/platform_admin_service.go`,
+`handler/master_admin_handler.go`, perluasan `repository/saas_repo.go`):
+
+- `GET /master/perusahaan?q=&status=&halaman=&per_halaman=` —
+  daftar perusahaan dengan pencarian (nama perusahaan / nama /
+  email Owner) dan saring **status efektif**. Status efektif
+  *dihitung* per perusahaan (`LanggananDari`: suspend > kedaluwarsa
+  > trial > aktif) lalu disaring di memori setelah paginasi dasar —
+  disengaja agar saringan selalu konsisten dengan status yang
+  ditampilkan; volume perusahaan masih kecil sehingga biaya
+  hitung-per-baris dapat diterima. Kolom: owner, jml_akun,
+  jml_barang, langganan efektif, dibuat_pada.
+- `GET /master/perusahaan/:id` — detail: info + Owner + langganan
+  efektif + daftar akun + hitungan ringkas (barang, peminjaman,
+  pengajuan) + riwayat subscriptions & payments (dengan nama
+  paket). Id tak ada → 404.
+- `POST /master/perusahaan/:id/suspend {alasan?}` & `/aktifkan` —
+  mengubah `companies.status`. Tindakan Master **dicatat ke
+  activity_logs perusahaan sasaran** (pelaku tercatat sebagai
+  Master beserta alasannya, aksi `COMPANY_SUSPEND` /
+  `COMPANY_ACTIVATE`) — perusahaan dapat melihat jejaknya, dan
+  Master tidak menulis ke log perusahaan lain secara diam-diam.
+- `POST /master/perusahaan/:id/perpanjang {bulan} ATAU {tanggal}`
+  `+ {catatan?}` — perpanjangan manual: subscription baru jenis
+  `manual`, status `aktif`, tanpa payment. Mulai = max(sekarang,
+  berakhir berjalan bila masih masa depan) sehingga perpanjangan
+  untuk perusahaan yang masih aktif MENUMPUK, dan untuk yang
+  kedaluwarsa mulai dari sekarang; mode tanggal menetapkan
+  berakhir = tanggal 23:59:59. Tepat satu dari bulan/tanggal wajib
+  diisi; bulan ≤ 0 / > 120, tanggal tak sah atau lampau → 422.
+  Catatan Master masuk deskripsi log `SUBSCRIPTION_EXTEND`
+  (tabel subscriptions tidak punya kolom catatan — disengaja,
+  tidak menambah skema untuk satu kolom teks bebas).
+- `GET /master/akun` — akun TENANT saja (akun Master tidak pernah
+  dicampur ke daftar ini), lengkap dengan perusahaan, peran,
+  aktif, dibuat; cari nama/email/perusahaan; saring perusahaan &
+  status. `POST /master/akun/:id/nonaktifkan|aktifkan` dengan
+  PENJAGA: target akun Master → 422, target = diri sendiri → 422.
+  Token akun yang dinonaktifkan langsung mati lewat `AuthChecked`
+  (perilaku lama, tanpa perubahan).
+- Paket CRUD: `GET /master/paket` (SEMUA paket termasuk nonaktif —
+  berbeda dari `/billing/paket` yang hanya aktif),
+  `POST /master/paket` (nama wajib, durasi > 0, harga ≥ 0),
+  `PUT /master/paket/:id` (parsial + sakelar aktif),
+  `DELETE /master/paket/:id` — paket yang pernah dirujuk payments
+  ATAU subscriptions ditolak 422 berpesan persis "paket sudah
+  memiliki riwayat — nonaktifkan saja"; belum dirujuk → terhapus.
+- `GET /master/pembayaran?status=` — payments lintas perusahaan
+  (perusahaan, paket, order_id, jumlah, status, dibuat, paid_at)
+  + ringkasan {total_lunas, lunas_bulan_ini, jumlah per status}
+  dari agregat SQL (`StatistikPembayaran`; "bulan ini" =
+  `paid_at >= YYYY-MM-01` bulan berjalan).
+- `GET /master/ringkasan` diperluas: `pendapatan {total_lunas,
+  bulan_ini}`, `berakhir_7_hari` (hanya status trial/aktif dengan
+  sisa ≤ 7 hari, urut berakhir menaik, maks 10), `pendaftaran_terbaru`
+  (5 perusahaan terakhir), `pembayaran_terbaru` (5 transaksi).
+
+**Migrasi 000009_users_created_at**: tabel `users` sejak 000001
+ternyata tidak punya kolom waktu pembuatan, padahal panel Master
+membutuhkan kolom "dibuat" untuk akun. Migrasi menambah
+`created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP)` mengikuti
+pola tabel lain; model memaparkannya sebagai `dibuat_pada`
+(hanya-baca dari sisi GORM, `<-:false`). Akun lama mendapat cap
+waktu saat migrasi diterapkan — itulah nilai jujurnya (bukan
+tanggal pendaftaran asli yang memang tidak pernah dicatat).
+
+**Guard langganan diperhalus** (`middleware.SubscriptionGuard`) —
+KEPUTUSAN FASE 3 yang disengaja: allowlist kini BERBEDA per status.
+Kedaluwarsa tetap seperti Fase 1 (`/auth/me`, `/billing/*`,
+`/tiket/*`, `/platform/*` — perusahaan boleh membayar sendiri
+untuk membuka kunci). **Suspend hanya menyisakan `/auth/me` +
+`/tiket/*`** — billing ikut tertutup, karena penangguhan adalah
+tindakan penegakan oleh Master (sengketa/penyalahgunaan), bukan
+keterlambatan bayar; jalan keluarnya menghubungi Master lewat
+tiket pengaduan, bukan membayar. Pesan 402 `PERUSAHAAN_DISUSP`
+diperbarui menyebut hal ini. AppShell selaras: layar kunci suspend
+menjadikan tombol "Buka Tiket Pengaduan" sebagai jalan utama
+(bukan lagi /langganan), dan /langganan tidak lagi dikecualikan
+dari layar kunci untuk perusahaan suspend (halaman tiketnya
+sendiri tiba di Fase 4).
+
+**Frontend** — shell Master tersendiri `components/MasterShell.tsx`
++ `app/platform/layout.tsx` (BUKAN AppShell tenant): sidebar
+Dashboard, Perusahaan, Akun, Paket Langganan, Pembayaran,
+Pengaturan Platform; nama Master + lencana "Akun Master" + Keluar;
+penjaga sesi meniru AppShell (menunggu `sesiSiap`, tanpa token →
+/login, akun tenant → /dashboard). Dashboard memakai ringkasan
+yang diperluas (8 kartu termasuk pendapatan bulan ini & total,
+daftar berakhir ≤ 7 hari, pendaftaran & pembayaran terbaru).
+Halaman perusahaan: tabel + pencarian + chip status + paginasi,
+klik baris → detail (kartu info, tabel akun, dua riwayat, tombol
+Suspend/Aktifkan dengan `confirm()` berpenjelasan, modal
+Perpanjang dengan pilihan cepat 1/6/12 bulan atau tanggal khusus
++ catatan). Halaman akun: tabel global + saring; tombol tindakan
+disembunyikan untuk akun sendiri (penjaga tercermin di tampilan,
+penegakan tetap di server). Halaman paket: modal buat/edit
+validasi Bahasa Indonesia pola `noValidate` yang ada + sakelar
+aktif + hapus yang menampilkan pesan penjaga server apa adanya.
+Halaman pembayaran: kartu ringkasan + tabel + saring status.
+Halaman pengaturan: formulir di atas GET/PUT `/master/pengaturan`
+Fase 2 — radio mode Sandbox/Production; Server Key, Client Key &
+Google Client Secret sebagai input kata sandi (placeholder
+menampilkan ekor ter-masking bila sudah diatur; kosong = tidak
+berubah; centang hapus memakai kontrak `hapus_*`); Google Client
+ID teks; URL webhook Midtrans dan **URL callback Google
+`<origin>/api/v1/auth/google/callback`** tampil hanya-baca siap
+salin untuk didaftarkan di Google Cloud Console (dipakai Fase 4).
+Klien API dikumpulkan sebagai `apiMaster` di `lib/api.ts`; label
+status bersama di `lib/platform.ts`.
+
+**Verifikasi (S25, total regresi 540/540)**: matriks otorisasi 13
+endpoint baru × (Owner 403, Admin 403, tanpa token 401); paket
+uji dibuat Master → tampil di Owner → harga diubah → checkout
+Owner membuktikan payment berjumlah harga BARU (kunci dummy,
+502 terkendali) → settlement webhook S24 melunasi → ringkasan
+Master memuat `total_lunas` & `bulan_ini` persis nilai itu,
+perusahaan uji muncul di `pendaftaran_terbaru`, dan sesudah
+berakhirnya digeser ke +3 hari (SQL) ia muncul di
+`berakhir_7_hari`; paket dinonaktifkan → hilang dari Owner;
+hapus paket bersejarah → 422 berpesan penjaga; paket tanpa
+riwayat → terhapus; akun turunan dinonaktifkan Master → tokennya
+401 → diaktifkan → pulih; nonaktifkan akun Master → 422; suspend
+→ aplikasi 402 `PERUSAHAAN_DISUSP` DAN `/billing/status` +
+`/billing/paket` ikut 402 sedangkan `/auth/me` tetap 200 →
+diaktifkan → pulih 200; perpanjang: masukan kosong / bulan 0 /
+negatif / bulan+tanggal → 422, perpanjang 1 bulan atas perusahaan
+kedaluwarsa → aktif dengan riwayat teratas jenis `manual` dan
+berakhir ≈ sekarang + 1 bulan, mode tanggal → berakhir persis
+tanggal yang diminta; detail perusahaan 999999 → 404. Akhir seksi
+semua data uji dibersihkan (perusahaan lewat
+`bersih_perusahaan`, paket uji terhapus lewat API sesudah
+rujukannya bersih, `platform_settings` dikosongkan) dan DB uji
+dikembalikan ke seed murni oleh skrip.
