@@ -2684,3 +2684,43 @@ memang hanya bisa lahir dari akun miliknya):
 4. Ganti `PLATFORM_SECRET_KEY` di production (menggantinya
    membuat token tersimpan tak terbaca — Master mengisi ulang)
    dan `JWT_SECRET`, sesuai peringatan `.env.example`.
+
+### 22.12 Lanjutan SaaS — ganti kata sandi Master dari aplikasi (2026-10-30)
+
+Menutup celah butir 1 di §22.11: sandi Master dulu hanya dapat
+diganti lewat pembaruan hash bcrypt di DB; kini ada jalurnya di
+aplikasi, atas persetujuan Zepi sesudah laporan Fase 5.
+
+- **Endpoint** `PUT /api/v1/master/sandi` (grup `RequireMaster`)
+  `{sandi_saat_ini, sandi_baru}` → handler `MasterGantiSandi` →
+  `PlatformAdminService.GantiSandiMaster` (aktor dari konteks
+  `AuthChecked`; service memuat ulang baris penggunanya dan
+  menegaskan `is_master` sebagai pertahanan berlapis) →
+  `UserRepo.UpdatePasswordHash`. Aturan: sandi saat ini
+  diverifikasi **bcrypt** — keliru membalas **401** `"Kata sandi
+  saat ini salah."` lewat tipe error baru `ErrSandiSalah` yang
+  dipetakan `writeServiceError`; sandi baru **minimal 8 karakter**
+  dan **tidak boleh sama** dengan sandi saat ini — pelanggaran
+  **422** (`ErrValidasi`). Sukses: hash bcrypt baru disimpan,
+  dibalas `200 {pesan: "Kata sandi berhasil diubah."}`, dicatat
+  `slog` (id & email saja — nilai sandi tidak pernah dicatat),
+  dan **sesi pemanggil tetap hidup** (token lama tetap berlaku;
+  `AuthChecked` memuat akun per request, bukan sandinya).
+- **UI**: kartu "Keamanan — Ganti Kata Sandi" di
+  `/platform/pengaturan` di bawah kartu pengaturan platform —
+  tiga input kata sandi + validasi klien Bahasa Indonesia
+  (wajib isi, ≥ 8, konfirmasi sama, tidak sama dengan lama);
+  formulir dikosongkan sesudah sukses. Klien `apiMaster.gantiSandi`
+  memakai **fetch khusus, bukan `request()`**: 401 di sini berarti
+  sandi lama keliru, BUKAN sesi berakhir — memanggil penangan
+  `sesiBerakhir` justru akan melempar Master ke `/login` saat ia
+  salah mengetik sandi lamanya.
+- **Verifikasi (S28, 15 pemeriksaan)**: token tenant **403**,
+  tanpa token **401**; sandi saat ini salah **401** + pesannya;
+  sandi baru < 8 **422**; sandi baru == lama **422**; alur sukses
+  **200** → token lama tetap berlaku → login sandi lama **401**,
+  login sandi baru **200** → sandi dikembalikan ke bawaan lewat
+  endpoint yang sama agar keadaan akhir tak berubah. Regresi
+  gabungan sesudah penambahan ini: **629/629 lulus** (614 warisan
+  SaaS + S28). PANDUAN §12.1 diperbarui mengikuti (petunjuk kartu
+  Keamanan menggantikan catatan celah).

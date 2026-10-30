@@ -155,7 +155,7 @@ func main() {
 	// SaaS Fase 3: panel Master penuh — monitoring & pengelolaan
 	// perusahaan, akun, paket, dan pembayaran lintas perusahaan.
 	adminSvc := &service.PlatformAdminService{
-		Repo: saasRepo, Saas: saasSvc, Logs: logRepo,
+		Repo: saasRepo, Saas: saasSvc, Logs: logRepo, Users: userRepo,
 	}
 	// SaaS Fase 4: tiket pengaduan (sumber hitungan terbuka untuk
 	// ringkasan Master dipasang ke SaasService) + Login Google.

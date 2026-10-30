@@ -1872,6 +1872,48 @@ req GET /master/ringkasan "$MASTER_T"
 check_eq "S27 ringkasan tiket_terbuka kembali seperti semula" "$TERBUKA0" "$(jqget '.data.tiket_terbuka')"
 
 # =============================================================================
+section "S28 — Lanjutan SaaS: ganti kata sandi Master (PUT /master/sandi)"
+# Menutup celah yang dicatat §22.11: sandi Master kini diganti dari
+# aplikasi (sebelumnya hanya lewat hash DB). Alur sukses diakhiri
+# pengembalian ke sandi bawaan lewat endpoint yang sama, agar
+# keadaan akhir & login berikutnya tidak terpengaruh.
+MASTER_T="$(login master@inventrack.local)"
+[ -n "$MASTER_T" ] && ok "S28 login Master untuk S28" || fail "S28 login Master untuk S28"
+
+req PUT /master/sandi "$BAGAS" '{"sandi_saat_ini":"inventrack123","sandi_baru":"sandiBaruTenant1"}'
+check_eq "S28 token tenant → 403" "403" "$CODE"
+req PUT /master/sandi "" '{"sandi_saat_ini":"inventrack123","sandi_baru":"sandiBaruMaster1"}'
+check_eq "S28 tanpa token → 401" "401" "$CODE"
+
+req PUT /master/sandi "$MASTER_T" '{"sandi_saat_ini":"bukan-sandi-master","sandi_baru":"sandiBaruMaster1"}'
+check_eq "S28 sandi saat ini salah → 401" "401" "$CODE"
+check_contains "S28 pesan 401: kata sandi saat ini salah" "$BODY" "Kata sandi saat ini salah"
+
+req PUT /master/sandi "$MASTER_T" '{"sandi_saat_ini":"inventrack123","sandi_baru":"pendek"}'
+check_eq "S28 sandi baru kurang dari 8 karakter → 422" "422" "$CODE"
+req PUT /master/sandi "$MASTER_T" '{"sandi_saat_ini":"inventrack123","sandi_baru":"inventrack123"}'
+check_eq "S28 sandi baru sama dengan sandi lama → 422" "422" "$CODE"
+
+req PUT /master/sandi "$MASTER_T" '{"sandi_saat_ini":"inventrack123","sandi_baru":"sandiBaruMaster1"}'
+check_eq "S28 ganti sandi Master → 200" "200" "$CODE"
+check_eq "S28 pesan sukses ganti sandi" "Kata sandi berhasil diubah." "$(jqget '.data.pesan')"
+
+req GET /master/ringkasan "$MASTER_T"
+check_eq "S28 token lama tetap berlaku setelah ganti sandi → 200" "200" "$CODE"
+
+req POST /auth/login "" '{"email":"master@inventrack.local","kata_sandi":"inventrack123"}'
+check_eq "S28 login dengan sandi LAMA Master → 401" "401" "$CODE"
+req POST /auth/login "" '{"email":"master@inventrack.local","kata_sandi":"sandiBaruMaster1"}'
+check_eq "S28 login dengan sandi BARU Master → 200" "200" "$CODE"
+MASTER_T_BARU="$(jqget '.data.token // empty')"
+[ -n "$MASTER_T_BARU" ] && ok "S28 token dari login sandi baru diterbitkan" || fail "S28 token dari login sandi baru diterbitkan"
+
+req PUT /master/sandi "$MASTER_T_BARU" '{"sandi_saat_ini":"sandiBaruMaster1","sandi_baru":"inventrack123"}'
+check_eq "S28 kembalikan sandi Master ke bawaan → 200" "200" "$CODE"
+MASTER_T="$(login master@inventrack.local)"
+[ -n "$MASTER_T" ] && ok "S28 login Master dengan sandi bawaan pulih" || fail "S28 login Master dengan sandi bawaan pulih"
+
+# =============================================================================
 echo
 echo "==================================================================="
 TOTAL=$((PASS+FAIL))

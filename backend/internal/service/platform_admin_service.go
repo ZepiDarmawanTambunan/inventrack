@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/crypto/bcrypt"
+
 	"inventrack/backend/internal/models"
 	"inventrack/backend/internal/repository"
 	"inventrack/backend/internal/util"
@@ -23,9 +25,58 @@ import (
 
 // PlatformAdminService menampung repo platform untuk panel Master.
 type PlatformAdminService struct {
-	Repo *repository.SaasRepo
-	Saas *SaasService
-	Logs *repository.LogRepo
+	Repo  *repository.SaasRepo
+	Saas  *SaasService
+	Logs  *repository.LogRepo
+	Users *repository.UserRepo
+}
+
+// ErrSandiSalah menandai verifikasi kata sandi SAAT INI yang gagal
+// pada ganti sandi Master — dipetakan handler ke 401 (berbeda dari
+// sesi berakhir: token pemanggil tetap sah, hanya sandinya keliru).
+type ErrSandiSalah struct{ Msg string }
+
+func (e ErrSandiSalah) Error() string { return e.Msg }
+
+// GantiSandiMaster mengubah kata sandi akun Master yang sedang
+// masuk (PUT /master/sandi — celah yang dicatat PANDUAN §12.1 &
+// PENJELASAN_KODE §22.11 kini tertutup):
+//   - sandi saat ini diverifikasi bcrypt → keliru: ErrSandiSalah
+//     (401) berpesan "Kata sandi saat ini salah."
+//   - sandi baru minimal 8 karakter & tidak boleh sama dengan
+//     sandi saat ini → ErrValidasi (422).
+//   - sukses: hash baru disimpan; sesi pemanggil TIDAK diakhiri
+//     (token lama tetap berlaku — AuthChecked memuat akun per
+//     request, bukan sandinya). Perubahan dicatat di log server
+//     TANPA nilai sandi apa pun.
+func (s *PlatformAdminService) GantiSandiMaster(actor *util.Claims, sandiSaatIni, sandiBaru string) error {
+	u, err := s.Users.FindByID(actor.UserID)
+	if err != nil {
+		return err
+	}
+	if u == nil || !u.IsMaster {
+		// Pertahanan berlapis di balik RequireMaster di router.
+		return &ErrTidakBerhak{Msg: "Hanya akun Master yang dapat mengubah sandi Master."}
+	}
+	if bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(sandiSaatIni)) != nil {
+		return ErrSandiSalah{Msg: "Kata sandi saat ini salah."}
+	}
+	if len([]rune(sandiBaru)) < 8 {
+		return ErrValidasi{Msg: "Kata sandi baru minimal 8 karakter."}
+	}
+	if sandiBaru == sandiSaatIni {
+		return ErrValidasi{Msg: "Kata sandi baru tidak boleh sama dengan kata sandi saat ini."}
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(sandiBaru), bcrypt.DefaultCost)
+	if err != nil {
+		return err
+	}
+	if err := s.Users.UpdatePasswordHash(u.ID, string(hash)); err != nil {
+		return err
+	}
+	slog.Info("kata sandi akun Master diubah dari panel platform",
+		"user_id", u.ID, "email", u.Email)
+	return nil
 }
 
 // ---------- Bentuk tampilan (view) panel Master ----------

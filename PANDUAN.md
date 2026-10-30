@@ -176,10 +176,10 @@ Aplikasi web responsif dan menu Scan QR memang dirancang untuk HP.
 
 ## 6. Menjalankan uji regresi gabungan (E2E)
 
-Satu skrip menjalankan 614 pemeriksaan atas seluruh alur M1–M5 +
+Satu skrip menjalankan 629 pemeriksaan atas seluruh alur M1–M5 +
 Paket Dinamis + RBAC dinamis + Ronde Review (S21) + Probe API (S22)
 + SaaS multi-tenant & billing (S23–S25) + Google & tiket (S26–S27)
-terhadap database
++ ganti sandi Master (S28) terhadap database
 **uji** (`inventrack_test`) — database utama tidak disentuh, dan DB
 uji dikembalikan ke seed murni sesudahnya:
 
@@ -330,11 +330,13 @@ platform (Anda):
 
 1. **Masuk sebagai Master** di halaman login — Anda diarahkan ke
    panel Master di `/platform` (bukan dashboard perusahaan).
-   Ganti sandi bawaannya segera. Catatan jujur: belum ada menu
-   ganti sandi khusus Master — untuk saat ini sandi Master diganti
-   dengan memperbarui hash bcrypt-nya di kolom `password_hash`
-   tabel `users` (baris `master@inventrack.local`); sandi akun
-   perusahaan diganti Owner lewat menu Organisasi & Unit (§5).
+   Ganti sandi bawaannya segera lewat kartu **Keamanan — Ganti
+   Kata Sandi** di `/platform/pengaturan` (halaman yang sama
+   dengan langkah 2–3 di bawah): isi sandi saat ini, sandi baru
+   (minimal 8 karakter, tidak boleh sama dengan sandi saat ini),
+   dan konfirmasinya. Sesi Anda tetap aktif sesudahnya — tidak
+   perlu masuk ulang. Sandi akun perusahaan diganti Owner lewat
+   menu Organisasi & Unit (§5).
 2. **Isi kunci Midtrans** di `/platform/pengaturan`: Server Key +
    Client Key, lalu pilih mode **Sandbox** (uji) atau **Production**
    (live). Tanpa kunci ini tombol bayar Owner nonaktif dengan

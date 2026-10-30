@@ -43,6 +43,26 @@ func idParam(c *gin.Context) (int64, bool) {
 	return id, true
 }
 
+// MasterGantiSandi: PUT /api/v1/master/sandi {sandi_saat_ini,
+// sandi_baru} — ganti kata sandi akun Master yang sedang masuk.
+// Sandi saat ini salah → 401; sandi baru melanggar aturan → 422;
+// sukses → 200 {pesan} dan sesi pemanggil tetap hidup.
+func (h *Handler) MasterGantiSandi(c *gin.Context) {
+	var in struct {
+		SandiSaatIni string `json:"sandi_saat_ini"`
+		SandiBaru    string `json:"sandi_baru"`
+	}
+	if err := c.ShouldBindJSON(&in); err != nil {
+		util.Fail(c.Writer, http.StatusBadRequest, "body JSON tidak valid")
+		return
+	}
+	if err := h.Admin.GantiSandiMaster(middleware.User(c), in.SandiSaatIni, in.SandiBaru); err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	util.OK(c.Writer, http.StatusOK, map[string]string{"pesan": "Kata sandi berhasil diubah."})
+}
+
 // MasterListPerusahaan: GET /api/v1/master/perusahaan?q=&status=&halaman=&per_halaman=
 func (h *Handler) MasterListPerusahaan(c *gin.Context) {
 	halaman, perHalaman := paginasi(c)

@@ -204,7 +204,12 @@ func writeServiceError(c *gin.Context, err error) {
 	var kf *service.ErrKonflik
 	var gw *service.ErrGateway
 	var tb *service.ErrTidakBerhak
+	var ss service.ErrSandiSalah
 	switch {
+	case errors.As(err, &ss):
+		// Ganti sandi Master: sandi saat ini keliru → 401 dengan
+		// pesan service (sesi pemanggil tetap sah — bukan token mati).
+		util.Fail(c.Writer, http.StatusUnauthorized, ss.Msg)
 	case errors.As(err, &gw):
 		// Gerbang pembayaran eksternal bermasalah (Fase 2): pesan
 		// ramah yang sudah disusun service, tanpa rincian mentah.

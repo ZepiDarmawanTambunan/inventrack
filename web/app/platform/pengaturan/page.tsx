@@ -5,7 +5,9 @@
 // ter-masking; kolom dikosongkan = tidak berubah; opsi "hapus"
 // menghapus nilai tersimpan. URL callback Google ditampilkan
 // hanya-baca siap salin untuk didaftarkan di Google Cloud Console
-// (dipakai Login dengan Google pada Fase 4).
+// (dipakai Login dengan Google pada Fase 4). Di bawahnya, kartu
+// Keamanan (lanjutan SaaS) mengubah kata sandi Master lewat
+// PUT /master/sandi.
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
@@ -34,6 +36,13 @@ export default function PlatformPengaturanPage() {
   const [pesan, setPesan] = useState<string | null>(null);
   const [sibuk, setSibuk] = useState(false);
   const [asal, setAsal] = useState("");
+  // Keamanan — ganti kata sandi Master (PUT /master/sandi).
+  const [sandiLama, setSandiLama] = useState("");
+  const [sandiBaru, setSandiBaru] = useState("");
+  const [sandiKonfirmasi, setSandiKonfirmasi] = useState("");
+  const [gagalSandi, setGagalSandi] = useState<string | null>(null);
+  const [pesanSandi, setPesanSandi] = useState<string | null>(null);
+  const [sibukSandi, setSibukSandi] = useState(false);
 
   useEffect(() => {
     if (typeof window !== "undefined") setAsal(window.location.origin);
@@ -85,6 +94,46 @@ export default function PlatformPengaturanPage() {
       setGagal(e instanceof Error ? e.message : "Gagal menyimpan pengaturan");
     } finally {
       setSibuk(false);
+    }
+  }
+
+  async function ubahSandi() {
+    if (!token) return;
+    setGagalSandi(null);
+    setPesanSandi(null);
+    // Validasi sisi klien (server menegakkan aturan yang sama).
+    if (!sandiLama || !sandiBaru || !sandiKonfirmasi) {
+      setGagalSandi("Semua kolom kata sandi wajib diisi.");
+      return;
+    }
+    if (sandiBaru.length < 8) {
+      setGagalSandi("Kata sandi baru minimal 8 karakter.");
+      return;
+    }
+    if (sandiBaru !== sandiKonfirmasi) {
+      setGagalSandi("Konfirmasi kata sandi baru tidak sama.");
+      return;
+    }
+    if (sandiBaru === sandiLama) {
+      setGagalSandi("Kata sandi baru tidak boleh sama dengan kata sandi saat ini.");
+      return;
+    }
+    setSibukSandi(true);
+    try {
+      const v = await apiMaster.gantiSandi(token, {
+        sandi_saat_ini: sandiLama,
+        sandi_baru: sandiBaru,
+      });
+      setPesanSandi(v.pesan || "Kata sandi berhasil diubah.");
+      setSandiLama("");
+      setSandiBaru("");
+      setSandiKonfirmasi("");
+    } catch (e) {
+      setGagalSandi(
+        e instanceof Error ? e.message : "Gagal mengubah kata sandi"
+      );
+    } finally {
+      setSibukSandi(false);
     }
   }
 
@@ -250,6 +299,53 @@ export default function PlatformPengaturanPage() {
       <button className="btn" onClick={simpan} disabled={sibuk || !cfg}>
         {sibuk ? "Menyimpan…" : "Simpan Pengaturan"}
       </button>
+
+      <div className="card" style={{ marginTop: 16 }}>
+        <h2 style={{ fontSize: 16, marginTop: 0 }}>Keamanan — Ganti Kata Sandi</h2>
+        <p className="hint" style={{ marginTop: 0 }}>
+          Mengubah kata sandi akun Master yang sedang masuk. Sandi
+          saat ini diverifikasi server; setelah berhasil, sesi Anda
+          tetap aktif — tidak perlu masuk ulang.
+        </p>
+        {gagalSandi && <div className="error">{gagalSandi}</div>}
+        {pesanSandi && <div className="ok-note">{pesanSandi}</div>}
+        <div className="field">
+          <label htmlFor="sl">Sandi Saat Ini</label>
+          <input
+            id="sl"
+            type="password"
+            autoComplete="current-password"
+            value={sandiLama}
+            onChange={(e) => setSandiLama(e.target.value)}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="sb">Sandi Baru</label>
+          <input
+            id="sb"
+            type="password"
+            autoComplete="new-password"
+            value={sandiBaru}
+            onChange={(e) => setSandiBaru(e.target.value)}
+          />
+          <p className="hint" style={{ margin: "6px 0 0" }}>
+            Minimal 8 karakter dan tidak boleh sama dengan sandi saat ini.
+          </p>
+        </div>
+        <div className="field">
+          <label htmlFor="sk2">Konfirmasi Sandi Baru</label>
+          <input
+            id="sk2"
+            type="password"
+            autoComplete="new-password"
+            value={sandiKonfirmasi}
+            onChange={(e) => setSandiKonfirmasi(e.target.value)}
+          />
+        </div>
+        <button className="btn" onClick={ubahSandi} disabled={sibukSandi}>
+          {sibukSandi ? "Mengubah…" : "Ubah Kata Sandi"}
+        </button>
+      </div>
     </div>
   );
 }

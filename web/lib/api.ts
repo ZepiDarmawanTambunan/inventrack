@@ -612,6 +612,30 @@ export const apiMaster = {
       body: JSON.stringify(b),
     }),
 
+  // Ganti sandi Master (PUT /master/sandi). Fetch khusus, BUKAN
+  // request(): 401 dari endpoint ini berarti "kata sandi saat ini
+  // salah" — sesi pemanggil tetap sah, jadi penangan sesi-berakhir
+  // umum TIDAK boleh dipanggil (kalau dipanggil, Master justru
+  // terlempar ke /login saat salah mengetik sandi lamanya).
+  gantiSandi: async (
+    token: string,
+    b: { sandi_saat_ini: string; sandi_baru: string }
+  ): Promise<{ pesan: string }> => {
+    const res = await fetch(`${API_URL}/api/v1/master/sandi`, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(b),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(body.error || `Gagal mengubah kata sandi (${res.status})`);
+    }
+    return body.data as { pesan: string };
+  },
+
   daftarPerusahaan: (token: string, p: { q?: string; status?: string; halaman?: number }) => {
     const u = new URLSearchParams();
     if (p.q) u.set("q", p.q);

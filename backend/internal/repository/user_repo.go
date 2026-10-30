@@ -114,6 +114,14 @@ func (r *UserRepo) SetGoogleSub(userID int64, sub string) error {
 		Update("google_sub", sub).Error
 }
 
+// UpdatePasswordHash mengganti hash kata sandi pengguna. Dipakai
+// ganti sandi Master dari panel platform (lanjutan SaaS): verifikasi
+// sandi saat ini & aturan sandi baru ditegakkan service pemanggil.
+func (r *UserRepo) UpdatePasswordHash(userID int64, hash string) error {
+	return r.DB.Table("users").Where("id = ?", userID).
+		Update("password_hash", hash).Error
+}
+
 // ListUnits mengembalikan unit kerja milik satu tenant
 // (untuk filter & form).
 func (r *UserRepo) ListUnits(companyID int64) ([]models.Unit, error) {

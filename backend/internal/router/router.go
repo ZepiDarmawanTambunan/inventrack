@@ -95,6 +95,10 @@ func New(cfg config.Config, h *handler.Handler) *gin.Engine {
 		// & Google — GET selalu ter-masking, PUT parsial.
 		masterGrp.GET("/pengaturan", h.MasterGetPengaturan)
 		masterGrp.PUT("/pengaturan", h.MasterPutPengaturan)
+		// Ganti kata sandi Master (lanjutan SaaS — menutup celah
+		// §22.11): verifikasi sandi saat ini di service; sesi tetap
+		// hidup sesudahnya.
+		masterGrp.PUT("/sandi", h.MasterGantiSandi)
 		// Panel Master penuh (Fase 3): monitoring & pengelolaan
 		// perusahaan, akun lintas perusahaan, katalog paket, dan
 		// pembayaran platform.

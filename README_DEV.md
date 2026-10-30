@@ -175,7 +175,7 @@ go run ./cmd/migrate version  # versi skema saat ini (terakhir: 10)
 # Regresi gabungan penuh M1–M5 + Paket Dinamis + RBAC Dinamis
 # + SaaS multi-tenant/billing/Google/tiket
 # (database uji inventrack_test, dikembalikan ke seed murni
-# sesudahnya — 614 pemeriksaan):
+# sesudahnya — 629 pemeriksaan):
 bash scripts/e2e.sh
 ```
 
