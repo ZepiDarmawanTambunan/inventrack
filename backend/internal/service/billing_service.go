@@ -456,12 +456,26 @@ func (s *BillingService) ProsesNotifikasi(mentah []byte) error {
 	// DB: keduanya berhasil atau keduanya batal.
 	return s.Repo.DB.Transaction(func(tx *gorm.DB) error {
 		txRepo := &repository.SaasRepo{DB: tx}
-		segar, err := txRepo.FindPaymentByOrderID(n.OrderID)
+		// Baris pembayaran dibaca TERKUNCI (bacaan terkini, bukan
+		// snapshot): webhook yang sama yang tiba bersamaan antre
+		// di kunci ini, dan yang berikutnya membaca status "lunas"
+		// yang sudah ter-commit — pemeriksaan di bawah ini dulu
+		// membaca snapshot REPEATABLE READ sehingga 8 webhook
+		// paralel untuk satu order menerbitkan 8 langganan
+		// (temuan ronde review 2026-10-30).
+		segar, err := txRepo.FindPaymentByOrderIDTerkunci(n.OrderID)
 		if err != nil {
 			return err
 		}
 		if segar == nil || segar.Status == "lunas" {
 			return nil // balapan webhook ganda — yang pertama menang
+		}
+		// Kunci perusahaan menserialisasi penerbitan langganan
+		// dengan settlement order LAIN perusahaan yang sama dan
+		// dengan perpanjangan manual Master, agar hitung-tumpuk
+		// di bawah membaca periode terakhir yang sudah final.
+		if err := txRepo.KunciPerusahaan(segar.CompanyID); err != nil {
+			return err
 		}
 		segar.Status = "lunas"
 		segar.PaidAt = now.Format("2006-01-02 15:04:05")

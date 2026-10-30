@@ -2724,3 +2724,147 @@ aplikasi, atas persetujuan Zepi sesudah laporan Fase 5.
   gabungan sesudah penambahan ini: **629/629 lulus** (614 warisan
   SaaS + S28). PANDUAN §12.1 diperbarui mengikuti (petunjuk kartu
   Keamanan menggantikan catatan celah).
+
+## 23. Ronde Review SaaS — Screening Error, Handling Error & Perburuan Bug di Kode Baru (2026-10-30)
+
+Ronde ini adalah pengulangan pola §19/§21 (uji API menyeluruh →
+perbaiki bug terkonfirmasi → regresi akhir) khusus untuk kode yang
+lahir sesudah ronde itu: transformasi SaaS Fase 1–5 (multi-tenant,
+billing Midtrans + gerbang 402, panel Master, login Google, tiket)
+dan halaman ganti sandi Master (§22.12, `cae7c26`).
+
+### 23.1 Metode
+
+- **Regresi warisan dulu**: `scripts/e2e.sh` dari bersih pada kode
+  `cae7c26` → **629/629 lulus**, persis klaim pesan commit-nya.
+- **Probe tambahan** (dua skrip lepas, ±65 pemeriksaan di luar e2e)
+  untuk celah yang belum dicakup S23–S28: validasi register,
+  register/buat-pengguna/webhook/perpanjangan PARALEL, gerbang 402
+  di 15+ endpoint, cakupan kunci saat suspend, body 27MB, kasus
+  tepi `PUT /master/sandi`, kebocoran kunci platform di respons &
+  log, isolasi billing/tiket antar-tenant, konsistensi kapital
+  email.
+- **Screening statis** seluruh handler/service/repository/middleware
+  SaaS + halaman web baru (pola 500 membocorkan SQL, catch senyap,
+  kunci rahasia di respons/log, jalur lolos gerbang 402).
+- **Uji browser** Chromium asli VM (puppeteer-core): 25 langkah
+  lintas peran + 9 langkah ulang khusus kartu ganti sandi Master.
+
+### 23.2 Temuan & perbaikan (semua direproduksi dulu, bukan tebakan)
+
+1. **Balapan duplikat email → 500** (register & buat pengguna).
+   Pra-cek `FindByEmail` dilewati dua permintaan bersamaan; yang
+   kalah menabrak indeks unik `users.email` (MySQL 1062) dan error
+   mentahnya menjadi 500. Reproduksi: 6 register paralel → lima
+   500; 6 buat-pengguna paralel → lima 500. Perbaikan: penerjemah
+   `duplikatEmail` di paket service — `SaasService.Register`
+   membalas `ErrKonflik` 409 (sama seperti jalur sekuensial),
+   `MasterService.BuatPengguna` membalas `ErrValidasi` 422, dan
+   provisioning Google (`DaftarkanDariGoogle`) mengambil akun
+   pemenang balapan alih-alih gagal.
+2. **Webhook settlement paralel menerbitkan banyak langganan.**
+   Transaksi settlement membaca ulang pembayaran TANPA kunci;
+   di bawah REPEATABLE READ, 8 webhook paralel untuk SATU order
+   semuanya membaca status "belum lunas" dari snapshot dan
+   masing-masing menerbitkan baris langganan — 8 baris untuk 1
+   pembayaran (komentar pengaman lama di kode terbukti keliru).
+   Perbaikan: pembayaran dibaca dengan `FindPaymentByOrderIDTerkunci`
+   (SELECT … FOR UPDATE — bacaan terkini + kunci baris), sehingga
+   webhook berikutnya membaca status "lunas" yang sudah ter-commit
+   dan berhenti sebagai idempoten.
+3. **Penumpukan langganan hilang saat paralel.** Dua order berbeda
+   yang settle bersamaan, dan perpanjangan manual Master yang
+   paralel, sama-sama membaca titik tumpuk yang sama lalu saling
+   menimpa: dua settlement → hanya +1 bulan (seharusnya +2);
+   enam perpanjangan manual → hanya +1 bulan (seharusnya +6).
+   Perbaikan: `SaasRepo.KunciPerusahaan` (FOR UPDATE atas baris
+   perusahaan) diambil di awal kedua jalur penerbitan, dan
+   `PerpanjangManual` kini membaca-tumpuk-menerbitkan dalam SATU
+   transaksi berkunci (sebelumnya tanpa transaksi sama sekali).
+4. **Kata sandi hanya spasi diterima.** Semua jalur hanya memeriksa
+   panjang (≥ 8), jadi `"        "` (8 spasi) sah sebagai sandi
+   Master/Owner/akun baru. Perbaikan: penolakan 422 untuk sandi
+   yang kosong sesudah `TrimSpace` di empat titik — register,
+   buat pengguna, ubah pengguna, ganti sandi Master. Sandi yang
+   MENGANDUNG spasi di antara karakter lain tetap sah.
+5. **Reset regresi rapuh terhadap skema "dirty"** (perkakas uji,
+   bukan aplikasi): migrasi yang terputus menandai
+   `schema_migrations` dirty dan alat migrate menolak semua
+   perintah tanpa `force`; siklus down/up `e2e.sh` tidak pernah
+   pulih sendiri (satu run ronde ini gagal total karenanya —
+   migrasi 000007 memang berat: puluhan ALTER di VM ini).
+   Perbaikan: `reset_db` di `scripts/e2e.sh` kini mendeteksi
+   `dirty: true` sesudah siklus biasa dan memulihkan dengan
+   mengosongkan database uji lalu migrasi naik dari nol
+   (`pulihkan_skema_kotor`). Jalur pemulihan ini terpakai &
+   terbukti dua kali pada run final ronde ini.
+
+### 23.3 Diperiksa dan dinyatakan BUKAN bug
+
+- **Formulir pengaturan platform tidak bisa merusak kunci**:
+  halaman `/platform/pengaturan` hanya mengirim rahasia yang
+  diisi, penghapusan lewat bendera `hapus_*` eksplisit, dan
+  semantik parsial server (kosong = pertahankan) terdokumentasi
+  di `PlatformSettingsService.Simpan`. `simpanPengaturan` memakai
+  `request()` biasa seperti panggilan Master lain — 401 di sana
+  memang berarti sesi berakhir; pengecualian fetch khusus hanya
+  untuk `gantiSandi`, yang 401-nya berarti "sandi saat ini salah".
+- **Fragment token Google** dibaca halaman
+  `/auth/google/selesai` dan SEGERA dibersihkan dari riwayat
+  (`history.replaceState`) sebelum ditukar menjadi sesi;
+  `KlaimUntuk` menyertakan `IsMaster`, jadi token Google akun
+  Master tetap lulus `RequireMaster` dan diarahkan ke `/platform`.
+- **Gerbang 402 menyeluruh**: kedaluwarsa menutup seluruh modul
+  (barang, penerimaan, peminjaman, mutasi, opname, laporan,
+  pengguna, peran, pengaturan, data master, dokumen, notifikasi)
+  dan hanya menyisakan allowlist (`/auth/me`, `/billing/*`,
+  `/tiket`); suspend menyempit ke `/auth/me` + `/tiket` sesuai
+  rancangan §22. Body 27MB → 413 di endpoint baru; kategori tiket
+  peka kapital dengan pesan 422 yang menyebut pilihan sahnya;
+  email peka-tidak terhadap kapital (duplikat beda kapital → 409);
+  kunci platform tidak muncul di respons `/master/pengaturan`,
+  `/master/pembayaran`, maupun log server.
+- Konsistensi lama yang dipertahankan: field JSON asing & parameter
+  query tak dikenal diabaikan di endpoint lama maupun baru (butir
+  §18.3 yang memang belum diputuskan Zepi).
+
+### 23.4 Verifikasi akhir
+
+- **Probe pasca-perbaikan**: balapan register → 201×1 + 409×5,
+  0× 500; buat pengguna → 201×1 + 422×5; webhook 8× paralel →
+  tepat 1 baris langganan & +1 bulan; dua settle paralel → +62
+  hari (2 bulan penuh); perpanjangan manual 6× paralel → +6
+  bulan; sandi spasi → 422 di semua jalur.
+- **Seksi regresi baru S29** (19 pemeriksaan di `scripts/e2e.sh`)
+  mengunci kelima temuan di atas dengan asersi hasil akhir yang
+  deterministik (tepat-satu & penumpukan penuh), bukan sekadar
+  ketiadaan 500.
+- **Regresi gabungan final dari bersih: 648/648 lulus, 0 gagal**
+  (629 warisan + 19 S29). `go vet` & uji unit bersih.
+- **Browser: 34 langkah lulus** (25 umum + 9 ulang presisi) —
+  login 7 akun (Master, Owner, 5 peran), enam halaman platform,
+  halaman langganan & tiket, pendaftaran perusahaan via UI,
+  muat-ulang/deep-link tanpa membuang sesi, dan kartu ganti sandi
+  Master end-to-end (salah → pesan di kartu & sesi hidup; spasi →
+  tertolak; pendek → validasi; benar → login API sandi lama 401 /
+  baru 200; dikembalikan ke bawaan lewat UI). **0 page error**;
+  error konsol yang tercatat hanyalah penolakan HTTP yang memang
+  disengaja oleh langkah uji (401 login salah, 401/422 kartu
+  sandi, 403 token Master menyentuh endpoint tenant).
+- Keadaan akhir: DB utama kembali ke seed SaaS bersih (1
+  perusahaan, 7 pengguna, 16 barang, 3 paket, `platform_settings`
+  kosong); tumpukan lokal berjalan (API :8080 biner hasil
+  perbaikan, web :3000).
+
+### 23.5 Batas jujur
+
+- OAuth Google & Snap Midtrans ASLI tetap tidak diuji end-to-end
+  (tidak ada kredensial asli Zepi): yang diuji adalah alur HTTP,
+  keadaan belum-terkonfigurasi, signature salah/benar atas kunci
+  dummy, dan perilaku terkendali saat Snap gagal (502 ramah).
+- Balapan diuji pada MySQL lokal VM ini; asersi S29 bersifat
+  hasil-akhir sehingga tetap sah di mesin lain, tetapi laju
+  reproduksi pra-perbaikan bisa berbeda di perangkat keras lain.
+- Satu catatan screening ("ValidasiPanjangAngka") tidak ditemukan
+  padanannya di kode dan tidak terproduksi pada probe — tidak
+  ditindaklanjuti tanpa bukti.

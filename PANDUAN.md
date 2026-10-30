@@ -333,7 +333,9 @@ platform (Anda):
    Ganti sandi bawaannya segera lewat kartu **Keamanan — Ganti
    Kata Sandi** di `/platform/pengaturan` (halaman yang sama
    dengan langkah 2–3 di bawah): isi sandi saat ini, sandi baru
-   (minimal 8 karakter, tidak boleh sama dengan sandi saat ini),
+   (minimal 8 karakter, tidak boleh sama dengan sandi saat ini,
+   dan tidak boleh hanya berisi spasi — kaidah yang sama berlaku
+   untuk pendaftaran perusahaan & pembuatan akun oleh Owner),
    dan konfirmasinya. Sesi Anda tetap aktif sesudahnya — tidak
    perlu masuk ulang. Sandi akun perusahaan diganti Owner lewat
    menu Organisasi & Unit (§5).

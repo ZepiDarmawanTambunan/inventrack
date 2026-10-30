@@ -32,6 +32,18 @@ type ErrKonflik struct{ Msg string }
 
 func (e *ErrKonflik) Error() string { return e.Msg }
 
+// duplikatEmail melaporkan apakah err adalah pelanggaran indeks
+// unik users.email (MySQL 1062 pada kunci itu). Muncul saat dua
+// permintaan bersamaan sama-sama lolos pra-cek "email sudah
+// terdaftar": satu insert menang, yang lain menabrak indeks —
+// dan harus diterjemahkan menjadi konflik yang ramah (409/422
+// sesuai jalur), BUKAN 500 berisi error SQL mentah (temuan ronde
+// review 2026-10-30: register paralel 6× → lima 500).
+func duplikatEmail(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "1062") &&
+		strings.Contains(err.Error(), "users.email")
+}
+
 // SaasService menampung repo platform SaaS.
 type SaasService struct {
 	Repo  *repository.SaasRepo
@@ -160,6 +172,9 @@ func (s *SaasService) Register(in RegisterInput) (*RegisterResult, error) {
 	if len(in.Password) < 8 {
 		return nil, ErrValidasi{"kata sandi minimal 8 karakter"}
 	}
+	if strings.TrimSpace(in.Password) == "" {
+		return nil, ErrValidasi{"kata sandi tidak boleh hanya berisi spasi"}
+	}
 	if existing, err := s.Users.FindByEmail(email); err != nil {
 		return nil, err
 	} else if existing != nil {
@@ -199,6 +214,11 @@ func (s *SaasService) Register(in RegisterInput) (*RegisterResult, error) {
 		})
 	})
 	if err != nil {
+		if duplikatEmail(err) {
+			// Pra-cek di atas terlewati balapan: permintaan lain
+			// mendaftarkan email yang sama lebih dulu.
+			return nil, &ErrKonflik{Msg: "email sudah terdaftar: " + email + " — gunakan email lain atau masuk dengan akun yang ada"}
+		}
 		return nil, err
 	}
 
@@ -285,6 +305,15 @@ func (s *SaasService) DaftarkanDariGoogle(email, namaPerusahaan, namaPemilik, go
 		})
 	})
 	if err != nil {
+		if duplikatEmail(err) {
+			// Balapan provisioning: dua login Google pertama yang
+			// bersamaan untuk email yang sama — yang kalah cukup
+			// mengambil akun yang dibuat pemenang (insert pemenang
+			// sudah ter-commit saat kunci unik menolak yang kalah).
+			if u, ferr := s.Users.FindByEmail(email); ferr == nil && u != nil {
+				return u, nil
+			}
+		}
 		return nil, err
 	}
 	u, err := s.Users.FindByID(userID)

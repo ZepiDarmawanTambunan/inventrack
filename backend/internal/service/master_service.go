@@ -724,6 +724,9 @@ func (s *MasterService) BuatPengguna(actor *util.Claims, in CreateUserInput) (*m
 	if len(in.Password) < 8 {
 		return nil, ErrValidasi{"kata sandi minimal 8 karakter"}
 	}
+	if strings.TrimSpace(in.Password) == "" {
+		return nil, ErrValidasi{"kata sandi tidak boleh hanya berisi spasi"}
+	}
 	if err := s.unitSah(actor.CompanyID, in.UnitID); err != nil {
 		return nil, err
 	}
@@ -749,6 +752,12 @@ func (s *MasterService) BuatPengguna(actor *util.Claims, in CreateUserInput) (*m
 	}
 	id, err := s.Users.InsertUser(u)
 	if err != nil {
+		if duplikatEmail(err) {
+			// Pra-cek email terlewati balapan buat-pengguna paralel:
+			// terjemahkan tabrakan indeks unik menjadi 422 yang
+			// sama dengan jalur sekuensial, bukan 500.
+			return nil, ErrValidasi{"email sudah terdaftar: " + in.Email}
+		}
 		return nil, err
 	}
 	s.log(actor, "USER_CREATE", "users", in.Email,
@@ -824,6 +833,9 @@ func (s *MasterService) UbahPengguna(actor *util.Claims, id int64, in UpdateUser
 	if in.Password != "" {
 		if len(in.Password) < 8 {
 			return nil, ErrValidasi{"kata sandi minimal 8 karakter"}
+		}
+		if strings.TrimSpace(in.Password) == "" {
+			return nil, ErrValidasi{"kata sandi tidak boleh hanya berisi spasi"}
 		}
 		hash, err := bcrypt.GenerateFromPassword([]byte(in.Password), bcrypt.DefaultCost)
 		if err != nil {

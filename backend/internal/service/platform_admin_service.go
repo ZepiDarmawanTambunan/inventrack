@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
+	"gorm.io/gorm"
 
 	"inventrack/backend/internal/models"
 	"inventrack/backend/internal/repository"
@@ -63,6 +64,9 @@ func (s *PlatformAdminService) GantiSandiMaster(actor *util.Claims, sandiSaatIni
 	}
 	if len([]rune(sandiBaru)) < 8 {
 		return ErrValidasi{Msg: "Kata sandi baru minimal 8 karakter."}
+	}
+	if strings.TrimSpace(sandiBaru) == "" {
+		return ErrValidasi{Msg: "Kata sandi baru tidak boleh hanya berisi spasi."}
 	}
 	if sandiBaru == sandiSaatIni {
 		return ErrValidasi{Msg: "Kata sandi baru tidak boleh sama dengan kata sandi saat ini."}
@@ -447,20 +451,6 @@ func (s *PlatformAdminService) PerpanjangManual(actor *util.Claims, id int64, in
 	if (in.Bulan == nil) == (in.Tanggal == nil) {
 		return nil, ErrValidasi{"isi tepat satu: jumlah bulan ATAU tanggal berakhir"}
 	}
-	now := time.Now()
-	ref, err := s.Repo.SubscriptionTerakhir(id)
-	if err != nil {
-		return nil, err
-	}
-	// Titik tumpuk: berakhir langganan berjalan bila masih di masa
-	// depan; selain itu sekarang.
-	mulai := now
-	if ref != nil {
-		if akhirRef, err := time.ParseInLocation("2006-01-02 15:04:05", ref.Berakhir, time.Local); err == nil && akhirRef.After(now) {
-			mulai = akhirRef
-		}
-	}
-	var berakhir time.Time
 	if in.Bulan != nil {
 		if *in.Bulan <= 0 {
 			return nil, ErrValidasi{"jumlah bulan harus lebih dari 0"}
@@ -468,27 +458,61 @@ func (s *PlatformAdminService) PerpanjangManual(actor *util.Claims, id int64, in
 		if *in.Bulan > 120 {
 			return nil, ErrValidasi{"jumlah bulan maksimal 120 (10 tahun) per perpanjangan"}
 		}
-		berakhir = mulai.AddDate(0, *in.Bulan, 0)
-	} else {
+	}
+	var tglBerakhir time.Time
+	if in.Tanggal != nil {
 		tgl, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(*in.Tanggal), time.Local)
 		if err != nil {
 			return nil, ErrValidasi{"format tanggal harus YYYY-MM-DD"}
 		}
 		// Tanggal yang dipilih berlaku sampai AKHIR harinya.
-		berakhir = tgl.Add(23*time.Hour + 59*time.Minute + 59*time.Second)
-		if berakhir.Before(now) {
+		tglBerakhir = tgl.Add(23*time.Hour + 59*time.Minute + 59*time.Second)
+		if tglBerakhir.Before(time.Now()) {
 			return nil, ErrValidasi{"tanggal berakhir tidak boleh di masa lalu"}
 		}
 	}
+	now := time.Now()
 	fmtT := "2006-01-02 15:04:05"
-	sub := &models.Subscription{
-		CompanyID: id, Jenis: "manual", Status: "aktif",
-		Mulai: mulai.Format(fmtT), Berakhir: berakhir.Format(fmtT),
-	}
-	if err := s.Repo.TandaiLanggananSelesai(id); err != nil {
-		return nil, err
-	}
-	if err := s.Repo.InsertSubscription(sub); err != nil {
+	var sub *models.Subscription
+	// Baca-tumpuk-terbit dalam SATU transaksi dengan baris
+	// perusahaan TERKUNCI: tanpa ini, perpanjangan manual yang
+	// berjalan bersamaan (atau bersamaan dengan settlement
+	// webhook) membaca titik tumpuk yang sama dan salah satu
+	// perpanjangan hilang tertimpa (temuan ronde review
+	// 2026-10-30: 6 perpanjangan paralel hanya menumpuk 1 bulan).
+	err = s.Repo.DB.Transaction(func(tx *gorm.DB) error {
+		txRepo := &repository.SaasRepo{DB: tx}
+		if err := txRepo.KunciPerusahaan(id); err != nil {
+			return err
+		}
+		ref, err := txRepo.SubscriptionTerakhir(id)
+		if err != nil {
+			return err
+		}
+		// Titik tumpuk: berakhir langganan berjalan bila masih di
+		// masa depan; selain itu sekarang.
+		mulai := now
+		if ref != nil {
+			if akhirRef, err := time.ParseInLocation(fmtT, ref.Berakhir, time.Local); err == nil && akhirRef.After(now) {
+				mulai = akhirRef
+			}
+		}
+		var berakhir time.Time
+		if in.Bulan != nil {
+			berakhir = mulai.AddDate(0, *in.Bulan, 0)
+		} else {
+			berakhir = tglBerakhir
+		}
+		sub = &models.Subscription{
+			CompanyID: id, Jenis: "manual", Status: "aktif",
+			Mulai: mulai.Format(fmtT), Berakhir: berakhir.Format(fmtT),
+		}
+		if err := txRepo.TandaiLanggananSelesai(id); err != nil {
+			return err
+		}
+		return txRepo.InsertSubscription(sub)
+	})
+	if err != nil {
 		return nil, err
 	}
 	desc := fmt.Sprintf("Master memperpanjang langganan %s secara manual — periode baru %s s.d. %s",

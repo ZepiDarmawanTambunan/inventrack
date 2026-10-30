@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"inventrack/backend/internal/models"
 )
@@ -374,6 +375,37 @@ func (r *SaasRepo) FindPaymentByOrderID(orderID string) (*models.Payment, error)
 		return nil, nil
 	}
 	return &p, err
+}
+
+// FindPaymentByOrderIDTerkunci seperti FindPaymentByOrderID, tetapi
+// SELECT ... FOR UPDATE: bacaan TERKINI (bukan snapshot transaksi)
+// sekaligus mengunci baris pembayaran sampai transaksi selesai.
+// Dipakai transaksi settlement webhook — tanpa kunci ini, webhook
+// yang sama yang tiba bersamaan semuanya membaca status lama
+// ("belum lunas") dari snapshot REPEATABLE READ dan masing-masing
+// menerbitkan langganan (temuan ronde review 2026-10-30: 8 webhook
+// paralel → 8 baris langganan untuk 1 pembayaran).
+func (r *SaasRepo) FindPaymentByOrderIDTerkunci(orderID string) (*models.Payment, error) {
+	var p models.Payment
+	err := r.DB.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("order_id = ?", orderID).First(&p).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	return &p, err
+}
+
+// KunciPerusahaan mengunci baris perusahaan (SELECT ... FOR UPDATE)
+// di dalam transaksi yang sedang berjalan. Semua penerbitan
+// langganan untuk satu perusahaan (settlement webhook &
+// perpanjangan manual Master) mengambil kunci ini lebih dulu,
+// sehingga hitung-tumpuk "baca berakhir terakhir → terbitkan
+// periode baru" terserialisasi per perusahaan dan tidak ada
+// perpanjangan yang hilang tertimpa balapan (temuan ronde review
+// 2026-10-30: dua settlement paralel hanya menumpuk satu bulan).
+func (r *SaasRepo) KunciPerusahaan(companyID int64) error {
+	var c models.Company
+	return r.DB.Clauses(clause.Locking{Strength: "UPDATE"}).First(&c, companyID).Error
 }
 
 // ListPaymentsByCompany mengembalikan riwayat pembayaran satu

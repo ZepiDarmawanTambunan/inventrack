@@ -91,6 +91,25 @@ echo "Membangun biner backend…"
 
 export DB_DRIVER=mysql DB_DSN="$TEST_DSN"
 schema_version() { "$TMP/migrate" version 2>/dev/null | grep -o 'versi skema: [0-9]*' | grep -o '[0-9]*$'; }
+# Pemulihan skema "dirty" (ronde review 2026-10-30): sebuah migrasi
+# yang terputus di tengah (mis. DDL kehabisan waktu kunci saat mesin
+# sedang terbebani) menandai schema_migrations dirty, dan alat
+# migrate menolak SEMUA perintah sesudahnya — siklus down/up biasa
+# tidak akan pernah pulih sendiri dan seluruh run gagal total.
+# Satu-satunya jalan bersih tanpa 'force': kosongkan seluruh tabel
+# database UJI (kredensial & nama DB sama dengan DSN uji bawaan),
+# lalu migrasi naik dari nol.
+pulihkan_skema_kotor() {
+  local mb="$HOME/mysql/bin/mysql"
+  [ -x "$mb" ] || mb="$(command -v mysql || true)"
+  [ -n "$mb" ] || return 0
+  local tbls
+  tbls="$("$mb" -h127.0.0.1 -uinventrack -pinventrack inventrack_test -N -e \
+    "SELECT CONCAT('DROP TABLE IF EXISTS \`', table_name, '\`;') FROM information_schema.tables WHERE table_schema = 'inventrack_test'" 2>/dev/null)"
+  [ -z "$tbls" ] && return 0
+  { echo "SET FOREIGN_KEY_CHECKS=0;"; printf '%s\n' "$tbls"; echo "SET FOREIGN_KEY_CHECKS=1;"; } | \
+    "$mb" -h127.0.0.1 -uinventrack -pinventrack inventrack_test >/dev/null 2>&1
+}
 reset_db() {
   local i v
   for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
@@ -99,6 +118,11 @@ reset_db() {
     "$TMP/migrate" down >/dev/null 2>&1
   done
   "$TMP/migrate" up >/dev/null 2>&1
+  if "$TMP/migrate" version 2>/dev/null | grep -q "dirty: true"; then
+    echo "Skema uji dirty — memulihkan dengan mengosongkan database uji…"
+    pulihkan_skema_kotor
+    "$TMP/migrate" up >/dev/null 2>&1
+  fi
   "$TMP/seed" >/dev/null 2>&1
 }
 
@@ -1912,6 +1936,121 @@ req PUT /master/sandi "$MASTER_T_BARU" '{"sandi_saat_ini":"sandiBaruMaster1","sa
 check_eq "S28 kembalikan sandi Master ke bawaan → 200" "200" "$CODE"
 MASTER_T="$(login master@inventrack.local)"
 [ -n "$MASTER_T" ] && ok "S28 login Master dengan sandi bawaan pulih" || fail "S28 login Master dengan sandi bawaan pulih"
+
+# =============================================================================
+section "S29 — Ronde Review SaaS (2026-10-30): balapan duplikat, webhook paralel & sandi spasi"
+# Mengunci temuan ronde review 30 Okt 2026:
+#  (1) register & buat-pengguna paralel dengan email yang sama dulu
+#      membalas 500 (tabrakan indeks unik users.email tidak
+#      diterjemahkan) — kini tepat satu 201, sisanya 409/422.
+#  (2) webhook settlement paralel untuk SATU order dulu menerbitkan
+#      banyak baris langganan (bacaan snapshot di dalam transaksi) —
+#      kini pembayaran dibaca terkunci: tepat 1 baris terbit.
+#  (3) settlement dua order berbeda + perpanjangan manual Master
+#      yang paralel dulu kehilangan tumpukan (baca-tulis tanpa
+#      kunci) — kini terserialisasi per perusahaan.
+#  (4) kata sandi yang hanya berisi spasi dulu diterima di semua
+#      jalur — kini 422.
+sql29() { "$MYSQL_BIN" -h127.0.0.1 -uinventrack -pinventrack inventrack_test -N -e "$1" 2>/dev/null; }
+MASTER_T="$(login master@inventrack.local)"
+
+# --- (1a) register paralel, email yang sama 6x ---
+PIDS=""
+for i in 1 2 3 4 5 6; do
+  ( curl -s -o "$TMP/s29-reg-$i.json" -w '%{http_code}' -X POST "$API/auth/register" -H 'Content-Type: application/json' \
+      -d '{"nama_perusahaan":"PT Uji S29 Balap","nama":"Owner S29","email":"balaps29@uji.local","kata_sandi":"sandi-kuat-123"}' \
+      > "$TMP/s29-reg-$i.code" ) &
+  PIDS="$PIDS $!"
+done
+wait $PIDS
+check_eq "S29 register paralel: tepat satu 201" "1" "$(grep -l '^201$' "$TMP"/s29-reg-*.code | wc -l)"
+check_eq "S29 register paralel: lima 409" "5" "$(grep -l '^409$' "$TMP"/s29-reg-*.code | wc -l)"
+check_eq "S29 register paralel: tanpa 500" "0" "$(grep -l '^500$' "$TMP"/s29-reg-*.code | wc -l)"
+WINJSON=""
+for i in 1 2 3 4 5 6; do [ "$(cat "$TMP/s29-reg-$i.code")" = "201" ] && WINJSON="$TMP/s29-reg-$i.json"; done
+OB29="$(jq -r '.data.token // empty' "$WINJSON" 2>/dev/null)"
+[ -n "$OB29" ] && ok "S29 token Owner perusahaan balap diterbitkan" || fail "S29 token Owner perusahaan balap diterbitkan"
+CID29="$(sql29 "SELECT id FROM companies WHERE nama='PT Uji S29 Balap'")"
+
+# --- (1b) buat pengguna paralel oleh Owner, email yang sama 6x ---
+PIDS=""
+for i in 1 2 3 4 5 6; do
+  ( curl -s -o /dev/null -w '%{http_code}' -X POST "$API/users" -H "Authorization: Bearer $OB29" -H 'Content-Type: application/json' \
+      -d '{"nama":"Balap S29","email":"balapusers29@uji.local","kata_sandi":"sandi-kuat-123","peran":"Pegawai"}' \
+      > "$TMP/s29-usr-$i.code" ) &
+  PIDS="$PIDS $!"
+done
+wait $PIDS
+check_eq "S29 buat pengguna paralel: tepat satu 201" "1" "$(grep -l '^201$' "$TMP"/s29-usr-*.code | wc -l)"
+check_eq "S29 buat pengguna paralel: lima 422" "5" "$(grep -l '^422$' "$TMP"/s29-usr-*.code | wc -l)"
+check_eq "S29 buat pengguna paralel: tanpa 500" "0" "$(grep -l '^500$' "$TMP"/s29-usr-*.code | wc -l)"
+
+# --- (4) kata sandi hanya spasi ditolak di tiga jalur ---
+req POST /auth/register "" '{"nama_perusahaan":"PT Uji S29 Spasi","nama":"Owner Spasi","email":"spasi29@uji.local","kata_sandi":"        "}'
+check_eq "S29 register sandi hanya spasi → 422" "422" "$CODE"
+req POST /users "$OB29" '{"nama":"Spasi","email":"spasiuser29@uji.local","kata_sandi":"        ","peran":"Pegawai"}'
+check_eq "S29 buat pengguna sandi hanya spasi → 422" "422" "$CODE"
+req PUT /master/sandi "$MASTER_T" '{"sandi_saat_ini":"'"$PASS_SEED"'","sandi_baru":"        "}'
+check_eq "S29 ganti sandi Master ke hanya spasi → 422" "422" "$CODE"
+
+# --- (2)+(3) billing: kunci dummy, checkout, webhook paralel ---
+SK29="SB-Mid-server-S29-0123456789abcdef"
+CK29="SB-Mid-client-S29-0123456789abcdef"
+req PUT /master/pengaturan "$MASTER_T" "{\"midtrans_server_key\":\"$SK29\",\"midtrans_client_key\":\"$CK29\",\"midtrans_mode\":\"sandbox\"}"
+check_eq "S29 Master pasang kunci dummy → 200" "200" "$CODE"
+req GET /billing/paket "$OB29"
+PLAN29="$(jqget '.data[0].id')"
+TRIAL29="$(sql29 "SELECT berakhir FROM subscriptions WHERE company_id=$CID29 AND status='aktif' ORDER BY id DESC LIMIT 1")"
+req POST /billing/checkout "$OB29" "{\"plan_id\":$PLAN29}"
+ORDER29="$(sql29 "SELECT order_id FROM payments WHERE company_id=$CID29 ORDER BY id DESC LIMIT 1")"
+JUMLAH29="$(sql29 "SELECT jumlah FROM payments WHERE company_id=$CID29 ORDER BY id DESC LIMIT 1")"
+PIDPAY29="$(sql29 "SELECT id FROM payments WHERE order_id='$ORDER29'")"
+[ -n "$ORDER29" ] && ok "S29 checkout mencatat payment (Snap dummy gagal terkendali)" || fail "S29 checkout mencatat payment"
+wh29() { # order gross -> kode HTTP (stdout)
+  local sig
+  sig="$(python3 -c "import hashlib,sys;print(hashlib.sha512((sys.argv[1]+'200'+sys.argv[2]+sys.argv[3]).encode()).hexdigest())" "$1" "$2" "$SK29")"
+  curl -s -o /dev/null -w '%{http_code}' -X POST "$API/webhooks/midtrans" -H 'Content-Type: application/json' \
+    -d "{\"order_id\":\"$1\",\"status_code\":\"200\",\"gross_amount\":\"$2\",\"signature_key\":\"$sig\",\"payment_type\":\"bank_transfer\",\"transaction_status\":\"settlement\",\"fraud_status\":\"accept\"}"
+}
+PIDS=""
+for i in 1 2 3 4 5 6 7 8; do
+  ( wh29 "$ORDER29" "${JUMLAH29}.00" > "$TMP/s29-wh-$i.code" ) &
+  PIDS="$PIDS $!"
+done
+wait $PIDS
+check_eq "S29 webhook paralel 8x: semua 200" "8" "$(grep -l '^200$' "$TMP"/s29-wh-*.code | wc -l)"
+check_eq "S29 webhook paralel 8x: tepat 1 baris langganan terbit untuk order itu" "1" "$(sql29 "SELECT COUNT(*) FROM subscriptions WHERE payment_id=$PIDPAY29")"
+AKHIR29="$(sql29 "SELECT berakhir FROM subscriptions WHERE company_id=$CID29 AND status='aktif' ORDER BY id DESC LIMIT 1")"
+check_eq "S29 webhook paralel: berakhir maju tepat 1 bulan dari akhir trial" "1" "$(sql29 "SELECT TIMESTAMPDIFF(MONTH, '$TRIAL29', '$AKHIR29')")"
+
+# --- (3a) dua order berbeda, settlement paralel -> menumpuk 2 bulan ---
+req POST /billing/checkout "$OB29" "{\"plan_id\":$PLAN29}"
+ORDER29B="$(sql29 "SELECT order_id FROM payments WHERE company_id=$CID29 ORDER BY id DESC LIMIT 1")"
+JUMLAH29B="$(sql29 "SELECT jumlah FROM payments WHERE company_id=$CID29 ORDER BY id DESC LIMIT 1")"
+req POST /billing/checkout "$OB29" "{\"plan_id\":$PLAN29}"
+ORDER29C="$(sql29 "SELECT order_id FROM payments WHERE company_id=$CID29 ORDER BY id DESC LIMIT 1")"
+JUMLAH29C="$(sql29 "SELECT jumlah FROM payments WHERE company_id=$CID29 ORDER BY id DESC LIMIT 1")"
+PIDS=""
+( wh29 "$ORDER29B" "${JUMLAH29B}.00" > "$TMP/s29-whB.code" ) & PIDS="$PIDS $!"
+( wh29 "$ORDER29C" "${JUMLAH29C}.00" > "$TMP/s29-whC.code" ) & PIDS="$PIDS $!"
+wait $PIDS
+AKHIR29B="$(sql29 "SELECT berakhir FROM subscriptions WHERE company_id=$CID29 AND status='aktif' ORDER BY id DESC LIMIT 1")"
+check_eq "S29 dua settle paralel: menumpuk tepat 2 bulan" "2" "$(sql29 "SELECT TIMESTAMPDIFF(MONTH, '$AKHIR29', '$AKHIR29B')")"
+
+# --- (3b) perpanjangan manual Master paralel 4x -> menumpuk 4 bulan ---
+PIDS=""
+for i in 1 2 3 4; do
+  ( curl -s -o /dev/null -w '%{http_code}' -X POST "$API/master/perusahaan/$CID29/perpanjang" -H "Authorization: Bearer $MASTER_T" -H 'Content-Type: application/json' \
+      -d '{"bulan":1}' > "$TMP/s29-pp-$i.code" ) &
+  PIDS="$PIDS $!"
+done
+wait $PIDS
+check_eq "S29 perpanjang paralel: semua 200" "4" "$(grep -l '^200$' "$TMP"/s29-pp-*.code | wc -l)"
+AKHIR29C="$(sql29 "SELECT berakhir FROM subscriptions WHERE company_id=$CID29 AND status='aktif' ORDER BY id DESC LIMIT 1")"
+check_eq "S29 perpanjang paralel 4x: menumpuk tepat 4 bulan" "4" "$(sql29 "SELECT TIMESTAMPDIFF(MONTH, '$AKHIR29B', '$AKHIR29C')")"
+
+req PUT /master/pengaturan "$MASTER_T" '{"midtrans_server_key":"","midtrans_client_key":"","midtrans_mode":"sandbox"}'
+check_eq "S29 kunci dummy dibersihkan → 200" "200" "$CODE"
 
 # =============================================================================
 echo
