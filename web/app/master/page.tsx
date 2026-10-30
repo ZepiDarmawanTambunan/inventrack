@@ -11,7 +11,7 @@ import { useHak } from "@/lib/hak";
 import { apiM4, type MasterData } from "@/lib/api";
 import { useAuthStore } from "@/store/auth";
 
-type FieldDef = { key: string; label: string; type?: "text" | "number" | "select"; options?: { value: string; label: string }[] };
+type FieldDef = { key: string; label: string; type?: "text" | "number" | "select"; options?: { value: string; label: string }[]; numeric?: boolean };
 type Row = Record<string, string | number | undefined>;
 
 
@@ -40,7 +40,18 @@ function MasterSection({
     const payload: Record<string, unknown> = {};
     for (const f of fields) {
       const v = form[f.key];
-      payload[f.key] = f.type === "number" ? Number(v || 0) : v ?? "";
+      if (f.type === "number") {
+        payload[f.key] = Number(v || 0);
+      } else if (f.type === "select" && f.numeric) {
+        // Select numerik: nilai <select> selalu string di DOM — kirim
+        // sebagai number, dan pilihan kosong sebagai null. Dulu string
+        // diteruskan apa adanya sehingga binding JSON backend menolak
+        // 400 "body JSON tidak valid" (Unit Kerja pertama, Gudang,
+        // Lantai, Ruangan — temuan simulasi siklus hidup 2026-10-30).
+        payload[f.key] = v === "" || v === undefined || v === null ? null : Number(v);
+      } else {
+        payload[f.key] = v ?? "";
+      }
     }
     try {
       await apiM4.saveMaster(token, slug, payload, editId ?? undefined);
@@ -160,7 +171,7 @@ export default function MasterPage() {
         rows={data.unit_kerja.map((u) => ({ id: u.id, nama: u.nama, parent_id: u.parent_id }))}
         fields={[
           { key: "nama", label: "Nama unit" },
-          { key: "parent_id", label: "Unit induk", type: "select", options: optUnits },
+          { key: "parent_id", label: "Unit induk", type: "select", options: optUnits, numeric: true },
         ]}
         display={(r) => String(r.nama)} />
 
@@ -192,7 +203,7 @@ export default function MasterPage() {
       <MasterSection title="Lantai" slug="floors" boleh={boleh} onChanged={load}
         rows={data.lantai.map((l) => ({ id: l.id, gedung_id: l.gedung_id, nama: l.nama }))}
         fields={[
-          { key: "gedung_id", label: "Gedung", type: "select", options: optGedung },
+          { key: "gedung_id", label: "Gedung", type: "select", options: optGedung, numeric: true },
           { key: "nama", label: "Nama lantai" },
         ]}
         display={(r) => `${r.nama} (gedung: ${data.gedung.find((g) => g.id === Number(r.gedung_id))?.nama ?? r.gedung_id})`} />
@@ -200,10 +211,10 @@ export default function MasterPage() {
       <MasterSection title="Ruangan" slug="rooms" boleh={boleh} onChanged={load}
         rows={data.ruangan.map((r) => ({ id: r.id, lantai_id: r.lantai_id, kode: r.kode, nama: r.nama, unit_id: r.unit_id, penanggung_jawab: r.penanggung_jawab }))}
         fields={[
-          { key: "lantai_id", label: "Lantai", type: "select", options: optLantai },
+          { key: "lantai_id", label: "Lantai", type: "select", options: optLantai, numeric: true },
           { key: "kode", label: "Kode ruangan" },
           { key: "nama", label: "Nama ruangan" },
-          { key: "unit_id", label: "Unit penanggung jawab", type: "select", options: optUnits },
+          { key: "unit_id", label: "Unit penanggung jawab", type: "select", options: optUnits, numeric: true },
           { key: "penanggung_jawab", label: "Penanggung jawab ruangan (untuk DBR)" },
         ]}
         display={(r) => `${r.kode} — ${r.nama} · PJ: ${r.penanggung_jawab || "—"}`} />
@@ -214,7 +225,7 @@ export default function MasterPage() {
           { key: "kode", label: "Kode gudang" },
           { key: "nama", label: "Nama gudang" },
           { key: "alamat", label: "Alamat" },
-          { key: "unit_id", label: "Unit pengelola", type: "select", options: optUnits },
+          { key: "unit_id", label: "Unit pengelola", type: "select", options: optUnits, numeric: true },
           { key: "penanggung_jawab", label: "Penanggung jawab gudang" },
         ]}
         display={(r) => `${r.kode} — ${r.nama} (${r.alamat}) · PJ: ${r.penanggung_jawab || "—"}`} />
@@ -222,7 +233,7 @@ export default function MasterPage() {
       <MasterSection title="Zona / Rak Gudang" slug="zones" boleh={boleh} onChanged={load}
         rows={data.gudang.flatMap((g) => (g.zona || []).map((z) => ({ id: z.id, gudang_id: z.gudang_id, nama: z.nama, kapasitas: z.kapasitas, gudang_nama: g.nama })))}
         fields={[
-          { key: "gudang_id", label: "Gudang", type: "select", options: data.gudang.map((g) => ({ value: String(g.id), label: g.nama })) },
+          { key: "gudang_id", label: "Gudang", type: "select", options: data.gudang.map((g) => ({ value: String(g.id), label: g.nama })), numeric: true },
           { key: "nama", label: "Nama zona/rak" },
           { key: "kapasitas", label: "Kapasitas", type: "number" },
         ]}

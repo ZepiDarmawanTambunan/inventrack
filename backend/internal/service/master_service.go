@@ -689,11 +689,29 @@ func emailSah(email string) bool {
 	return err == nil && a.Address == strings.TrimSpace(email) && strings.Contains(a.Address, "@")
 }
 
+// normalisasiUnit menyelaraskan nilai unit_id dari formulir dengan
+// semantik backend: 0 (dan ketiadaan nilai) berarti pengguna TANPA
+// unit khusus — pilihan bawaan formulir "— semua unit / tanpa
+// unit —". Cakupan pengguna semacam itu mengikuti peran & aturan
+// cakupan yang sudah ada (scopedUnit: tanpa ikatan unit), BUKAN
+// perluasan wilayah baru. Dulu 0 diteruskan apa adanya ke unitSah
+// sehingga pembuatan pengguna pertama di perusahaan yang belum
+// memiliki unit apa pun selalu ditolak 422 "unit kerja tidak
+// ditemukan: 0" (temuan simulasi siklus hidup 2026-10-30).
+func normalisasiUnit(unitID *int64) *int64 {
+	if unitID == nil || *unitID == 0 {
+		return nil
+	}
+	return unitID
+}
+
 // unitSah memastikan unit rujukan pengguna benar-benar ada — dulu
 // unit_id 999999 tersimpan apa adanya dan pengguna yatim itu tampil
 // tanpa unit kerja yang jelas (temuan probe API menyeluruh).
+// Nilai 0 diperlakukan sama dengan nil (tanpa unit khusus, lihat
+// normalisasiUnit) dan tidak pernah dicari sebagai unit sungguhan.
 func (s *MasterService) unitSah(companyID int64, unitID *int64) error {
-	if unitID == nil {
+	if unitID == nil || *unitID == 0 {
 		return nil
 	}
 	u, err := s.Users.FindUnitByID(companyID, *unitID)
@@ -727,6 +745,7 @@ func (s *MasterService) BuatPengguna(actor *util.Claims, in CreateUserInput) (*m
 	if strings.TrimSpace(in.Password) == "" {
 		return nil, ErrValidasi{"kata sandi tidak boleh hanya berisi spasi"}
 	}
+	in.UnitID = normalisasiUnit(in.UnitID)
 	if err := s.unitSah(actor.CompanyID, in.UnitID); err != nil {
 		return nil, err
 	}
@@ -799,6 +818,7 @@ func (s *MasterService) UbahPengguna(actor *util.Claims, id int64, in UpdateUser
 		return nil, ErrValidasi{"peran tambahan tidak dikenal: " + in.ExtraRole}
 	}
 	u.ExtraRole = in.ExtraRole
+	in.UnitID = normalisasiUnit(in.UnitID)
 	if err := s.unitSah(actor.CompanyID, in.UnitID); err != nil {
 		return nil, err
 	}

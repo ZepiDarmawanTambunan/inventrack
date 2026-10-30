@@ -3131,3 +3131,88 @@ bulan ≤ 120).
   menetapkan tanggal untuk perusahaan tanpa baris langganan
   sama sekali memulai periode dari sekarang (jalur tepi —
   semua perusahaan terdaftar selalu punya baris trial).
+
+## 26. Perbaikan Dua Bug Setup Perusahaan Baru (2026-10-30)
+
+Simulasi siklus hidup ujung-ke-ujung (run utuh pertama: daftar →
+trial → pantau Master → akun turunan → barang → persetujuan →
+kunci 402 → tiket → perpanjang → suspend) menemukan dua bug
+TINGGI yang hanya muncul pada perusahaan yang BARU mendaftar —
+keduanya memblokir setup awal murni lewat UI, sehingga simulasi
+terpaksa menembus dua langkah lewat API. Bab ini memperbaikinya
+di akar dan menguncinya di regresi S32.
+
+### 26.1 Bug 1 — buat pengguna tanpa unit selalu 422
+
+- **Gejala:** formulir Tambah Pengguna (halaman Organisasi)
+  menawarkan pilihan bawaan "— semua unit / tanpa unit —"
+  (value 0) dan mengirim `unit_id: 0`, tetapi
+  `MasterService.unitSah` mencari 0 sebagai unit sungguhan →
+  422 "unit kerja tidak ditemukan: 0". Perusahaan baru belum
+  memiliki unit apa pun (`SeedTenantDefaults` memang tidak
+  membuat unit), jadi Owner baru tidak dapat membuat akun
+  turunan SATU pun lewat jalur bawaan.
+- **Perbaikan (backend, `master_service.go`):** helper baru
+  `normalisasiUnit` — nilai 0/kosong dinormalisasi menjadi nil
+  (tanpa unit khusus) SEBELUM validasi & penyimpanan, di kedua
+  jalur yang memakai `unitSah`: `BuatPengguna` dan
+  `UbahPengguna`. `unitSah` sendiri kini juga memperlakukan 0
+  sama dengan nil sebagai pertahanan berlapis. Semantiknya
+  memang rancangan lama: pengguna tanpa unit tidak terikat
+  cakupan unit (`scopedUnit` mengembalikan nil = wilayah
+  mengikuti peran), sama seperti akun Owner hasil seed.
+  Invarian "cakupan unit tidak bisa dilampaui izin" tidak
+  berubah — normalisasi ini tidak memberi wilayah baru kepada
+  siapa pun; unit non-nol yang tidak ada tetap ditolak 422
+  dengan pesan yang sama.
+- **Yang dikunci S32:** perusahaan baru benar-benar tanpa unit;
+  buat pengguna `unit_id: 0` → 201 dan tersimpan `unit_id`
+  NULL; akun itu bisa login; tanpa kolom `unit_id` → 201;
+  `unit_id: 999999` → tetap 422 (buat maupun ubah); pengguna
+  dengan unit valid → 201.
+
+### 26.2 Bug 2 — MasterSection mengirim select numerik sebagai string
+
+- **Gejala:** komponen `MasterSection` (halaman Data Master)
+  membangun payload dengan menyalin nilai formulir apa adanya;
+  nilai `<select>` di DOM selalu string, sehingga field numerik
+  backend menerima `"8"` atau `""` (saat tidak memilih) →
+  binding JSON menolak 400 "body JSON tidak valid". Terbukti
+  pada Unit Kerja pertama (`parent_id: ""` — jalan buntu karena
+  belum ada induk yang bisa dipilih), Gudang (`unit_id`), dan
+  berpola sama untuk Lantai & Ruangan & Zona. Seksi tanpa select
+  (Kategori, Vendor, Gedung) tidak terkena.
+- **Perbaikan (frontend, `web/app/master/page.tsx`):** konversi
+  tipe di akar komponen menurut deklarasi field — `FieldDef`
+  kini mengenal penanda `numeric`; saat menyimpan, select
+  numerik dikirim sebagai `number` dan pilihan kosong sebagai
+  `null`. Enam field ditandai: `parent_id` (Unit Kerja),
+  `gedung_id` (Lantai), `lantai_id` + `unit_id` (Ruangan),
+  `unit_id` (Gudang), `gudang_id` (Zona). Select berbasis kode
+  (`gudang_kode` pada Jenis Stok) tetap string sebagaimana
+  mestinya. Audit pola yang sama di formulir lain: formulir
+  pengguna, barang, penerimaan, opname, dan paket Master sudah
+  mengonversi dengan `Number()` — MasterSection adalah
+  satu-satunya pembangun payload generik yang tersisa.
+  Ketegasan binding JSON backend TIDAK dilonggarkan sama
+  sekali; yang berubah hanya tipe yang dikirim frontend.
+- **Yang dikunci S32:** payload PERSIS seperti frontend sesudah
+  perbaikan — Unit Kerja pertama (`parent_id: null`) → 201,
+  unit anak (number) → 201, Gedung → 201, Lantai → 201,
+  Ruangan → 201, Gudang → 201, Zona → 201; dan muatan string
+  yang salah tetap ditolak 400 (`gedung_id: "3"`,
+  `parent_id: ""`, `unit_id: "0"` pada pengguna).
+
+### 26.3 Angka & keadaan
+
+- Regresi penuh dari bersih: **770/770 lulus, 0 gagal**
+  (747 basis + 23 pemeriksaan baru S32); `go vet` bersih,
+  `tsc --noEmit` bersih.
+- Sesudah bab ini, simulasi browser dua Owner dijalankan ulang
+  memakai build hasil perbaikan: langkah-langkah yang kemarin
+  tertembus API (Unit Kerja pertama, Gudang, akun turunan tanpa
+  unit) wajib murni UI sebagai bukti perbaikan (hasilnya
+  dilaporkan terpisah di laporan ronde).
+- Temuan kosmetik subjudul "PT Nusantara Karya" di halaman
+  Organisasi TIDAK diubah di bab ini (di luar ruang lingkup
+  perintah).

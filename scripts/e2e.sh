@@ -2354,6 +2354,88 @@ check_eq "S31 platform_settings kembali kosong (server key belum diatur)" "false
 check_eq "S31 google_aktif kembali bawaan true sesudah dibersihkan" "true" "$(jqget '.data.google_aktif')"
 
 # =============================================================================
+section "S32 — Perbaikan bug setup perusahaan baru (2026-10-30): pengguna tanpa unit & select numerik Data Master"
+# =============================================================================
+# Yang dikunci di sini (temuan simulasi siklus hidup — run utuh
+# pertama; dua bug TINGGI yang memblokir perusahaan BARU):
+#  Bug 1: buat pengguna dengan pilihan bawaan formulir "— semua
+#      unit / tanpa unit —" (unit_id 0) selalu 422 "unit kerja tidak
+#      ditemukan: 0", karena MasterService.unitSah mencari 0 sebagai
+#      unit sungguhan. Perusahaan baru belum punya unit apa pun,
+#      sehingga Owner tidak bisa membuat akun turunan satu pun.
+#      Perbaikan: normalisasiUnit — 0/kosong = tanpa unit khusus
+#      (cakupan mengikuti peran & aturan cakupan yang sudah ada);
+#      unit non-nol karangan tetap 422, di jalur buat maupun ubah.
+#  Bug 2: komponen MasterSection mengirim nilai <select> numerik
+#      sebagai string ("" saat kosong) ke field numerik backend →
+#      binding JSON menolak 400 "body JSON tidak valid" (Unit Kerja
+#      pertama, Gudang, Lantai, Ruangan, Zona). Frontend kini
+#      mengonversi menurut deklarasi field (numeric → number,
+#      kosong → null). Muatan Bug 2 di bawah ini adalah payload
+#      PERSIS yang dikirim frontend sesudah perbaikan; muatan string
+#      yang salah tetap ditolak 400 — ketegasan binding TIDAK
+#      dilonggarkan.
+
+# Perusahaan BARU: SeedTenantDefaults tidak membuat unit apa pun.
+req POST /auth/register "" '{"nama_perusahaan":"PT Uji S32 Setup","nama":"Owner S32","email":"owner32@uji.local","kata_sandi":"sandi-kuat-123"}'
+check_eq "S32 daftar perusahaan baru → 201" "201" "$CODE"
+O32="$(jqget '.data.token // empty')"
+[ -n "$O32" ] && ok "S32 token Owner perusahaan baru diterbitkan" || fail "S32 token Owner perusahaan baru diterbitkan"
+req GET /master "$O32"
+check_eq "S32 perusahaan baru benar-benar tanpa unit kerja" "0" "$(jqget '.data.unit_kerja | length')"
+
+# --- Bug 1: pengguna tanpa unit di perusahaan tanpa unit ---
+req POST /users "$O32" '{"nama":"Tanpa Unit S32","email":"tanpaunit32@uji.local","kata_sandi":"sandi-kuat-123","peran":"Pegawai","unit_id":0}'
+check_eq "S32 buat pengguna unit_id 0 (pilihan bawaan formulir) → 201" "201" "$CODE"
+check_eq "S32 pengguna unit 0 tersimpan TANPA unit (unit_id null)" "null" "$(jqget '.data.unit_id')"
+UID32="$(jqget '.data.id')"
+req POST /auth/login "" '{"email":"tanpaunit32@uji.local","kata_sandi":"sandi-kuat-123"}'
+check_eq "S32 akun tanpa unit bisa login → 200" "200" "$CODE"
+req POST /users "$O32" '{"nama":"Tanpa Kolom Unit S32","email":"tanpakolom32@uji.local","kata_sandi":"sandi-kuat-123","peran":"Pegawai"}'
+check_eq "S32 buat pengguna tanpa kolom unit_id → 201" "201" "$CODE"
+req POST /users "$O32" '{"nama":"Unit Karangan S32","email":"karangan32@uji.local","kata_sandi":"sandi-kuat-123","peran":"Pegawai","unit_id":999999}'
+check_eq "S32 unit_id karangan tetap ditolak → 422" "422" "$CODE"
+check_contains "S32 pesan 422 menyebut unit tidak ditemukan" "$BODY" "unit kerja tidak ditemukan"
+req PUT "/users/$UID32" "$O32" '{"nama":"Tanpa Unit S32 Revisi","peran":"Pegawai","peran_tambahan":"","unit_id":0,"aktif":true}'
+check_eq "S32 ubah pengguna tetap tanpa unit (0) → 200" "200" "$CODE"
+check_eq "S32 hasil ubah tetap tanpa unit" "null" "$(jqget '.data.unit_id')"
+req PUT "/users/$UID32" "$O32" '{"nama":"Tanpa Unit S32 Revisi","peran":"Pegawai","peran_tambahan":"","unit_id":999999,"aktif":true}'
+check_eq "S32 ubah ke unit karangan tetap ditolak → 422" "422" "$CODE"
+
+# --- Bug 2: Data Master, payload persis frontend sesudah perbaikan ---
+req POST /master/units "$O32" '{"nama":"Unit S32 Induk","parent_id":null}'
+check_eq "S32 Unit Kerja PERTAMA (parent_id null) → 201" "201" "$CODE"
+UNIT32="$(jqget '.data.id')"
+req POST /master/units "$O32" "{\"nama\":\"Unit S32 Anak\",\"parent_id\":$UNIT32}"
+check_eq "S32 Unit Kerja anak (parent_id number) → 201" "201" "$CODE"
+req POST /users "$O32" "{\"nama\":\"Bersama Unit S32\",\"email\":\"bersamaunit32@uji.local\",\"kata_sandi\":\"sandi-kuat-123\",\"peran\":\"Pegawai\",\"unit_id\":$UNIT32}"
+check_eq "S32 buat pengguna dengan unit valid → 201" "201" "$CODE"
+req POST /master/buildings "$O32" '{"nama":"Gedung S32","alamat":"Jl. Uji S32"}'
+check_eq "S32 Gedung → 201" "201" "$CODE"
+GED32="$(jqget '.data.id')"
+req POST /master/floors "$O32" "{\"gedung_id\":$GED32,\"nama\":\"Lantai 1 S32\"}"
+check_eq "S32 Lantai (gedung_id number) → 201" "201" "$CODE"
+LANTAI32="$(jqget '.data.id')"
+req POST /master/rooms "$O32" "{\"lantai_id\":$LANTAI32,\"kode\":\"r-s32\",\"nama\":\"Ruang S32\",\"unit_id\":$UNIT32,\"penanggung_jawab\":\"Uji S32\"}"
+check_eq "S32 Ruangan (lantai_id & unit_id number) → 201" "201" "$CODE"
+req POST /master/warehouses "$O32" "{\"kode\":\"gudang-s32\",\"nama\":\"Gudang S32\",\"alamat\":\"Jl. Uji S32\",\"unit_id\":$UNIT32,\"penanggung_jawab\":\"Uji S32\"}"
+check_eq "S32 Gudang (unit_id number) → 201" "201" "$CODE"
+GUD32="$(jqget '.data.id')"
+req POST /master/zones "$O32" "{\"gudang_id\":$GUD32,\"nama\":\"Rak S32\",\"kapasitas\":10}"
+check_eq "S32 Zona (gudang_id number) → 201" "201" "$CODE"
+
+# Ketegasan binding tetap utuh: string untuk field numerik → 400.
+req POST /master/floors "$O32" '{"gedung_id":"3","nama":"Lantai String S32"}'
+check_eq "S32 gedung_id string tetap ditolak → 400" "400" "$CODE"
+req POST /master/units "$O32" '{"nama":"Unit String S32","parent_id":""}'
+check_eq "S32 parent_id string kosong tetap ditolak → 400" "400" "$CODE"
+req POST /users "$O32" '{"nama":"Unit String S32","email":"unitstring32@uji.local","kata_sandi":"sandi-kuat-123","peran":"Pegawai","unit_id":"0"}'
+check_eq "S32 unit_id string pada pengguna tetap ditolak → 400" "400" "$CODE"
+
+# Pembersihan S32: perusahaan uji dibersihkan seluruhnya.
+bersih_perusahaan "PT Uji S32 Setup"
+
+# =============================================================================
 echo
 echo "==================================================================="
 TOTAL=$((PASS+FAIL))
