@@ -15,12 +15,13 @@ func (r *LogRepo) Insert(l models.ActivityLog) error {
 	return r.DB.Create(&l).Error
 }
 
-// List mengembalikan log terbaru lebih dulu (maks. limit baris).
-func (r *LogRepo) List(limit int) ([]models.ActivityLog, error) {
+// List mengembalikan log milik satu tenant, terbaru lebih dulu
+// (maks. limit baris).
+func (r *LogRepo) List(companyID int64, limit int) ([]models.ActivityLog, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
 	out := []models.ActivityLog{}
-	err := r.DB.Order("id DESC").Limit(limit).Find(&out).Error
+	err := r.DB.Where("company_id = ?", companyID).Order("id DESC").Limit(limit).Find(&out).Error
 	return out, err
 }

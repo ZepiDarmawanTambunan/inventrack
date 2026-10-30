@@ -1,7 +1,7 @@
 package handler
 
 // Handler pengelolaan peran & hak akses (RBAC dinamis) — semua route
-// di grup ini dijaga izin roles.manage (bawaan: Super Admin).
+// di grup ini dijaga izin roles.manage (bawaan: Owner).
 
 import (
 	"errors"
@@ -30,7 +30,7 @@ func gagalRole(c *gin.Context, err error) {
 
 // ListRoles: GET /api/v1/roles → katalog izin + daftar peran & matriksnya.
 func (h *Handler) ListRoles(c *gin.Context) {
-	roles, err := h.RolesSvc.Daftar()
+	roles, err := h.RolesSvc.Daftar(middleware.User(c))
 	if err != nil {
 		util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca peran")
 		return

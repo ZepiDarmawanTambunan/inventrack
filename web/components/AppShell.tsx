@@ -35,7 +35,32 @@ const MENU = [
   { kunci: "master", href: "/master", label: "Data Master" },
   { kunci: "organisasi", href: "/organisasi", label: "Organisasi & Unit" },
   { kunci: "pengaturan", href: "/pengaturan", label: "Pengaturan" },
+  // SaaS Fase 1: halaman langganan (status + paket). Menu tiket
+  // SENGAJA belum ditampilkan — halamannya lahir di Fase 4 walau
+  // kunci izinnya (menu.tiket) sudah ada di katalog server.
+  { kunci: "langganan", href: "/langganan", label: "Langganan" },
 ];
+
+// Lencana langganan di kartu pengguna sidebar: teks + warna menurut
+// status efektif dari server (/auth/me → user.langganan).
+function lencanaLangganan(l?: {
+  status_efektif: string;
+  berakhir?: string;
+  sisa_hari: number;
+}): { teks: string; warna: string; latar: string } | null {
+  if (!l) return null;
+  const tgl = l.berakhir ? l.berakhir.slice(0, 10) : "";
+  switch (l.status_efektif) {
+    case "trial":
+      return { teks: `Trial • sisa ${l.sisa_hari} hari`, warna: "#92400e", latar: "#fef3c7" };
+    case "aktif":
+      return { teks: `Aktif s.d. ${tgl}`, warna: "#065f46", latar: "#d1fae5" };
+    case "suspend":
+      return { teks: "Ditangguhkan", warna: "#7f1d1d", latar: "#fee2e2" };
+    default:
+      return { teks: "Langganan berakhir", warna: "#7f1d1d", latar: "#fee2e2" };
+  }
+}
 
 const FLASH_KEY = "inventrack-flash";
 
@@ -62,7 +87,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
   }, [sesiSiap, token, router]);
 
   // Segarkan profil & hak akses saat sesi dimuat: perubahan peran /
-  // pembagian izin dari Super Admin berlaku tanpa login ulang.
+  // pembagian izin dari Owner berlaku tanpa login ulang.
   useEffect(() => {
     if (token) void refreshMe();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -96,6 +121,19 @@ export default function AppShell({ children }: { children: ReactNode }) {
     } catch { /* abaikan */ }
   }, [pathname]);
 
+  // SaaS Fase 1 — layar kunci langganan: perusahaan kedaluwarsa /
+  // disuspend TIDAK melihat aplikasi seperti biasa (API-nya sendiri
+  // menjawab 402), melainkan penjelasan sopan + jalan ke halaman
+  // Langganan & keluar. Halaman /langganan sendiri dikecualikan.
+  const terkunci =
+    !!user &&
+    user.jenis_akun !== "master" &&
+    !!user.langganan &&
+    (user.langganan.status_efektif === "kedaluwarsa" ||
+      user.langganan.status_efektif === "suspend") &&
+    pathname !== "/langganan";
+  const lencana = lencanaLangganan(user?.langganan);
+
   // Selama pemulihan sesi belum dinilai, tampilkan status memulihkan —
   // bukan halaman kosong, dan BUKAN pengalihan ke /login.
   if (!sesiSiap) {
@@ -114,7 +152,9 @@ export default function AppShell({ children }: { children: ReactNode }) {
           <span className="brand-badge">IT</span>
           <div>
             <b>InvenTrack</b>
-            <small>PT Nusantara Karya</small>
+            {/* Nama perusahaan dinamis dari /auth/me (SaaS) — bukan
+                lagi teks statis perusahaan contoh. */}
+            <small>{user?.perusahaan?.nama ?? "Perusahaan Anda"}</small>
           </div>
         </div>
         <nav>
@@ -134,6 +174,21 @@ export default function AppShell({ children }: { children: ReactNode }) {
             {user?.peran}
             {user?.peran_tambahan ? ` + ${user.peran_tambahan}` : ""}
           </small>
+          {lencana && (
+            <span
+              style={{
+                justifySelf: "start",
+                fontSize: 11.5,
+                fontWeight: 600,
+                padding: "2px 8px",
+                borderRadius: 999,
+                color: lencana.warna,
+                background: lencana.latar,
+              }}
+            >
+              {lencana.teks}
+            </span>
+          )}
           <button
             className="btn ghost small"
             onClick={() => {
@@ -146,6 +201,36 @@ export default function AppShell({ children }: { children: ReactNode }) {
         </div>
       </aside>
       <main className="content">
+        {terkunci ? (
+          <div className="card" style={{ maxWidth: 560, margin: "48px auto", textAlign: "center" }}>
+            <div style={{ fontSize: 40, marginBottom: 8 }}>🔒</div>
+            <h1 style={{ fontSize: 20, margin: "0 0 8px" }}>
+              {user?.langganan?.status_efektif === "suspend"
+                ? "Perusahaan Ditangguhkan"
+                : "Langganan Telah Berakhir"}
+            </h1>
+            <p className="hint" style={{ fontSize: 14 }}>
+              {user?.langganan?.status_efektif === "suspend"
+                ? "Akses InvenTrack perusahaan Anda sedang ditangguhkan oleh pengelola platform. Perpanjang langganan atau hubungi pengelola untuk mengaktifkannya kembali."
+                : "Masa langganan InvenTrack perusahaan Anda telah berakhir, sehingga data inventaris tidak dapat diakses untuk sementara. Data Anda tetap aman tersimpan — perpanjang langganan untuk melanjutkan."}
+            </p>
+            <div style={{ display: "flex", gap: 8, justifyContent: "center", marginTop: 16 }}>
+              <button className="btn" onClick={() => router.push("/langganan")}>
+                Lihat Paket Langganan
+              </button>
+              <button
+                className="btn ghost"
+                onClick={() => {
+                  logout();
+                  router.replace("/login");
+                }}
+              >
+                Keluar
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
         {flash && (
           <div className="card" style={{ borderColor: "#d97706", background: "#fffbeb", marginBottom: 12 }}>
             <p style={{ margin: 0 }}>🔒 {flash}</p>
@@ -153,6 +238,8 @@ export default function AppShell({ children }: { children: ReactNode }) {
           </div>
         )}
         {children}
+          </>
+        )}
       </main>
     </div>
   );

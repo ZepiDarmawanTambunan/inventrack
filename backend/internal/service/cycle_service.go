@@ -33,7 +33,8 @@ type CycleService struct {
 
 func (s *CycleService) log(actor *util.Claims, action, entity, entityID, desc string) {
 	_ = s.Logs.Insert(models.ActivityLog{
-		UserID: &actor.UserID, UserName: actor.Name, Action: action,
+		CompanyID: actor.CompanyID,
+		UserID:    &actor.UserID, UserName: actor.Name, Action: action,
 		Entity: entity, EntityID: entityID, Description: desc,
 	})
 }
@@ -97,7 +98,7 @@ func (s *CycleService) CreateReceipt(actor *util.Claims, in CreateReceiptInput) 
 	// kumulatif, nomor PO yang sama dapat diterima penuh berkali-kali dan
 	// stok naik berlipat. Jumlah dipesan yang otoritatif adalah dokumen
 	// pertama untuk PO ini; sisa dihitung dari akumulasi semua dokumen.
-	prevReceived, prevRejected, poOrdered, err := s.GRs.SumByPO(in.PONo)
+	prevReceived, prevRejected, poOrdered, err := s.GRs.SumByPO(actor.CompanyID, in.PONo)
 	if err != nil {
 		return nil, err
 	}
@@ -111,22 +112,22 @@ func (s *CycleService) CreateReceipt(actor *util.Claims, in CreateReceiptInput) 
 			in.PONo, poOrdered, sudahMasuk, poOrdered-sudahMasuk)}
 	}
 	// Gerbang bukti penerimaan.
-	if _, err := RequireKind(s.Evidence, "goods_receipts", in.PONo, "foto_penerimaan",
+	if _, err := RequireKind(s.Evidence, actor.CompanyID, "goods_receipts", in.PONo, "foto_penerimaan",
 		"foto penerimaan wajib diunggah sebelum mencatat penerimaan"); err != nil {
 		return nil, err
 	}
-	if _, err := RequireKind(s.Evidence, "goods_receipts", in.PONo, "surat_jalan",
+	if _, err := RequireKind(s.Evidence, actor.CompanyID, "goods_receipts", in.PONo, "surat_jalan",
 		"surat jalan wajib diunggah sebelum mencatat penerimaan"); err != nil {
 		return nil, err
 	}
 	if in.QtyRejected > 0 {
-		if _, err := RequireKind(s.Evidence, "goods_receipts", in.PONo, "foto_kerusakan",
+		if _, err := RequireKind(s.Evidence, actor.CompanyID, "goods_receipts", in.PONo, "foto_kerusakan",
 			"ada penolakan — foto kerusakan wajib diunggah"); err != nil {
 			return nil, err
 		}
 	}
 
-	grNo, err := s.GRs.NextGRNo(time.Now().Year())
+	grNo, err := s.GRs.NextGRNo(actor.CompanyID, time.Now().Year())
 	if err != nil {
 		return nil, err
 	}
@@ -138,7 +139,8 @@ func (s *CycleService) CreateReceipt(actor *util.Claims, in CreateReceiptInput) 
 		poStatus = "Belum Tuntas"
 	}
 	g := &models.GoodsReceipt{
-		GRNo: grNo, PONo: in.PONo, Sender: in.Sender, ItemName: in.ItemName,
+		CompanyID: actor.CompanyID,
+		GRNo:      grNo, PONo: in.PONo, Sender: in.Sender, ItemName: in.ItemName,
 		Category: in.Category, Kind: in.Kind, StockCode: in.StockCode,
 		WarehouseCode: in.WarehouseCode, QtyOrdered: int(poOrdered),
 		QtyReceived: in.QtyReceived, QtyRejected: in.QtyRejected,
@@ -147,14 +149,14 @@ func (s *CycleService) CreateReceipt(actor *util.Claims, in CreateReceiptInput) 
 	}
 
 	if in.Kind == "habis_pakai" {
-		stok, err := s.Items.FindStockByCode(in.StockCode)
+		stok, err := s.Items.FindStockByCode(actor.CompanyID, in.StockCode)
 		if err != nil {
 			return nil, err
 		}
 		if stok == nil {
 			return nil, ErrValidasi{"kode stok tidak dikenal: " + in.StockCode}
 		}
-		if err := s.Items.AddStockQty(in.StockCode, in.QtyReceived); err != nil {
+		if err := s.Items.AddStockQty(actor.CompanyID, in.StockCode, in.QtyReceived); err != nil {
 			return nil, err
 		}
 	}
@@ -166,7 +168,7 @@ func (s *CycleService) CreateReceipt(actor *util.Claims, in CreateReceiptInput) 
 	s.log(actor, "RECEIPT", "goods_receipts", g.GRNo,
 		fmt.Sprintf("Menerima %s (PO %s): dipesan %d, diterima baik %d, ditolak %d — status PO %s",
 			in.ItemName, in.PONo, in.QtyOrdered, in.QtyReceived, in.QtyRejected, poStatus))
-	return s.GRs.FindByID(id)
+	return s.GRs.FindByID(actor.CompanyID, id)
 }
 
 // RegisterFromReceipt melanjutkan DRAF REGISTRASI: data penerimaan
@@ -176,7 +178,7 @@ func (s *CycleService) CreateReceipt(actor *util.Claims, in CreateReceiptInput) 
 // Foto keseluruhan memakai foto penerimaan GR; foto nameplate mengikuti
 // keadaan seri seperti gerbang M1.
 func (s *CycleService) RegisterFromReceipt(actor *util.Claims, grID int64, in CreateItemInput) (*models.Item, error) {
-	g, err := s.GRs.FindByID(grID)
+	g, err := s.GRs.FindByID(actor.CompanyID, grID)
 	if err != nil {
 		return nil, err
 	}
@@ -204,7 +206,7 @@ func (s *CycleService) RegisterFromReceipt(actor *util.Claims, grID int64, in Cr
 	if err != nil {
 		return nil, err
 	}
-	if err := s.GRs.MarkRegistered(grID, it.ID, g.RegisteredCount+1); err != nil {
+	if err := s.GRs.MarkRegistered(actor.CompanyID, grID, it.ID, g.RegisteredCount+1); err != nil {
 		return nil, err
 	}
 	s.log(actor, "REGISTRASI_DRAF", "goods_receipts", g.GRNo,
@@ -215,8 +217,8 @@ func (s *CycleService) RegisterFromReceipt(actor *util.Claims, grID int64, in Cr
 // ---------------- Pelabelan & verifikasi ----------------
 
 // PendingLabels mendaftar aset berstatus "Menunggu Pelabelan".
-func (s *CycleService) PendingLabels(scopeUnitID *int64) ([]models.Item, error) {
-	items, err := s.Items.List(repository.ItemFilter{Status: "Menunggu Pelabelan", ScopeUnitID: scopeUnitID})
+func (s *CycleService) PendingLabels(companyID int64, scopeUnitID *int64) ([]models.Item, error) {
+	items, err := s.Items.List(repository.ItemFilter{CompanyID: companyID, Status: "Menunggu Pelabelan", ScopeUnitID: scopeUnitID})
 	if err != nil {
 		return nil, err
 	}
@@ -231,7 +233,7 @@ func (s *CycleService) PendingLabels(scopeUnitID *int64) ([]models.Item, error) 
 // "Menunggu Pelabelan" → "Siap Digunakan" dan tercatat di galeri bukti
 // detail barang (evidence berkode_aset = kode barang).
 func (s *CycleService) VerifyLabel(actor *util.Claims, itemID int64) (*models.Item, error) {
-	it, err := s.Items.FindByID(itemID)
+	it, err := s.Items.FindByID(actor.CompanyID, itemID)
 	if err != nil {
 		return nil, err
 	}
@@ -241,11 +243,11 @@ func (s *CycleService) VerifyLabel(actor *util.Claims, itemID int64) (*models.It
 	if it.Status != "Menunggu Pelabelan" {
 		return nil, ErrValidasi{"barang tidak dalam status Menunggu Pelabelan"}
 	}
-	if _, err := RequireKind(s.Evidence, "items", it.Code, "foto_label",
+	if _, err := RequireKind(s.Evidence, actor.CompanyID, "items", it.Code, "foto_label",
 		"foto label tertempel wajib diunggah sebelum verifikasi pelabelan"); err != nil {
 		return nil, err
 	}
-	if err := s.Items.SetItemStatus(itemID, "Siap Digunakan"); err != nil {
+	if err := s.Items.SetItemStatus(actor.CompanyID, itemID, "Siap Digunakan"); err != nil {
 		return nil, err
 	}
 	s.log(actor, "LABEL", "items", it.Code, "Verifikasi foto label tertempel — status menjadi Siap Digunakan")
@@ -257,7 +259,7 @@ func (s *CycleService) VerifyLabel(actor *util.Claims, itemID int64) (*models.It
 // prototipe): barang tetap "Menunggu Pelabelan" sampai label cetak
 // ditempel & diverifikasi, tetapi keberadaannya teridentifikasi sementara.
 func (s *CycleService) TempLabel(actor *util.Claims, itemID int64, note string) (*models.Item, error) {
-	it, err := s.Items.FindByID(itemID)
+	it, err := s.Items.FindByID(actor.CompanyID, itemID)
 	if err != nil {
 		return nil, err
 	}
@@ -267,7 +269,7 @@ func (s *CycleService) TempLabel(actor *util.Claims, itemID int64, note string) 
 	if strings.TrimSpace(note) == "" {
 		note = "Label sementara tulis tangan berkode " + it.Code
 	}
-	if err := s.Items.SetLabelTemp(itemID, note); err != nil {
+	if err := s.Items.SetLabelTemp(actor.CompanyID, itemID, note); err != nil {
 		return nil, err
 	}
 	s.log(actor, "LABEL_SEMENTARA", "items", it.Code, "Memasang label sementara tulis tangan: "+note)
@@ -311,24 +313,24 @@ func (s *CycleService) CreateBast(actor *util.Claims, in CreateBastInput) (*mode
 			return nil, ErrValidasi{"tanggal BAST harus tanggal yang sah berformat YYYY-MM-DD"}
 		}
 	}
-	it, err := s.Items.FindByID(in.ItemID)
+	it, err := s.Items.FindByID(actor.CompanyID, in.ItemID)
 	if err != nil {
 		return nil, err
 	}
 	if it == nil {
 		return nil, ErrTidakKetemu{"barang tidak ditemukan"}
 	}
-	evCond, err := RequireKind(s.Evidence, "items", it.Code, "foto_kondisi_bast",
+	evCond, err := RequireKind(s.Evidence, actor.CompanyID, "items", it.Code, "foto_kondisi_bast",
 		"BAST belum dapat diterbitkan: foto kondisi barang wajib diunggah dulu")
 	if err != nil {
 		return nil, err
 	}
-	evSeri, err := RequireKind(s.Evidence, "items", it.Code, "foto_seri_bast",
+	evSeri, err := RequireKind(s.Evidence, actor.CompanyID, "items", it.Code, "foto_seri_bast",
 		"BAST belum dapat diterbitkan: foto nomor seri barang wajib diunggah dulu")
 	if err != nil {
 		return nil, err
 	}
-	no, err := s.Basts.NextBastNo(time.Now().Year())
+	no, err := s.Basts.NextBastNo(actor.CompanyID, time.Now().Year())
 	if err != nil {
 		return nil, err
 	}
@@ -337,7 +339,8 @@ func (s *CycleService) CreateBast(actor *util.Claims, in CreateBastInput) (*mode
 		date = time.Now().Format("2006-01-02")
 	}
 	b := &models.Bast{
-		BastNo: no, ItemID: it.ID, ItemCode: it.Code, Kind: in.Kind,
+		CompanyID: actor.CompanyID,
+		BastNo:    no, ItemID: it.ID, ItemCode: it.Code, Kind: in.Kind,
 		FromParty: in.FromParty, ToParty: in.ToParty, ToLocationCode: in.ToLocationCode,
 		BastDate: date, Note: in.Note, Status: "Terbit",
 		EvidenceCondition: &evCond.ID, EvidenceSerial: &evSeri.ID, CreatedBy: actor.Name,
@@ -351,7 +354,7 @@ func (s *CycleService) CreateBast(actor *util.Claims, in CreateBastInput) (*mode
 	// Efek ke barang: penanggung jawab berpindah; mutasi memindahkan lokasi/unit.
 	locCode, unitID := it.LocationCode, it.UnitID
 	if in.Kind == "mutasi" && in.ToLocationCode != "" {
-		if loc, err := s.Items.LocationByCode(in.ToLocationCode); err == nil && loc != nil {
+		if loc, err := s.Items.LocationByCode(actor.CompanyID, in.ToLocationCode); err == nil && loc != nil {
 			locCode, unitID = loc.Code, loc.UnitID
 		}
 	}
@@ -359,12 +362,12 @@ func (s *CycleService) CreateBast(actor *util.Claims, in CreateBastInput) (*mode
 	if in.Kind == "penyerahan" {
 		status = "Digunakan"
 	}
-	if err := s.Items.SetItemPlacement(it.ID, in.ToParty, locCode, unitID, status); err != nil {
+	if err := s.Items.SetItemPlacement(actor.CompanyID, it.ID, in.ToParty, locCode, unitID, status); err != nil {
 		return nil, err
 	}
 	s.log(actor, "BAST", "basts", b.BastNo,
 		fmt.Sprintf("Menerbitkan BAST %s (%s) untuk %s → %s", b.BastNo, in.Kind, it.Code, in.ToParty))
-	return s.Basts.FindByID(id)
+	return s.Basts.FindByID(actor.CompanyID, id)
 }
 
 // ---------------- Peminjaman & Pengembalian ----------------
@@ -400,7 +403,7 @@ func (s *CycleService) CreateLoan(actor *util.Claims, in CreateLoanInput) (*mode
 	if tglKembali.Year() < 2000 {
 		return nil, ErrValidasi{"tanggal kembali tidak sah — periksa kembali tanggalnya"}
 	}
-	it, err := s.Items.FindByID(in.ItemID)
+	it, err := s.Items.FindByID(actor.CompanyID, in.ItemID)
 	if err != nil {
 		return nil, err
 	}
@@ -416,17 +419,18 @@ func (s *CycleService) CreateLoan(actor *util.Claims, in CreateLoanInput) (*mode
 	}
 	// Satu barang fisik = satu peminjaman aktif. Tanpa penjaga ini dua
 	// pengajuan dapat sama-sama disetujui lalu sama-sama dikeluarkan.
-	if aktif, err := s.Loans.FindActiveByItem(it.ID); err != nil {
+	if aktif, err := s.Loans.FindActiveByItem(actor.CompanyID, it.ID); err != nil {
 		return nil, err
 	} else if aktif != nil {
 		return nil, ErrValidasi{"barang masih memiliki peminjaman aktif " + aktif.LoanNo + " (status: " + aktif.Status + ")"}
 	}
-	no, err := s.Loans.NextLoanNo(time.Now().Year())
+	no, err := s.Loans.NextLoanNo(actor.CompanyID, time.Now().Year())
 	if err != nil {
 		return nil, err
 	}
 	l := &models.Loan{
-		LoanNo: no, ItemID: it.ID, ItemCode: it.Code, Borrower: in.Borrower,
+		CompanyID: actor.CompanyID,
+		LoanNo:    no, ItemID: it.ID, ItemCode: it.Code, Borrower: in.Borrower,
 		BorrowerUnit: in.BorrowerUnit, DueDate: in.DueDate, Purpose: in.Purpose,
 		Status: "Menunggu Persetujuan", CreatedBy: actor.Name,
 	}
@@ -452,7 +456,7 @@ func (s *CycleService) CreateLoan(actor *util.Claims, in CreateLoanInput) (*mode
 	}
 	s.log(actor, "LOAN_CREATE", "loans", l.LoanNo,
 		fmt.Sprintf("Mengajukan peminjaman %s untuk %s (kembali %s)", it.Code, in.Borrower, in.DueDate))
-	return s.Loans.FindByID(id)
+	return s.Loans.FindByID(actor.CompanyID, id)
 }
 
 // ApproveLoan (M2) telah DIGANTIKAN persetujuan berjenjang penuh M3:
@@ -464,7 +468,7 @@ func (s *CycleService) CreateLoan(actor *util.Claims, in CreateLoanInput) (*mode
 // (kind foto_keluar untuk aset ini) WAJIB ada; BAST peminjaman terbit
 // otomatis dan status barang menjadi "Dipinjam".
 func (s *CycleService) CheckoutLoan(actor *util.Claims, loanID int64) (*models.Loan, error) {
-	l, err := s.Loans.FindByID(loanID)
+	l, err := s.Loans.FindByID(actor.CompanyID, loanID)
 	if err != nil {
 		return nil, err
 	}
@@ -474,7 +478,7 @@ func (s *CycleService) CheckoutLoan(actor *util.Claims, loanID int64) (*models.L
 	if l.Status != "Disetujui" {
 		return nil, ErrValidasi{"peminjaman belum disetujui — tidak dapat dikeluarkan"}
 	}
-	it, err := s.Items.FindByID(l.ItemID)
+	it, err := s.Items.FindByID(actor.CompanyID, l.ItemID)
 	if err != nil {
 		return nil, err
 	}
@@ -488,7 +492,7 @@ func (s *CycleService) CheckoutLoan(actor *util.Claims, loanID int64) (*models.L
 	}
 	// Foto keluar harus SEGAR: diunggah sejak pengajuan ini dibuat,
 	// bukan sisa siklus pinjam sebelumnya.
-	ev, err := RequireKindSince(s.Evidence, "items", it.Code, "foto_keluar", sejak(l.CreatedAt),
+	ev, err := RequireKindSince(s.Evidence, actor.CompanyID, "items", it.Code, "foto_keluar", sejak(l.CreatedAt),
 		"foto kondisi keluar untuk peminjaman ini wajib diunggah sebelum barang diserahkan ke peminjam")
 	if err != nil {
 		return nil, err
@@ -498,17 +502,18 @@ func (s *CycleService) CheckoutLoan(actor *util.Claims, loanID int64) (*models.L
 	// sama dengan unggahan foto siklus lama, perbandingan waktu saja
 	// dapat meloloskan bukti basi. ID bukti yang sudah dikonsumsi
 	// peminjaman lain atas barang ini tidak pernah sah lagi.
-	if wm, err := s.Loans.MaxBuktiKonsumsi(it.ID, l.ID, "checkout"); err != nil {
+	if wm, err := s.Loans.MaxBuktiKonsumsi(actor.CompanyID, it.ID, l.ID, "checkout"); err != nil {
 		return nil, err
 	} else if ev.ID <= wm {
 		return nil, ErrValidasi{"foto kondisi keluar ini sudah dipakai peminjaman sebelumnya — unggah foto keluar baru untuk peminjaman ini"}
 	}
-	no, err := s.Basts.NextBastNo(time.Now().Year())
+	no, err := s.Basts.NextBastNo(actor.CompanyID, time.Now().Year())
 	if err != nil {
 		return nil, err
 	}
 	b := &models.Bast{
-		BastNo: no, ItemID: it.ID, ItemCode: it.Code, Kind: "peminjaman",
+		CompanyID: actor.CompanyID,
+		BastNo:    no, ItemID: it.ID, ItemCode: it.Code, Kind: "peminjaman",
 		FromParty: actor.Name, ToParty: l.Borrower, BastDate: time.Now().Format("2006-01-02"),
 		Note: "BAST peminjaman " + l.LoanNo, Status: "Terbit",
 		EvidenceCondition: &ev.ID, CreatedBy: actor.Name,
@@ -534,12 +539,12 @@ func (s *CycleService) CheckoutLoan(actor *util.Claims, loanID int64) (*models.L
 		_ = s.Basts.Delete(bastID)
 		return nil, ErrValidasi{"peminjaman ini baru saja dikeluarkan oleh permintaan lain — muat ulang daftar"}
 	}
-	if err := s.Items.SetItemStatus(it.ID, "Dipinjam"); err != nil {
+	if err := s.Items.SetItemStatus(actor.CompanyID, it.ID, "Dipinjam"); err != nil {
 		return nil, err
 	}
 	s.log(actor, "LOAN_CHECKOUT", "loans", l.LoanNo,
 		"Barang "+it.Code+" keluar dipinjam "+l.Borrower+" — BAST "+b.BastNo+" terbit")
-	return s.Loans.FindByID(loanID)
+	return s.Loans.FindByID(actor.CompanyID, loanID)
 }
 
 // ReturnLoan menerima pengembalian: foto masuk (kind foto_masuk) WAJIB —
@@ -547,7 +552,7 @@ func (s *CycleService) CheckoutLoan(actor *util.Claims, loanID int64) (*models.L
 // dibandingkan dengan foto keluar (sebelum vs sesudah) di detail.
 // Keterlambatan dihitung dari tanggal rencana kembali.
 func (s *CycleService) ReturnLoan(actor *util.Claims, loanID int64) (*models.Loan, error) {
-	l, err := s.Loans.FindByID(loanID)
+	l, err := s.Loans.FindByID(actor.CompanyID, loanID)
 	if err != nil {
 		return nil, err
 	}
@@ -557,14 +562,14 @@ func (s *CycleService) ReturnLoan(actor *util.Claims, loanID int64) (*models.Loa
 	if l.Status != "Dipinjam" {
 		return nil, ErrValidasi{"peminjaman tidak dalam status Dipinjam"}
 	}
-	it, err := s.Items.FindByID(l.ItemID)
+	it, err := s.Items.FindByID(actor.CompanyID, l.ItemID)
 	if err != nil {
 		return nil, err
 	}
 	// Foto masuk juga harus SEGAR: diunggah sejak barang keluar pada
 	// peminjaman ini — foto masuk siklus lama tidak membuktikan apa pun
 	// tentang pengembalian kali ini.
-	ev, err := RequireKindSince(s.Evidence, "items", it.Code, "foto_masuk", sejak(l.CheckoutAt),
+	ev, err := RequireKindSince(s.Evidence, actor.CompanyID, "items", it.Code, "foto_masuk", sejak(l.CheckoutAt),
 		"foto kondisi masuk untuk peminjaman ini wajib diunggah sebelum pengembalian dicatat")
 	if err != nil {
 		return nil, err
@@ -572,7 +577,7 @@ func (s *CycleService) ReturnLoan(actor *util.Claims, loanID int64) (*models.Loa
 	// Penanda urutan (sama seperti gerbang foto keluar): foto masuk sah
 	// hanya bila ID-nya melampaui bukti masuk yang sudah dikonsumsi
 	// peminjaman lain DAN bukti keluar peminjaman ini sendiri.
-	wm, err := s.Loans.MaxBuktiKonsumsi(it.ID, l.ID, "return")
+	wm, err := s.Loans.MaxBuktiKonsumsi(actor.CompanyID, it.ID, l.ID, "return")
 	if err != nil {
 		return nil, err
 	}
@@ -603,12 +608,12 @@ func (s *CycleService) ReturnLoan(actor *util.Claims, loanID int64) (*models.Loa
 	if !menang {
 		return nil, ErrValidasi{"pengembalian ini baru saja dicatat oleh permintaan lain — muat ulang daftar"}
 	}
-	if err := s.Items.SetItemStatus(it.ID, "Tersedia"); err != nil {
+	if err := s.Items.SetItemStatus(actor.CompanyID, it.ID, "Tersedia"); err != nil {
 		return nil, err
 	}
 	s.log(actor, "LOAN_RETURN", "loans", l.LoanNo,
 		fmt.Sprintf("Pengembalian %s tercatat (terlambat %d hari)", it.Code, late))
-	return s.Loans.FindByID(loanID)
+	return s.Loans.FindByID(actor.CompanyID, loanID)
 }
 
 // sejak menormalkan penanda waktu DB/aplikasi ke bentuk
@@ -629,18 +634,19 @@ type LoanDetail struct {
 	FotoMasuk  *models.Evidence `json:"foto_masuk,omitempty"`
 }
 
-// DetailLoan mengambil detail peminjaman + bukti sebelum/sesudah.
-func (s *CycleService) DetailLoan(id int64) (*LoanDetail, error) {
-	l, err := s.Loans.FindByID(id)
+// DetailLoan mengambil detail peminjaman milik tenant + bukti
+// sebelum/sesudah.
+func (s *CycleService) DetailLoan(companyID, id int64) (*LoanDetail, error) {
+	l, err := s.Loans.FindByID(companyID, id)
 	if err != nil || l == nil {
 		return nil, err
 	}
 	d := &LoanDetail{Loan: l}
 	if l.CheckoutEvidence != nil {
-		d.FotoKeluar, _ = s.Evidence.FindByID(*l.CheckoutEvidence)
+		d.FotoKeluar, _ = s.Evidence.FindByID(companyID, *l.CheckoutEvidence)
 	}
 	if l.ReturnEvidence != nil {
-		d.FotoMasuk, _ = s.Evidence.FindByID(*l.ReturnEvidence)
+		d.FotoMasuk, _ = s.Evidence.FindByID(companyID, *l.ReturnEvidence)
 	}
 	return d, nil
 }

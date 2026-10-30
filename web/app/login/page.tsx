@@ -1,6 +1,9 @@
 // Halaman login — tersambung POST /api/v1/auth/login lewat store auth.
+// Akun Master platform diarahkan ke panel Master (/platform), akun
+// perusahaan ke dashboard aplikasinya.
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useAuthStore } from "@/store/auth";
@@ -13,7 +16,10 @@ export default function LoginPage() {
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (await login(email, sandi)) router.replace("/dashboard");
+    if (await login(email, sandi)) {
+      const u = useAuthStore.getState().user;
+      router.replace(u?.jenis_akun === "master" ? "/platform" : "/dashboard");
+    }
   }
 
   return (
@@ -55,6 +61,10 @@ export default function LoginPage() {
         <button className="btn" style={{ width: "100%", justifyContent: "center" }} disabled={loading}>
           {loading ? "Memeriksa…" : "Masuk"}
         </button>
+        <p className="hint" style={{ textAlign: "center", marginBottom: 0 }}>
+          Perusahaan Anda belum memakai InvenTrack?{" "}
+          <Link href="/daftar">Buat akun perusahaan</Link> — gratis 30 hari.
+        </p>
       </form>
     </div>
   );

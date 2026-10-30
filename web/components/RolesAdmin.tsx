@@ -1,11 +1,11 @@
 // Editor Peran & Hak Akses (RBAC dinamis) — hanya tampil untuk
-// pemegang izin roles.manage (bawaan: Super Admin).
+// pemegang izin roles.manage (bawaan: Owner).
 //
 // Katalog izin didefinisikan di kode backend; PEMBAGIAN izin per
 // peran hidup di database dan diubah di sini. Perubahan berlaku
 // seketika untuk semua pengguna peran itu (dimuat ulang per request
 // di server), tanpa login ulang. Pengaman anti-terkunci ditegakkan
-// server: izin inti Super Admin tidak dapat dicabut, peran bawaan
+// server: izin inti Owner tidak dapat dicabut, peran bawaan
 // tidak dapat dihapus, peran terpakai tidak dapat dihapus (422).
 "use client";
 
@@ -122,7 +122,7 @@ export default function RolesAdmin() {
       </p>
       {terpilih?.sistem && (
         <p className="hint" style={{ color: "#92400e" }}>
-          ⚠ Peran bawaan sistem. {terpilih.nama === "Super Admin"
+          ⚠ Peran bawaan sistem. {terpilih.nama === "Owner"
             ? "Izin intinya (Kelola Peran, Kelola Pengguna, Ubah Pengaturan) tidak dapat dicabut dan cakupannya terkunci — pengaman anti-terkunci."
             : "Perannya tidak dapat dihapus, tetapi pembagian izinnya dapat diubah."}
         </p>
@@ -132,7 +132,7 @@ export default function RolesAdmin() {
 
       <div className="toolbar" style={{ flexWrap: "wrap" }}>
         {/* Field peran dibuat jauh lebih lebar: teks opsi panjang
-            ("Super Admin (sistem) — 1 pengguna") terpotong pada lebar
+            ("Owner (sistem) — 1 pengguna") terpotong pada lebar
             toolbar bawaan (temuan uji browser). */}
         <div className="field" style={{ flex: "2 1 340px", minWidth: 300 }}>
           <label htmlFor="peran-pilih">Peran yang diedit</label>
@@ -155,7 +155,7 @@ export default function RolesAdmin() {
               <select
                 id="peran-cakupan"
                 value={cakupan}
-                disabled={terpilih.nama === "Super Admin"}
+                disabled={terpilih.nama === "Owner"}
                 onChange={(e) => setCakupan(e.target.value)}
               >
                 <option value="semua_unit">Semua unit</option>

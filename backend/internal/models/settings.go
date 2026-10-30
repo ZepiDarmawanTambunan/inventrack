@@ -8,6 +8,7 @@ package models
 // database yang baru dimigrasi tetap berperilaku persis seperti
 // perilaku hardcoded sebelumnya tanpa perlu baris awal apa pun.
 type Setting struct {
+	CompanyID   int64  `gorm:"column:company_id" json:"-"`
 	ID          int64  `gorm:"column:id;primaryKey" json:"id"`
 	Key         string `gorm:"column:setting_key" json:"kunci"`
 	Value       string `gorm:"column:setting_value" json:"nilai"`

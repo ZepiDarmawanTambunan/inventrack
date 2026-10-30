@@ -50,7 +50,7 @@ type UpdateItemInput struct {
 // Enrich melengkapi item dengan nilai buku, nama lokasi & nama unit.
 func (s *ItemService) Enrich(it *models.Item) *models.Item {
 	it.BookValue = util.NilaiBuku(it.AcquisitionValue, it.Category, it.AcquisitionYear, time.Now().Year())
-	if loc, err := s.Items.LocationByCode(it.LocationCode); err == nil && loc != nil {
+	if loc, err := s.Items.LocationByCode(it.CompanyID, it.LocationCode); err == nil && loc != nil {
 		it.LocationName = loc.Name
 		it.LocationDetail = loc.Detail
 	}
@@ -72,10 +72,11 @@ func (s *ItemService) List(f repository.ItemFilter) ([]models.Item, error) {
 	return items, nil
 }
 
-// Get mengambil satu barang; mengembalikan ErrDiLuarCakupan bila barang
-// berada di luar cakupan unit pengguna.
-func (s *ItemService) Get(id int64, scopeUnitID *int64) (*models.Item, error) {
-	it, err := s.Items.FindByID(id)
+// Get mengambil satu barang milik tenant; mengembalikan
+// ErrDiLuarCakupan bila barang berada di luar cakupan unit pengguna.
+// Barang perusahaan lain = tidak ada (nil).
+func (s *ItemService) Get(companyID, id int64, scopeUnitID *int64) (*models.Item, error) {
+	it, err := s.Items.FindByID(companyID, id)
 	if err != nil || it == nil {
 		return it, err
 	}
@@ -154,14 +155,14 @@ func (s *ItemService) create(actor *util.Claims, in CreateItemInput, grRef strin
 	if err := validateEvidence(in); err != nil {
 		return nil, err
 	}
-	cat, err := s.Items.CategoryByName(in.Category)
+	cat, err := s.Items.CategoryByName(actor.CompanyID, in.Category)
 	if err != nil {
 		return nil, err
 	}
 	if cat == nil {
 		return nil, ErrValidasi{"kategori tidak dikenal: " + in.Category}
 	}
-	loc, err := s.Items.LocationByCode(in.LocationCode)
+	loc, err := s.Items.LocationByCode(actor.CompanyID, in.LocationCode)
 	if err != nil {
 		return nil, err
 	}
@@ -184,13 +185,13 @@ func (s *ItemService) create(actor *util.Claims, in CreateItemInput, grRef strin
 	// hanya berlaku bila barang memang bernomor seri (keadaan "ya")
 	// dan nomornya terisi.
 	if in.SerialState == "ya" && strings.TrimSpace(in.SerialNumber) != "" {
-		if sama, err := s.Items.FindBySerial(strings.TrimSpace(in.SerialNumber)); err != nil {
+		if sama, err := s.Items.FindBySerial(actor.CompanyID, strings.TrimSpace(in.SerialNumber)); err != nil {
 			return nil, err
 		} else if sama != nil {
 			return nil, ErrValidasi{"nomor seri sudah dipakai barang " + sama.Code + ": " + in.SerialNumber}
 		}
 	}
-	maxSuffix, err := s.Items.MaxCodeSuffix(cat.CodePrefix)
+	maxSuffix, err := s.Items.MaxCodeSuffix(actor.CompanyID, cat.CodePrefix)
 	if err != nil {
 		return nil, err
 	}
@@ -211,6 +212,7 @@ func (s *ItemService) create(actor *util.Claims, in CreateItemInput, grRef strin
 		source = "Pembelian"
 	}
 	it := &models.Item{
+		CompanyID:        actor.CompanyID,
 		Code:             fmt.Sprintf("INV-%s-%04d", cat.CodePrefix, maxSuffix+1),
 		Name:             in.Name,
 		Category:         in.Category,
@@ -240,7 +242,8 @@ func (s *ItemService) create(actor *util.Claims, in CreateItemInput, grRef strin
 		asalGR = " dari penerimaan " + grRef
 	}
 	_ = s.Logs.Insert(models.ActivityLog{
-		UserID: &actor.UserID, UserName: actor.Name, Action: "CREATE", Entity: "items",
+		CompanyID: actor.CompanyID,
+		UserID:    &actor.UserID, UserName: actor.Name, Action: "CREATE", Entity: "items",
 		EntityID: it.Code, Description: "Mendaftarkan barang " + it.Code + " — " + it.Name +
 			" (status awal: Menunggu Pelabelan)" + asalGR,
 	})
@@ -256,7 +259,7 @@ func (s *ItemService) Update(actor *util.Claims, id int64, in UpdateItemInput) (
 	if err := validateEvidence(in.CreateItemInput); err != nil {
 		return nil, err
 	}
-	old, err := s.Items.FindByID(id)
+	old, err := s.Items.FindByID(actor.CompanyID, id)
 	if err != nil {
 		return nil, err
 	}
@@ -269,14 +272,14 @@ func (s *ItemService) Update(actor *util.Claims, id int64, in UpdateItemInput) (
 			return nil, ErrDiLuarCakupan
 		}
 	}
-	cat, err := s.Items.CategoryByName(in.Category)
+	cat, err := s.Items.CategoryByName(actor.CompanyID, in.Category)
 	if err != nil {
 		return nil, err
 	}
 	if cat == nil {
 		return nil, ErrValidasi{"kategori tidak dikenal: " + in.Category}
 	}
-	loc, err := s.Items.LocationByCode(in.LocationCode)
+	loc, err := s.Items.LocationByCode(actor.CompanyID, in.LocationCode)
 	if err != nil {
 		return nil, err
 	}
@@ -286,7 +289,7 @@ func (s *ItemService) Update(actor *util.Claims, id int64, in UpdateItemInput) (
 	// Penjaga duplikat nomor seri juga berlaku saat koreksi: nomor
 	// seri hasil edit tidak boleh menabrak barang LAIN.
 	if in.SerialState == "ya" && strings.TrimSpace(in.SerialNumber) != "" {
-		if sama, err := s.Items.FindBySerial(strings.TrimSpace(in.SerialNumber)); err != nil {
+		if sama, err := s.Items.FindBySerial(actor.CompanyID, strings.TrimSpace(in.SerialNumber)); err != nil {
 			return nil, err
 		} else if sama != nil && sama.ID != old.ID {
 			return nil, ErrValidasi{"nomor seri sudah dipakai barang " + sama.Code + ": " + in.SerialNumber}
@@ -358,7 +361,8 @@ func (s *ItemService) Update(actor *util.Claims, id int64, in UpdateItemInput) (
 		parts[i] = fmt.Sprintf("%s: %s → %s", d.field, d.sebelum, d.sesudah)
 	}
 	_ = s.Logs.Insert(models.ActivityLog{
-		UserID: &actor.UserID, UserName: actor.Name, Action: "UPDATE", Entity: "items",
+		CompanyID: actor.CompanyID,
+		UserID:    &actor.UserID, UserName: actor.Name, Action: "UPDATE", Entity: "items",
 		EntityID: upd.Code, Description: "Mengoreksi data barang " + upd.Code + " — " + upd.Name,
 		Reason: in.Reason, Changes: strings.Join(parts, "; "),
 	})

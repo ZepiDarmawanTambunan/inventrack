@@ -54,7 +54,7 @@ export default function PersetujuanPage() {
       <h1>Persetujuan Berjenjang</h1>
       <p className="page-sub">
         Satu antrean untuk peminjaman, mutasi, dan penghapusan. Penghapusan selalu dua jenjang
-        (Pimpinan → Super Admin); mutasi bernilai buku ≥ Rp25 jt juga dua jenjang.
+        (Pimpinan → Owner); mutasi bernilai buku ≥ Rp25 jt juga dua jenjang.
         Pengusul tidak pernah dapat memutus usulannya sendiri.
       </p>
       {error && <div className="error">{error}</div>}

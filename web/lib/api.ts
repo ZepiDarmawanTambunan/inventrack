@@ -11,6 +11,35 @@ export const API_URL = (
   .replace(/\/+$/, "")
   .replace(/\/api\/v1$/, "");
 
+/** Ringkasan langganan efektif perusahaan (SaaS Fase 1). */
+export interface LanggananInfo {
+  status_efektif: "trial" | "aktif" | "kedaluwarsa" | "suspend";
+  jenis?: string; // trial | berbayar | manual
+  berakhir?: string;
+  sisa_hari: number;
+}
+
+/** Paket langganan yang dijual platform (GET /billing/paket). */
+export interface PaketLangganan {
+  id: number;
+  nama: string;
+  durasi_bulan: number;
+  harga: number;
+  keterangan?: string;
+  aktif: boolean;
+  urutan: number;
+}
+
+/** Ringkasan monitoring platform untuk akun Master. */
+export interface RingkasanMaster {
+  total_perusahaan: number;
+  trial: number;
+  aktif: number;
+  kedaluwarsa: number;
+  suspend: number;
+  total_akun: number;
+}
+
 export interface User {
   id: number;
   nama: string;
@@ -22,9 +51,15 @@ export interface User {
   aktif: boolean;
   /** Hak akses efektif dari server (RBAC dinamis): kunci menu & aksi. */
   hak_akses?: { menu: string[]; aksi: string[] };
+  /** SaaS: "master" untuk akun Master platform, "tenant" untuk akun perusahaan. */
+  jenis_akun?: "master" | "tenant";
+  /** SaaS: perusahaan pemilik akun (tidak ada untuk Master). */
+  perusahaan?: { id: number; nama: string };
+  /** SaaS: status langganan efektif perusahaan (tidak ada untuk Master). */
+  langganan?: LanggananInfo;
 }
 
-/** Peran & matriks izinnya (RBAC dinamis, dikelola Super Admin). */
+/** Peran & matriks izinnya (RBAC dinamis, dikelola Owner). */
 export interface RoleInfo {
   id: number;
   nama: string;
@@ -266,7 +301,19 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ email, kata_sandi }),
     }),
+  // SaaS Fase 1: pendaftaran perusahaan baru (publik) — membalas
+  // token + profil Owner pertama (auto-login), termasuk
+  // perusahaan & langganan trial-nya.
+  register: (nama_perusahaan: string, nama: string, email: string, kata_sandi: string) =>
+    request<{ token: string; user: User }>("/auth/register", null, {
+      method: "POST",
+      body: JSON.stringify({ nama_perusahaan, nama, email, kata_sandi }),
+    }),
   me: (token: string) => request<User>("/auth/me", token),
+  // SaaS Fase 1: paket langganan aktif (halaman Langganan).
+  plans: (token: string) => request<PaketLangganan[]>("/billing/paket", token),
+  // SaaS Fase 1: ringkasan monitoring platform (khusus Master).
+  masterSummary: (token: string) => request<RingkasanMaster>("/master/ringkasan", token),
   dashboard: (token: string) => request<DashboardData>("/dashboard", token),
   items: (token: string, params: Record<string, string> = {}) => {
     const qs = new URLSearchParams(
@@ -698,7 +745,7 @@ export const apiM4 = {
     request<UserAdmin>(`/users/${id}`, token, { method: "PUT", body: JSON.stringify(payload) }),
 };
 
-// ---- Paket Dinamis: pengaturan yang dapat diubah Super Admin ----
+// ---- Paket Dinamis: pengaturan yang dapat diubah Owner ----
 
 export interface SettingItem {
   kunci: string;

@@ -146,7 +146,8 @@ func (s *EvidenceService) Upload(actor *util.Claims, refType, refID, kind, asset
 	}
 
 	e := &models.Evidence{
-		RefType: refType, RefID: refID, Kind: kind, FileName: origName,
+		CompanyID: actor.CompanyID,
+		RefType:   refType, RefID: refID, Kind: kind, FileName: origName,
 		// Tipe konten yang disimpan adalah HASIL DETEKSI isi berkas,
 		// bukan klaim pengunggah (temuan ronde review): unduhan
 		// menyajikan tipe ini apa adanya, jadi klaim palsu tidak boleh
@@ -161,10 +162,11 @@ func (s *EvidenceService) Upload(actor *util.Claims, refType, refID, kind, asset
 	}
 	e.ID = id
 	_ = s.Logs.Insert(models.ActivityLog{
-		UserID: &actor.UserID, UserName: actor.Name, Action: "UPLOAD", Entity: "evidence",
+		CompanyID: actor.CompanyID,
+		UserID:    &actor.UserID, UserName: actor.Name, Action: "UPLOAD", Entity: "evidence",
 		EntityID: fmt.Sprint(id), Description: "Mengunggah bukti " + kind + " untuk " + refType + " " + refID,
 	})
-	saved, err := s.Evidence.FindByID(id)
+	saved, err := s.Evidence.FindByID(actor.CompanyID, id)
 	if err == nil && saved != nil {
 		return saved, nil
 	}
@@ -175,8 +177,8 @@ func (s *EvidenceService) Upload(actor *util.Claims, refType, refID, kind, asset
 // sudah ada untuk rujukan itu. Mengembalikan bukti yang ditemukan.
 // Dipakai bersama oleh GR, BAST, label, dan peminjaman — satu aturan,
 // ditulis satu kali di service.
-func RequireKind(repo *repository.EvidenceRepo, refType, refID, kind, pesan string) (*models.Evidence, error) {
-	e, err := repo.FindKind(refType, refID, kind)
+func RequireKind(repo *repository.EvidenceRepo, companyID int64, refType, refID, kind, pesan string) (*models.Evidence, error) {
+	e, err := repo.FindKind(companyID, refType, refID, kind)
 	if err != nil {
 		return nil, err
 	}
@@ -191,8 +193,8 @@ func RequireKind(repo *repository.EvidenceRepo, refType, refID, kind, pesan stri
 // keluar siklus sebelumnya tidak boleh menggerbangi checkout siklus
 // baru, dan foto masuk lama tidak boleh menutup pengembalian baru
 // (bukti basi; temuan uji manual Fase B).
-func RequireKindSince(repo *repository.EvidenceRepo, refType, refID, kind, since, pesan string) (*models.Evidence, error) {
-	e, err := repo.FindKindSince(refType, refID, kind, since)
+func RequireKindSince(repo *repository.EvidenceRepo, companyID int64, refType, refID, kind, since, pesan string) (*models.Evidence, error) {
+	e, err := repo.FindKindSince(companyID, refType, refID, kind, since)
 	if err != nil {
 		return nil, err
 	}

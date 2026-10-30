@@ -38,7 +38,8 @@ type M3Service struct {
 
 func (s *M3Service) log(actor *util.Claims, action, entity, entityID, desc string) {
 	_ = s.Logs.Insert(models.ActivityLog{
-		UserID: &actor.UserID, UserName: actor.Name, Action: action,
+		CompanyID: actor.CompanyID,
+		UserID:    &actor.UserID, UserName: actor.Name, Action: action,
 		Entity: entity, EntityID: entityID, Description: desc,
 	})
 }
@@ -59,7 +60,7 @@ func nilaiBukuItem(it *models.Item) int64 {
 //     berstatus "Dihapuskan" (dengan gerbang foto pemusnahan/lelang
 //     wajib-bersyarat diperiksa SEBELUM keputusan dikonsumsi).
 func (s *M3Service) PutuskanPengajuan(actor *util.Claims, approvalID int64, setuju bool, catatan string) (*models.Approval, error) {
-	a, err := s.Approvals.FindByID(approvalID)
+	a, err := s.Approvals.FindByID(actor.CompanyID, approvalID)
 	if err != nil {
 		return nil, err
 	}
@@ -72,12 +73,12 @@ func (s *M3Service) PutuskanPengajuan(actor *util.Claims, approvalID int64, setu
 	// karena berkas belum diunggah — petugas mengunggah, lalu memutus lagi.
 	var buktiMusnahan *models.Evidence
 	if a.Kind == "Penghapusan" && setuju && a.Stage == a.StagesTotal {
-		d, err := s.Disposals.FindByID(a.RefID)
+		d, err := s.Disposals.FindByID(actor.CompanyID, a.RefID)
 		if err != nil {
 			return nil, err
 		}
 		if d != nil && PerluFotoPemusnahan(d.Reason) {
-			ev, err := s.Evidence.FindKindForAsset("disposals", d.DisposalNo, "foto_pemusnahan", d.ItemCode)
+			ev, err := s.Evidence.FindKindForAsset(actor.CompanyID, "disposals", d.DisposalNo, "foto_pemusnahan", d.ItemCode)
 			if err != nil {
 				return nil, err
 			}
@@ -96,7 +97,7 @@ func (s *M3Service) PutuskanPengajuan(actor *util.Claims, approvalID int64, setu
 
 	switch a.Kind {
 	case "Peminjaman":
-		l, err := s.Loans.FindByID(a.RefID)
+		l, err := s.Loans.FindByID(actor.CompanyID, a.RefID)
 		if err != nil || l == nil {
 			return nil, err
 		}
@@ -111,7 +112,7 @@ func (s *M3Service) PutuskanPengajuan(actor *util.Claims, approvalID int64, setu
 			return nil, err
 		}
 	case "Mutasi":
-		m, err := s.Mutations.FindByID(a.RefID)
+		m, err := s.Mutations.FindByID(actor.CompanyID, a.RefID)
 		if err != nil || m == nil {
 			return nil, err
 		}
@@ -124,7 +125,7 @@ func (s *M3Service) PutuskanPengajuan(actor *util.Claims, approvalID int64, setu
 			return nil, err
 		}
 	case "Penghapusan":
-		d, err := s.Disposals.FindByID(a.RefID)
+		d, err := s.Disposals.FindByID(actor.CompanyID, a.RefID)
 		if err != nil || d == nil {
 			return nil, err
 		}
@@ -134,7 +135,7 @@ func (s *M3Service) PutuskanPengajuan(actor *util.Claims, approvalID int64, setu
 				return nil, err
 			}
 		} else if hasil.Final {
-			baNo, err := s.Disposals.NextBANo(time.Now().Year())
+			baNo, err := s.Disposals.NextBANo(actor.CompanyID, time.Now().Year())
 			if err != nil {
 				return nil, err
 			}
@@ -148,21 +149,21 @@ func (s *M3Service) PutuskanPengajuan(actor *util.Claims, approvalID int64, setu
 			}
 			// Barang TIDAK dihapus dari data: statusnya "Dihapuskan" —
 			// keluar dari hitungan aset aktif dashboard, tetap tertelusur.
-			if err := s.Items.SetItemStatus(d.ItemID, "Dihapuskan"); err != nil {
+			if err := s.Items.SetItemStatus(actor.CompanyID, d.ItemID, "Dihapuskan"); err != nil {
 				return nil, err
 			}
 			s.log(actor, "DISPOSAL_BA", "disposals", d.DisposalNo,
 				fmt.Sprintf("Berita Acara Penghapusan %s terbit untuk %s (%s) — barang keluar dari aset aktif", baNo, d.ItemCode, d.Reason))
 		}
 	}
-	return s.Engine.Ambil(a.ID)
+	return s.Engine.Ambil(actor.CompanyID, a.ID)
 }
 
 // PutuskanPeminjaman adalah jalur persetujuan peminjaman M2 yang kini
 // berjalan di atas mesin generik: mencari pengajuan generik peminjaman
 // itu, lalu mendelegasikan ke PutuskanPengajuan.
 func (s *M3Service) PutuskanPeminjaman(actor *util.Claims, loanID int64, setuju bool, catatan string) (*models.Loan, error) {
-	l, err := s.Loans.FindByID(loanID)
+	l, err := s.Loans.FindByID(actor.CompanyID, loanID)
 	if err != nil {
 		return nil, err
 	}
@@ -172,7 +173,7 @@ func (s *M3Service) PutuskanPeminjaman(actor *util.Claims, loanID int64, setuju 
 	if l.Status != "Menunggu Persetujuan" {
 		return nil, ErrValidasi{"peminjaman tidak dalam status Menunggu Persetujuan"}
 	}
-	a, err := s.Approvals.FindByRef("loans", loanID)
+	a, err := s.Approvals.FindByRef(actor.CompanyID, "loans", loanID)
 	if err != nil {
 		return nil, err
 	}
@@ -182,7 +183,7 @@ func (s *M3Service) PutuskanPeminjaman(actor *util.Claims, loanID int64, setuju 
 	if _, err := s.PutuskanPengajuan(actor, a.ID, setuju, catatan); err != nil {
 		return nil, err
 	}
-	return s.Loans.FindByID(loanID)
+	return s.Loans.FindByID(actor.CompanyID, loanID)
 }
 
 // ---------------- Migrasi / Mutasi massal ----------------
@@ -204,14 +205,14 @@ func (s *M3Service) BuatMutasi(actor *util.Claims, in CreateMutationInput) (*mod
 	if len(in.ItemIDs) == 0 {
 		return nil, ErrValidasi{"pilih minimal satu barang untuk dimutasi"}
 	}
-	loc, err := s.Items.LocationByCode(in.ToLocationCode)
+	loc, err := s.Items.LocationByCode(actor.CompanyID, in.ToLocationCode)
 	if err != nil {
 		return nil, err
 	}
 	if loc == nil {
 		return nil, ErrValidasi{"lokasi tujuan tidak dikenal: " + in.ToLocationCode}
 	}
-	no, err := s.Mutations.NextMutationNo(time.Now().Year())
+	no, err := s.Mutations.NextMutationNo(actor.CompanyID, time.Now().Year())
 	if err != nil {
 		return nil, err
 	}
@@ -219,7 +220,7 @@ func (s *M3Service) BuatMutasi(actor *util.Claims, in CreateMutationInput) (*mod
 	rows := []models.MutationItem{}
 	judulBarang := []string{}
 	for _, id := range in.ItemIDs {
-		it, err := s.Items.FindByID(id)
+		it, err := s.Items.FindByID(actor.CompanyID, id)
 		if err != nil {
 			return nil, err
 		}
@@ -237,7 +238,7 @@ func (s *M3Service) BuatMutasi(actor *util.Claims, in CreateMutationInput) (*mod
 		// sekaligus (pola yang sama dengan penjaga usulan penghapusan
 		// ganda; dulu dua batch aktif berisi barang yang sama sama-sama
 		// lolos dan berlomba mengeksekusi — temuan probe API).
-		if aktif, err := s.Mutations.BatchAktifUntukItem(id); err != nil {
+		if aktif, err := s.Mutations.BatchAktifUntukItem(actor.CompanyID, id); err != nil {
 			return nil, err
 		} else if aktif != nil {
 			return nil, ErrValidasi{"barang " + it.Code + " sudah termasuk batch mutasi berjalan: " + aktif.MutationNo}
@@ -254,6 +255,7 @@ func (s *M3Service) BuatMutasi(actor *util.Claims, in CreateMutationInput) (*mod
 		title = fmt.Sprintf("Mutasi %d barang ke %s", len(rows), loc.Name)
 	}
 	m := &models.Mutation{
+		CompanyID:  actor.CompanyID,
 		MutationNo: no, Title: title, ToLocation: in.ToLocationCode,
 		ScheduleDate: in.ScheduleDate, Note: in.Note,
 		Status: "Menunggu Persetujuan", TotalValue: total, CreatedBy: actor.Name,
@@ -274,16 +276,17 @@ func (s *M3Service) BuatMutasi(actor *util.Claims, in CreateMutationInput) (*mod
 	}
 	s.log(actor, "MUTATION_CREATE", "mutations", m.MutationNo,
 		fmt.Sprintf("Membuat batch mutasi %s: %d barang → %s (nilai buku total Rp%d) — menunggu persetujuan", m.MutationNo, len(rows), loc.Name, total))
-	return s.DetailMutasi(id)
+	return s.DetailMutasi(actor.CompanyID, id)
 }
 
-// DetailMutasi memuat batch + baris barangnya (nama & lokasi tujuan terisi).
-func (s *M3Service) DetailMutasi(id int64) (*models.Mutation, error) {
-	m, err := s.Mutations.FindByID(id)
+// DetailMutasi memuat batch milik tenant + baris barangnya
+// (nama & lokasi tujuan terisi).
+func (s *M3Service) DetailMutasi(companyID, id int64) (*models.Mutation, error) {
+	m, err := s.Mutations.FindByID(companyID, id)
 	if err != nil || m == nil {
 		return m, err
 	}
-	if loc, err := s.Items.LocationByCode(m.ToLocation); err == nil && loc != nil {
+	if loc, err := s.Items.LocationByCode(companyID, m.ToLocation); err == nil && loc != nil {
 		m.ToLocName = loc.Name
 	}
 	rows, err := s.Mutations.Items(id)
@@ -291,11 +294,11 @@ func (s *M3Service) DetailMutasi(id int64) (*models.Mutation, error) {
 		return nil, err
 	}
 	for i := range rows {
-		if it, err := s.Items.FindByID(rows[i].ItemID); err == nil && it != nil {
+		if it, err := s.Items.FindByID(companyID, rows[i].ItemID); err == nil && it != nil {
 			rows[i].ItemName = it.Name
 		}
 		// Bukti verifikasi yang sudah terunggah untuk baris ini.
-		if ev, err := s.Evidence.FindKindForAsset("mutations", m.MutationNo, "foto_verifikasi_mutasi", rows[i].ItemCode); err == nil && ev != nil {
+		if ev, err := s.Evidence.FindKindForAsset(companyID, "mutations", m.MutationNo, "foto_verifikasi_mutasi", rows[i].ItemCode); err == nil && ev != nil {
 			rows[i].EvidenceID = &ev.ID
 		}
 	}
@@ -303,14 +306,15 @@ func (s *M3Service) DetailMutasi(id int64) (*models.Mutation, error) {
 	return m, nil
 }
 
-// DaftarMutasi mendaftar semua batch (ringkas, tanpa baris barang).
-func (s *M3Service) DaftarMutasi() ([]models.Mutation, error) {
-	list, err := s.Mutations.List()
+// DaftarMutasi mendaftar batch milik tenant (ringkas, tanpa
+// baris barang).
+func (s *M3Service) DaftarMutasi(companyID int64) ([]models.Mutation, error) {
+	list, err := s.Mutations.List(companyID)
 	if err != nil {
 		return nil, err
 	}
 	for i := range list {
-		if loc, err := s.Items.LocationByCode(list[i].ToLocation); err == nil && loc != nil {
+		if loc, err := s.Items.LocationByCode(companyID, list[i].ToLocation); err == nil && loc != nil {
 			list[i].ToLocName = loc.Name
 		}
 	}
@@ -324,7 +328,7 @@ func (s *M3Service) DaftarMutasi() ([]models.Mutation, error) {
 // Setelah berpindah, Berita Acara Mutasi bernomor terbit dan perpindahan
 // setiap barang dicatat di log aktivitas.
 func (s *M3Service) EksekusiMutasi(actor *util.Claims, mutationID int64) (*models.Mutation, error) {
-	m, err := s.Mutations.FindByID(mutationID)
+	m, err := s.Mutations.FindByID(actor.CompanyID, mutationID)
 	if err != nil {
 		return nil, err
 	}
@@ -337,7 +341,7 @@ func (s *M3Service) EksekusiMutasi(actor *util.Claims, mutationID int64) (*model
 	if m.Status != "Disetujui" {
 		return nil, ErrValidasi{"batch mutasi belum disetujui (status: " + m.Status + ") — eksekusi wajib menunggu persetujuan berjenjang selesai"}
 	}
-	loc, err := s.Items.LocationByCode(m.ToLocation)
+	loc, err := s.Items.LocationByCode(actor.CompanyID, m.ToLocation)
 	if err != nil {
 		return nil, err
 	}
@@ -353,7 +357,7 @@ func (s *M3Service) EksekusiMutasi(actor *util.Claims, mutationID int64) (*model
 	bukti := map[int64]int64{}
 	kurang := []string{}
 	for _, r := range rows {
-		ev, err := s.Evidence.FindKindForAsset("mutations", m.MutationNo, "foto_verifikasi_mutasi", r.ItemCode)
+		ev, err := s.Evidence.FindKindForAsset(actor.CompanyID, "mutations", m.MutationNo, "foto_verifikasi_mutasi", r.ItemCode)
 		if err != nil {
 			return nil, err
 		}
@@ -366,12 +370,12 @@ func (s *M3Service) EksekusiMutasi(actor *util.Claims, mutationID int64) (*model
 	if len(kurang) > 0 {
 		return nil, ErrValidasi{"foto verifikasi penempatan belum diunggah untuk: " + strings.Join(kurang, ", ")}
 	}
-	baNo, err := s.Mutations.NextBANo(time.Now().Year())
+	baNo, err := s.Mutations.NextBANo(actor.CompanyID, time.Now().Year())
 	if err != nil {
 		return nil, err
 	}
 	for _, r := range rows {
-		if err := s.Items.SetItemLocation(r.ItemID, loc.Code, loc.UnitID); err != nil {
+		if err := s.Items.SetItemLocation(actor.CompanyID, r.ItemID, loc.Code, loc.UnitID); err != nil {
 			return nil, err
 		}
 		if err := s.Mutations.SetItemEvidence(r.ID, bukti[r.ID]); err != nil {
@@ -395,7 +399,7 @@ func (s *M3Service) EksekusiMutasi(actor *util.Claims, mutationID int64) (*model
 	}
 	s.log(actor, "MUTATION_EXECUTE", "mutations", m.MutationNo,
 		fmt.Sprintf("Mengeksekusi batch mutasi %s — Berita Acara Mutasi %s terbit (%d barang → %s)", m.MutationNo, baNo, len(rows), loc.Name))
-	return s.DetailMutasi(mutationID)
+	return s.DetailMutasi(actor.CompanyID, mutationID)
 }
 
 // ---------------- Penghapusan aset ----------------
@@ -429,7 +433,7 @@ func (s *M3Service) UsulkanPenghapusan(actor *util.Claims, in CreateDisposalInpu
 	if !DaftarAlasanPenghapusan[in.Reason] {
 		return nil, ErrValidasi{"alasan penghapusan tidak dikenal: " + in.Reason}
 	}
-	it, err := s.Items.FindByID(in.ItemID)
+	it, err := s.Items.FindByID(actor.CompanyID, in.ItemID)
 	if err != nil {
 		return nil, err
 	}
@@ -442,22 +446,23 @@ func (s *M3Service) UsulkanPenghapusan(actor *util.Claims, in CreateDisposalInpu
 	if it.Status == "Dipinjam" || it.Status == "Dalam Perbaikan" {
 		return nil, ErrValidasi{"barang berstatus " + it.Status + " tidak dapat diusulkan untuk dihapus"}
 	}
-	if aktif, err := s.Disposals.FindActiveByItem(it.ID); err != nil {
+	if aktif, err := s.Disposals.FindActiveByItem(actor.CompanyID, it.ID); err != nil {
 		return nil, err
 	} else if aktif != nil {
 		return nil, ErrValidasi{"barang ini sudah punya usulan penghapusan berjalan: " + aktif.DisposalNo}
 	}
-	ev, err := RequireKindForAsset(s.Evidence, "items", it.Code, "foto_kondisi_terakhir",
+	ev, err := RequireKindForAsset(s.Evidence, actor.CompanyID, "items", it.Code, "foto_kondisi_terakhir",
 		"foto kondisi terakhir barang wajib diunggah sebelum mengusulkan penghapusan")
 	if err != nil {
 		return nil, err
 	}
-	no, err := s.Disposals.NextDisposalNo(time.Now().Year())
+	no, err := s.Disposals.NextDisposalNo(actor.CompanyID, time.Now().Year())
 	if err != nil {
 		return nil, err
 	}
 	buku := nilaiBukuItem(it)
 	d := &models.Disposal{
+		CompanyID:  actor.CompanyID,
 		DisposalNo: no, ItemID: it.ID, ItemCode: it.Code, Reason: in.Reason,
 		Note: in.Note, BookValue: buku, Status: "Menunggu Persetujuan",
 		EvidenceLast: &ev.ID, CreatedBy: actor.Name,
@@ -482,24 +487,25 @@ func (s *M3Service) UsulkanPenghapusan(actor *util.Claims, in CreateDisposalInpu
 }
 
 func (s *M3Service) detailDisposal(d *models.Disposal) (*models.Disposal, error) {
-	if it, err := s.Items.FindByID(d.ItemID); err == nil && it != nil {
+	if it, err := s.Items.FindByID(d.CompanyID, d.ItemID); err == nil && it != nil {
 		d.ItemName = it.Name
 	}
 	return d, nil
 }
 
-// DetailPenghapusan mengambil satu usulan + nama barangnya.
-func (s *M3Service) DetailPenghapusan(id int64) (*models.Disposal, error) {
-	d, err := s.Disposals.FindByID(id)
+// DetailPenghapusan mengambil satu usulan milik tenant + nama
+// barangnya.
+func (s *M3Service) DetailPenghapusan(companyID, id int64) (*models.Disposal, error) {
+	d, err := s.Disposals.FindByID(companyID, id)
 	if err != nil || d == nil {
 		return d, err
 	}
 	return s.detailDisposal(d)
 }
 
-// DaftarPenghapusan mendaftar semua usulan + nama barangnya.
-func (s *M3Service) DaftarPenghapusan() ([]models.Disposal, error) {
-	list, err := s.Disposals.List()
+// DaftarPenghapusan mendaftar usulan milik tenant + nama barangnya.
+func (s *M3Service) DaftarPenghapusan(companyID int64) ([]models.Disposal, error) {
+	list, err := s.Disposals.List(companyID)
 	if err != nil {
 		return nil, err
 	}
@@ -533,7 +539,7 @@ func (s *M3Service) BukaTiket(actor *util.Claims, in CreateTicketInput) (*models
 	if !DaftarJenisPerawatan[in.Kind] {
 		return nil, ErrValidasi{"jenis perawatan harus servis_berkala, kalibrasi, atau perbaikan"}
 	}
-	it, err := s.Items.FindByID(in.ItemID)
+	it, err := s.Items.FindByID(actor.CompanyID, in.ItemID)
 	if err != nil {
 		return nil, err
 	}
@@ -543,12 +549,12 @@ func (s *M3Service) BukaTiket(actor *util.Claims, in CreateTicketInput) (*models
 	if it.Status == "Dihapuskan" {
 		return nil, ErrValidasi{"barang sudah dihapuskan — tidak dapat dirawat"}
 	}
-	if aktif, err := s.Maintenance.FindActiveByItem(it.ID); err != nil {
+	if aktif, err := s.Maintenance.FindActiveByItem(actor.CompanyID, it.ID); err != nil {
 		return nil, err
 	} else if aktif != nil {
 		return nil, ErrValidasi{"barang ini masih punya tiket perawatan aktif: " + aktif.TicketNo}
 	}
-	ev, err := RequireKind(s.Evidence, "items", it.Code, "foto_sebelum",
+	ev, err := RequireKind(s.Evidence, actor.CompanyID, "items", it.Code, "foto_sebelum",
 		"foto sebelum (kondisi awal) wajib diunggah sebelum membuka tiket perawatan")
 	if err != nil {
 		return nil, err
@@ -556,7 +562,7 @@ func (s *M3Service) BukaTiket(actor *util.Claims, in CreateTicketInput) (*models
 	vendorName := ""
 	var vendorID *int64
 	if in.VendorID > 0 {
-		v, err := s.Vendors.FindByID(in.VendorID)
+		v, err := s.Vendors.FindByID(actor.CompanyID, in.VendorID)
 		if err != nil {
 			return nil, err
 		}
@@ -566,12 +572,13 @@ func (s *M3Service) BukaTiket(actor *util.Claims, in CreateTicketInput) (*models
 		vendorName = v.Name
 		vendorID = &v.ID
 	}
-	no, err := s.Maintenance.NextTicketNo(time.Now().Year())
+	no, err := s.Maintenance.NextTicketNo(actor.CompanyID, time.Now().Year())
 	if err != nil {
 		return nil, err
 	}
 	t := &models.MaintenanceTicket{
-		TicketNo: no, ItemID: it.ID, ItemCode: it.Code, Kind: in.Kind,
+		CompanyID: actor.CompanyID,
+		TicketNo:  no, ItemID: it.ID, ItemCode: it.Code, Kind: in.Kind,
 		VendorID: vendorID, VendorName: vendorName, Description: in.Description,
 		ScheduleDate: in.ScheduleDate, Status: "Dalam Perbaikan",
 		StatusBefore: it.Status, EvidenceBefore: &ev.ID,
@@ -581,7 +588,7 @@ func (s *M3Service) BukaTiket(actor *util.Claims, in CreateTicketInput) (*models
 	if err != nil {
 		return nil, err
 	}
-	if err := s.Items.SetItemStatus(it.ID, "Dalam Perbaikan"); err != nil {
+	if err := s.Items.SetItemStatus(actor.CompanyID, it.ID, "Dalam Perbaikan"); err != nil {
 		return nil, err
 	}
 	s.log(actor, "MAINTENANCE_OPEN", "maintenance", t.TicketNo,
@@ -601,7 +608,7 @@ type CloseTicketInput struct {
 // kalibrasi, sertifikat kalibrasi juga wajib. Biaya tercatat dan status
 // barang dipulihkan ke status sebelum tiket dibuka.
 func (s *M3Service) TutupTiket(actor *util.Claims, ticketID int64, in CloseTicketInput) (*models.MaintenanceTicket, error) {
-	t, err := s.Maintenance.FindByID(ticketID)
+	t, err := s.Maintenance.FindByID(actor.CompanyID, ticketID)
 	if err != nil {
 		return nil, err
 	}
@@ -614,19 +621,19 @@ func (s *M3Service) TutupTiket(actor *util.Claims, ticketID int64, in CloseTicke
 	if in.Cost < 0 {
 		return nil, ErrValidasi{"biaya tidak boleh negatif"}
 	}
-	evAfter, err := RequireKind(s.Evidence, "maintenance", t.TicketNo, "foto_sesudah",
+	evAfter, err := RequireKind(s.Evidence, actor.CompanyID, "maintenance", t.TicketNo, "foto_sesudah",
 		"tiket belum dapat ditutup: foto sesudah perawatan wajib diunggah")
 	if err != nil {
 		return nil, err
 	}
-	evInv, err := RequireKind(s.Evidence, "maintenance", t.TicketNo, "invoice_vendor",
+	evInv, err := RequireKind(s.Evidence, actor.CompanyID, "maintenance", t.TicketNo, "invoice_vendor",
 		"tiket belum dapat ditutup: invoice vendor wajib diunggah")
 	if err != nil {
 		return nil, err
 	}
 	var evCert *models.Evidence
 	if t.Kind == "kalibrasi" {
-		evCert, err = RequireKind(s.Evidence, "maintenance", t.TicketNo, "sertifikat_kalibrasi",
+		evCert, err = RequireKind(s.Evidence, actor.CompanyID, "maintenance", t.TicketNo, "sertifikat_kalibrasi",
 			"tiket kalibrasi belum dapat ditutup: sertifikat kalibrasi wajib diunggah")
 		if err != nil {
 			return nil, err
@@ -647,29 +654,30 @@ func (s *M3Service) TutupTiket(actor *util.Claims, ticketID int64, in CloseTicke
 	if pulih == "" {
 		pulih = "Siap Digunakan"
 	}
-	if err := s.Items.SetItemStatus(t.ItemID, pulih); err != nil {
+	if err := s.Items.SetItemStatus(actor.CompanyID, t.ItemID, pulih); err != nil {
 		return nil, err
 	}
 	s.log(actor, "MAINTENANCE_CLOSE", "maintenance", t.TicketNo,
 		fmt.Sprintf("Menutup tiket %s untuk %s — biaya Rp%d tercatat; status barang kembali %s", t.TicketNo, t.ItemCode, in.Cost, pulih))
-	out, err := s.Maintenance.FindByID(ticketID)
+	out, err := s.Maintenance.FindByID(actor.CompanyID, ticketID)
 	if err != nil {
 		return nil, err
 	}
-	if it, err := s.Items.FindByID(t.ItemID); err == nil && it != nil {
+	if it, err := s.Items.FindByID(actor.CompanyID, t.ItemID); err == nil && it != nil {
 		out.ItemName = it.Name
 	}
 	return out, nil
 }
 
-// DaftarTiket mendaftar tiket perawatan + nama barangnya.
-func (s *M3Service) DaftarTiket(status string) ([]models.MaintenanceTicket, error) {
-	list, err := s.Maintenance.List(status)
+// DaftarTiket mendaftar tiket perawatan milik tenant + nama
+// barangnya.
+func (s *M3Service) DaftarTiket(companyID int64, status string) ([]models.MaintenanceTicket, error) {
+	list, err := s.Maintenance.List(companyID, status)
 	if err != nil {
 		return nil, err
 	}
 	for i := range list {
-		if it, err := s.Items.FindByID(list[i].ItemID); err == nil && it != nil {
+		if it, err := s.Items.FindByID(companyID, list[i].ItemID); err == nil && it != nil {
 			list[i].ItemName = it.Name
 		}
 	}
@@ -683,14 +691,14 @@ func (s *M3Service) DaftarTiket(status string) ([]models.MaintenanceTicket, erro
 // bila sisa harinya ≤ ambang terbesar, dan kelompoknya adalah ambang
 // TERKECIL yang masih ≥ sisa hari — pada bawaan, persis perilaku lama
 // (kelompok "90 hari" / "30 hari" / "7 hari" / "Habis").
-func (s *M3Service) PengingatGaransi() ([]models.WarrantyAlert, error) {
-	items, err := s.Items.List(repository.ItemFilter{})
+func (s *M3Service) PengingatGaransi(companyID int64) ([]models.WarrantyAlert, error) {
+	items, err := s.Items.List(repository.ItemFilter{CompanyID: companyID})
 	if err != nil {
 		return nil, err
 	}
 	ambang := []int{90, 30, 7}
 	if s.Settings != nil {
-		ambang = s.Settings.AmbangGaransi()
+		ambang = s.Settings.Untuk(companyID).AmbangGaransi()
 	}
 	out := []models.WarrantyAlert{}
 	today := time.Now().Truncate(24 * time.Hour)
@@ -729,9 +737,9 @@ func (s *M3Service) PengingatGaransi() ([]models.WarrantyAlert, error) {
 
 // RequireKindForAsset memeriksa gerbang bukti per-aset (rujukan + jenis +
 // kode aset) — varian RequireKind untuk bukti yang terikat barang tertentu.
-func RequireKindForAsset(repo *repository.EvidenceRepo, refType, refID, kind, pesan string) (*models.Evidence, error) {
+func RequireKindForAsset(repo *repository.EvidenceRepo, companyID int64, refType, refID, kind, pesan string) (*models.Evidence, error) {
 	// Untuk bukti tingkat aset, ref_id adalah kode aset itu sendiri.
-	e, err := repo.FindKind(refType, refID, kind)
+	e, err := repo.FindKind(companyID, refType, refID, kind)
 	if err != nil {
 		return nil, err
 	}

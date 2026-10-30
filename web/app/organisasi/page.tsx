@@ -1,9 +1,9 @@
 // Organisasi & Unit (M4) — hierarki unit kerja beserta ruangan &
 // pengguna di bawahnya, enam peran sistem dan cakupannya, serta
-// MANAJEMEN PENGGUNA khusus Super Admin: tambah/nonaktifkan akun,
+// MANAJEMEN PENGGUNA khusus Owner: tambah/nonaktifkan akun,
 // peran utama & peran tambahan (untuk unit kecil yang dirangkap),
-// dan ganti kata sandi. Akun Super Admin kedua menutup catatan M3:
-// usulan Super Admin kini bisa difinalkan Super Admin lain.
+// dan ganti kata sandi. Akun Owner kedua menutup catatan M3:
+// usulan Owner kini bisa difinalkan Owner lain.
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
@@ -12,10 +12,10 @@ import { useHak } from "@/lib/hak";
 import { apiM4, apiRoles, type MasterData, type UserAdmin } from "@/lib/api";
 import { useAuthStore } from "@/store/auth";
 
-const PERAN = ["Super Admin", "Admin Inventaris", "Pimpinan / Kepala Unit", "Admin Unit", "Auditor", "Pegawai"];
+const PERAN = ["Owner", "Admin Inventaris", "Pimpinan / Kepala Unit", "Admin Unit", "Auditor", "Pegawai"];
 
 const DESKRIPSI_PERAN: [string, string][] = [
-  ["Super Admin", "Semua unit. Mengelola pengguna & data master, persetujuan jenjang akhir."],
+  ["Owner", "Semua unit. Mengelola pengguna & data master, persetujuan jenjang akhir."],
   ["Admin Inventaris", "Semua unit. Operator pusat: penerimaan, registrasi, label, BAST, perawatan, master."],
   ["Pimpinan / Kepala Unit", "Unitnya + bawahan (di sini: semua unit). Menyetujui pengajuan sesuai jenjang."],
   ["Admin Unit", "Unit sendiri. Mengelola barang unitnya, mengajukan mutasi/penghapusan/peminjaman."],
@@ -29,7 +29,7 @@ export default function OrganisasiPage() {
   const [users, setUsers] = useState<UserAdmin[]>([]);
   const [form, setForm] = useState({ nama: "", email: "", kata_sandi: "", peran: "Pegawai", peran_tambahan: "", unit_id: 0 });
   // Daftar peran untuk pilihan pengguna: sejak RBAC dinamis dibaca
-  // dari database (peran buatan Super Admin ikut muncul); tanpa izin
+  // dari database (peran buatan Owner ikut muncul); tanpa izin
   // roles.manage, enam peran bawaan menjadi cadangan tampilannya.
   const [daftarPeran, setDaftarPeran] = useState<string[]>(PERAN);
   const [error, setError] = useState<string | null>(null);
@@ -116,7 +116,7 @@ export default function OrganisasiPage() {
 
       {isSA ? (
         <div className="card">
-          <h3 style={{ marginTop: 0 }}>Manajemen Pengguna (khusus Super Admin)</h3>
+          <h3 style={{ marginTop: 0 }}>Manajemen Pengguna (khusus Owner)</h3>
           <div className="table-wrap"><table>
             <thead><tr><th>Nama</th><th>Email</th><th>Peran</th><th>Peran Tambahan</th><th>Unit</th><th>Status</th><th>Aksi</th></tr></thead>
             <tbody>
@@ -161,7 +161,7 @@ export default function OrganisasiPage() {
       ) : (
         <div className="card">
           <h3 style={{ marginTop: 0 }}>Manajemen Pengguna</h3>
-          <p className="hint">Hanya Super Admin yang dapat menambah/menonaktifkan pengguna — daftar akun tidak ditampilkan untuk peran lain.</p>
+          <p className="hint">Hanya Owner yang dapat menambah/menonaktifkan pengguna — daftar akun tidak ditampilkan untuk peran lain.</p>
         </div>
       )}
     </AppShell>

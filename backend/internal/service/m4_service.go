@@ -40,7 +40,8 @@ type M4Service struct {
 
 func (s *M4Service) log(actor *util.Claims, action, entity, entityID, desc string) {
 	_ = s.Logs.Insert(models.ActivityLog{
-		UserID: &actor.UserID, UserName: actor.Name, Action: action,
+		CompanyID: actor.CompanyID,
+		UserID:    &actor.UserID, UserName: actor.Name, Action: action,
 		Entity: entity, EntityID: entityID, Description: desc,
 	})
 }
@@ -69,10 +70,10 @@ func (s *M4Service) BuatSesi(actor *util.Claims, in CreateOpnameInput) (*models.
 	if scope != "lokasi" && scope != "unit" && scope != "semua" {
 		return nil, ErrValidasi{"cakupan_tipe harus lokasi, unit, atau semua"}
 	}
-	f := repository.ItemFilter{ScopeUnitID: ScopeOf(actor)}
+	f := repository.ItemFilter{CompanyID: actor.CompanyID, ScopeUnitID: ScopeOf(actor)}
 	switch scope {
 	case "lokasi":
-		loc, err := s.Items.LocationByCode(in.LocationCode)
+		loc, err := s.Items.LocationByCode(actor.CompanyID, in.LocationCode)
 		if err != nil {
 			return nil, err
 		}
@@ -103,7 +104,7 @@ func (s *M4Service) BuatSesi(actor *util.Claims, in CreateOpnameInput) (*models.
 	if len(rows) == 0 {
 		return nil, ErrValidasi{"tidak ada barang pada cakupan itu untuk diperiksa"}
 	}
-	no, err := s.Opname.NextOpnameNo(time.Now().Year())
+	no, err := s.Opname.NextOpnameNo(actor.CompanyID, time.Now().Year())
 	if err != nil {
 		return nil, err
 	}
@@ -120,7 +121,8 @@ func (s *M4Service) BuatSesi(actor *util.Claims, in CreateOpnameInput) (*models.
 		date = time.Now().Format("2006-01-02")
 	}
 	sess := &models.OpnameSession{
-		OpnameNo: no, Title: title, ScopeType: scope,
+		CompanyID: actor.CompanyID,
+		OpnameNo:  no, Title: title, ScopeType: scope,
 		ScopeLocCode: in.LocationCode, ScopeUnitID: in.UnitID,
 		AuditDate: date, LeaderName: leader, Status: "Draf",
 		CreatedBy: actor.Name,
@@ -139,7 +141,7 @@ func (s *M4Service) BuatSesi(actor *util.Claims, in CreateOpnameInput) (*models.
 	s.log(actor, "OPNAME_CREATE", "opname", sess.OpnameNo,
 		fmt.Sprintf("Membuat sesi opname %s (%s) — cakupan %s, %d barang dalam daftar periksa; pemimpin: %s",
 			sess.OpnameNo, title, scope, len(rows), leader))
-	return s.DetailSesi(id)
+	return s.DetailSesi(actor.CompanyID, id)
 }
 
 // ScopeOf mengekstrak cakupan unit pemanggil — sejak RBAC dinamis
@@ -149,14 +151,15 @@ func ScopeOf(actor *util.Claims) *int64 {
 	return scopedUnit(actor)
 }
 
-// DetailSesi memuat sesi + daftar periksa (nama barang terisi) + ringkasan.
-func (s *M4Service) DetailSesi(id int64) (*models.OpnameSession, error) {
-	sess, err := s.Opname.FindByID(id)
+// DetailSesi memuat sesi milik tenant + daftar periksa (nama
+// barang terisi) + ringkasan.
+func (s *M4Service) DetailSesi(companyID, id int64) (*models.OpnameSession, error) {
+	sess, err := s.Opname.FindByID(companyID, id)
 	if err != nil || sess == nil {
 		return sess, err
 	}
 	if sess.ScopeLocCode != "" {
-		if loc, err := s.Items.LocationByCode(sess.ScopeLocCode); err == nil && loc != nil {
+		if loc, err := s.Items.LocationByCode(companyID, sess.ScopeLocCode); err == nil && loc != nil {
 			sess.ScopeLocName = loc.Name
 		}
 	}
@@ -166,7 +169,7 @@ func (s *M4Service) DetailSesi(id int64) (*models.OpnameSession, error) {
 	}
 	stats := &models.OpnameStats{Total: len(rows)}
 	for i := range rows {
-		if it, err := s.Items.FindByID(rows[i].ItemID); err == nil && it != nil {
+		if it, err := s.Items.FindByID(companyID, rows[i].ItemID); err == nil && it != nil {
 			rows[i].ItemName = it.Name
 		}
 		switch rows[i].CheckStatus {
@@ -187,14 +190,15 @@ func (s *M4Service) DetailSesi(id int64) (*models.OpnameSession, error) {
 	return sess, nil
 }
 
-// DaftarSesi mendaftar sesi opname + ringkasan hitungan tiap sesi.
-func (s *M4Service) DaftarSesi(status string) ([]models.OpnameSession, error) {
-	list, err := s.Opname.List(status)
+// DaftarSesi mendaftar sesi opname milik tenant + ringkasan
+// hitungan tiap sesi.
+func (s *M4Service) DaftarSesi(companyID int64, status string) ([]models.OpnameSession, error) {
+	list, err := s.Opname.List(companyID, status)
 	if err != nil {
 		return nil, err
 	}
 	for i := range list {
-		full, err := s.DetailSesi(list[i].ID)
+		full, err := s.DetailSesi(companyID, list[i].ID)
 		if err == nil && full != nil {
 			list[i].Stats = full.Stats
 			list[i].ScopeLocName = full.ScopeLocName
@@ -223,7 +227,7 @@ type MarkOpnameInput struct {
 //   - Pemeriksa dicatat per baris — baris yang sama boleh ditandai
 //     ulang petugas lain selama sesi masih Draf (pekerjaan berganti shift).
 func (s *M4Service) TandaiPeriksa(actor *util.Claims, sessionID int64, in MarkOpnameInput) (*models.OpnameSession, error) {
-	sess, err := s.Opname.FindByID(sessionID)
+	sess, err := s.Opname.FindByID(actor.CompanyID, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -240,7 +244,7 @@ func (s *M4Service) TandaiPeriksa(actor *util.Claims, sessionID int64, in MarkOp
 	if row == nil {
 		return nil, ErrValidasi{"barang itu tidak ada dalam daftar periksa sesi ini"}
 	}
-	it, err := s.Items.FindByID(in.ItemID)
+	it, err := s.Items.FindByID(actor.CompanyID, in.ItemID)
 	if err != nil || it == nil {
 		return nil, ErrTidakKetemu{"barang tidak ditemukan"}
 	}
@@ -253,9 +257,9 @@ func (s *M4Service) TandaiPeriksa(actor *util.Claims, sessionID int64, in MarkOp
 	case "Ditemukan":
 		// Foto temuan dipakai bila ada (tidak wajib untuk barang yang
 		// ditemukan dalam kondisi sesuai data).
-		bukti, _ = s.Evidence.FindKindForAsset("opname", sess.OpnameNo, "foto_temuan_opname", it.Code)
+		bukti, _ = s.Evidence.FindKindForAsset(actor.CompanyID, "opname", sess.OpnameNo, "foto_temuan_opname", it.Code)
 	case "Tidak Ditemukan":
-		ev, err := s.Evidence.FindKindForAsset("opname", sess.OpnameNo, "foto_lokasi_kosong", it.Code)
+		ev, err := s.Evidence.FindKindForAsset(actor.CompanyID, "opname", sess.OpnameNo, "foto_lokasi_kosong", it.Code)
 		if err != nil {
 			return nil, err
 		}
@@ -267,12 +271,12 @@ func (s *M4Service) TandaiPeriksa(actor *util.Claims, sessionID int64, in MarkOp
 		if strings.TrimSpace(in.ConditionFound) == "" {
 			return nil, ErrValidasi{"kondisi yang ditemukan wajib diisi untuk hasil Selisih Kondisi"}
 		}
-		bukti, _ = s.Evidence.FindKindForAsset("opname", sess.OpnameNo, "foto_temuan_opname", it.Code)
+		bukti, _ = s.Evidence.FindKindForAsset(actor.CompanyID, "opname", sess.OpnameNo, "foto_temuan_opname", it.Code)
 		// Kondisi master diperbarui mengikuti temuan fisik — tercatat
 		// sebagai perubahan sebelum → sesudah di log aktivitas.
 		if in.ConditionFound != it.Condition {
 			old := it.Condition
-			if err := s.Items.SetItemCondition(it.ID, in.ConditionFound); err != nil {
+			if err := s.Items.SetItemCondition(actor.CompanyID, it.ID, in.ConditionFound); err != nil {
 				return nil, err
 			}
 			s.log(actor, "OPNAME_CONDITION", "items", it.Code,
@@ -296,7 +300,7 @@ func (s *M4Service) TandaiPeriksa(actor *util.Claims, sessionID int64, in MarkOp
 	s.log(actor, "OPNAME_CHECK", "opname", sess.OpnameNo,
 		fmt.Sprintf("Memeriksa %s pada opname %s: hasil %s%s", it.Code, sess.OpnameNo, in.Result,
 			map[bool]string{true: " (kondisi ditemukan: " + in.ConditionFound + ")", false: ""}[in.ConditionFound != ""]))
-	return s.DetailSesi(sessionID)
+	return s.DetailSesi(actor.CompanyID, sessionID)
 }
 
 // FinalisasiSesi menutup sesi: semua baris wajib sudah diperiksa, lalu
@@ -310,7 +314,7 @@ func (s *M4Service) TandaiPeriksa(actor *util.Claims, sessionID int64, in MarkOp
 // Selisih kondisi ringan (mis. "Rusak Ringan", "Perlu Perbaikan") cukup
 // tercatat sebagai pembaruan kondisi + log, tanpa usulan penghapusan.
 func (s *M4Service) FinalisasiSesi(actor *util.Claims, sessionID int64) (*models.OpnameSession, error) {
-	sess, err := s.DetailSesi(sessionID)
+	sess, err := s.DetailSesi(actor.CompanyID, sessionID)
 	if err != nil || sess == nil {
 		return nil, ErrTidakKetemu{"sesi opname tidak ditemukan"}
 	}
@@ -321,11 +325,11 @@ func (s *M4Service) FinalisasiSesi(actor *util.Claims, sessionID int64) (*models
 		return nil, ErrValidasi{fmt.Sprintf("sesi belum dapat difinalisasi: %d dari %d barang belum diperiksa",
 			sess.Stats.Total-sess.Stats.Checked, sess.Stats.Total)}
 	}
-	baNo, err := s.Opname.NextBANo(time.Now().Year())
+	baNo, err := s.Opname.NextBANo(actor.CompanyID, time.Now().Year())
 	if err != nil {
 		return nil, err
 	}
-	raw, err := s.Opname.FindByID(sessionID)
+	raw, err := s.Opname.FindByID(actor.CompanyID, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -360,19 +364,20 @@ func (s *M4Service) FinalisasiSesi(actor *util.Claims, sessionID int64) (*models
 		if alasan == "" {
 			continue
 		}
-		it, err := s.Items.FindByID(row.ItemID)
+		it, err := s.Items.FindByID(actor.CompanyID, row.ItemID)
 		if err != nil || it == nil || it.Status == "Dihapuskan" {
 			continue
 		}
-		if aktif, err := s.Disposals.FindActiveByItem(it.ID); err == nil && aktif != nil {
+		if aktif, err := s.Disposals.FindActiveByItem(actor.CompanyID, it.ID); err == nil && aktif != nil {
 			followUps = append(followUps, aktif.DisposalNo+" (sudah berjalan)")
 			continue
 		}
-		no, err := s.Disposals.NextDisposalNo(time.Now().Year())
+		no, err := s.Disposals.NextDisposalNo(actor.CompanyID, time.Now().Year())
 		if err != nil {
 			return nil, err
 		}
 		d := &models.Disposal{
+			CompanyID:  actor.CompanyID,
 			DisposalNo: no, ItemID: it.ID, ItemCode: it.Code, Reason: alasan,
 			Note: fmt.Sprintf("Tindak lanjut Berita Acara Opname %s (sesi %s): %s", baNo, sess.OpnameNo,
 				map[bool]string{true: "barang tidak ditemukan saat pemeriksaan fisik", false: "kondisi ditemukan Rusak Berat saat opname"}[alasan == "Hilang"]),
@@ -399,7 +404,7 @@ func (s *M4Service) FinalisasiSesi(actor *util.Claims, sessionID int64) (*models
 			fmt.Sprintf("Selisih opname %s untuk %s menjadi usulan penghapusan %s (pengajuan %s) — menunggu persetujuan berjenjang",
 				sess.OpnameNo, it.Code, d.DisposalNo, a.ApprovalNo))
 	}
-	out, err := s.DetailSesi(sessionID)
+	out, err := s.DetailSesi(actor.CompanyID, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -412,6 +417,7 @@ func (s *M4Service) FinalisasiSesi(actor *util.Claims, sessionID int64) (*models
 // activeItems memuat barang dalam cakupan pemanggil, tanpa yang sudah
 // dihapuskan — basis semua laporan resmi.
 func (s *M4Service) activeItems(actor *util.Claims, f repository.ItemFilter) ([]models.Item, error) {
+	f.CompanyID = actor.CompanyID
 	f.ScopeUnitID = ScopeOf(actor)
 	items, err := s.Items.List(f)
 	if err != nil {
@@ -445,7 +451,7 @@ func (s *M4Service) LaporanKIB(actor *util.Claims, kategori string) (*models.KIB
 // jawab dari kolom lokasi, atau — bila kosong — penanggung jawab
 // terbanyak dari barang yang tercatat di lokasi itu.
 func (s *M4Service) LaporanDBR(actor *util.Claims) ([]models.DBRRoom, error) {
-	locs, err := s.Items.ListLocations()
+	locs, err := s.Items.ListLocations(actor.CompanyID)
 	if err != nil {
 		return nil, err
 	}
@@ -537,7 +543,7 @@ func (s *M4Service) LaporanSemesteran(actor *util.Claims, tahun, semester int) (
 		rep.ByCategory[idx].AcquisitionValue += it.AcquisitionValue
 		rep.ByCategory[idx].BookValue += it.BookValue
 	}
-	if grs, err := s.GRs.List(); err == nil {
+	if grs, err := s.GRs.List(actor.CompanyID); err == nil {
 		for _, g := range grs {
 			if inPeriod(g.CreatedAt) {
 				rep.ReceiptsCount++
@@ -545,7 +551,7 @@ func (s *M4Service) LaporanSemesteran(actor *util.Claims, tahun, semester int) (
 			}
 		}
 	}
-	if muts, err := s.Mutations.List(); err == nil {
+	if muts, err := s.Mutations.List(actor.CompanyID); err == nil {
 		for _, m := range muts {
 			if m.Status == "Dieksekusi" && inPeriod(m.ExecutedAt) {
 				rep.MutationsCount++
@@ -555,7 +561,7 @@ func (s *M4Service) LaporanSemesteran(actor *util.Claims, tahun, semester int) (
 			}
 		}
 	}
-	if disps, err := s.Disposals.List(); err == nil {
+	if disps, err := s.Disposals.List(actor.CompanyID); err == nil {
 		for _, d := range disps {
 			if d.BANo != "" && inPeriod(d.CreatedAt) {
 				rep.DisposalsCount++
@@ -563,7 +569,7 @@ func (s *M4Service) LaporanSemesteran(actor *util.Claims, tahun, semester int) (
 			}
 		}
 	}
-	if loans, err := s.Loans.List(); err == nil {
+	if loans, err := s.Loans.List(actor.CompanyID); err == nil {
 		for _, l := range loans {
 			if inPeriod(l.CreatedAt) {
 				rep.LoansCount++
@@ -622,7 +628,7 @@ func (s *M4Service) LaporanPenyusutan(actor *util.Claims) ([]models.Depreciation
 // keadaan entitas pemiliknya.
 func (s *M4Service) DaftarDokumen(actor *util.Claims) ([]models.Document, error) {
 	docs := []models.Document{}
-	if basts, err := s.Basts.List(); err == nil {
+	if basts, err := s.Basts.List(actor.CompanyID); err == nil {
 		for _, b := range basts {
 			docs = append(docs, models.Document{
 				Kind: "BAST", No: b.BastNo,
@@ -631,7 +637,7 @@ func (s *M4Service) DaftarDokumen(actor *util.Claims) ([]models.Document, error)
 			})
 		}
 	}
-	if muts, err := s.Mutations.List(); err == nil {
+	if muts, err := s.Mutations.List(actor.CompanyID); err == nil {
 		for _, m := range muts {
 			if m.BastNo == "" {
 				continue
@@ -643,7 +649,7 @@ func (s *M4Service) DaftarDokumen(actor *util.Claims) ([]models.Document, error)
 			})
 		}
 	}
-	if disps, err := s.Disposals.List(); err == nil {
+	if disps, err := s.Disposals.List(actor.CompanyID); err == nil {
 		for _, d := range disps {
 			if d.BANo == "" {
 				continue
@@ -655,7 +661,7 @@ func (s *M4Service) DaftarDokumen(actor *util.Claims) ([]models.Document, error)
 			})
 		}
 	}
-	if sessions, err := s.Opname.List("Final"); err == nil {
+	if sessions, err := s.Opname.List(actor.CompanyID, "Final"); err == nil {
 		for _, sn := range sessions {
 			docs = append(docs, models.Document{
 				Kind: "BA Opname", No: sn.BANo,
@@ -694,7 +700,7 @@ func (s *M4Service) ScanLookup(actor *util.Claims, kode string) (*models.ScanRes
 	if kode == "" {
 		return nil, ErrValidasi{"kode aset kosong — pindai QR atau ketik kode aset"}
 	}
-	it, err := s.Items.FindByCode(kode)
+	it, err := s.Items.FindByCode(actor.CompanyID, kode)
 	if err != nil {
 		return nil, err
 	}
@@ -714,7 +720,7 @@ func (s *M4Service) ScanLookup(actor *util.Claims, kode string) (*models.ScanRes
 	if actorHas(actor, "scan.report") && it.Status != "Dihapuskan" {
 		res.Actions = append(res.Actions, "lapor_rusak")
 	}
-	if sess, err := s.Opname.ActiveDraftForItem(it.ID); err == nil && sess != nil {
+	if sess, err := s.Opname.ActiveDraftForItem(actor.CompanyID, it.ID); err == nil && sess != nil {
 		if actorHas(actor, "opname.mark") {
 			res.Actions = append(res.Actions, "tandai_opname")
 			res.OpnameID = sess.ID
@@ -732,7 +738,7 @@ func (s *M4Service) ScanLookup(actor *util.Claims, kode string) (*models.ScanRes
 // Laporan TIDAK mengubah data barang — petugas yang menindaklanjuti
 // (membuka tiket perawatan bergerbang foto seperti biasa).
 func (s *M4Service) LaporRusak(actor *util.Claims, kode, catatan string) (*models.Item, error) {
-	it, err := s.Items.FindByCode(strings.TrimSpace(kode))
+	it, err := s.Items.FindByCode(actor.CompanyID, strings.TrimSpace(kode))
 	if err != nil {
 		return nil, err
 	}
@@ -745,7 +751,7 @@ func (s *M4Service) LaporRusak(actor *util.Claims, kode, catatan string) (*model
 	s.log(actor, "LAPOR_RUSAK", "items", it.Code,
 		fmt.Sprintf("Laporan rusak dari scan QR untuk %s (%s): %s", it.Code, it.Name, catatan))
 	if s.Notif != nil {
-		_, _ = s.Notif.Emit("laporan_rusak",
+		_, _ = s.Notif.Emit(actor.CompanyID, "laporan_rusak",
 			"Laporan barang rusak — "+it.Code,
 			fmt.Sprintf("%s (%s) dilaporkan %s dari lapangan: %s", it.Code, it.Name, actor.Name, catatan),
 			"items", it.Code)
@@ -758,21 +764,21 @@ func (s *M4Service) LaporRusak(actor *util.Claims, kode, catatan string) (*model
 // Denah menyusun hierarki gedung → lantai → ruangan (+ jumlah barang
 // aktif per ruangan) dan daftar gudang + zona — bahan visual denah.
 func (s *M4Service) Denah(actor *util.Claims) (map[string]any, error) {
-	buildings, err := s.Master.ListBuildings()
+	buildings, err := s.Master.ListBuildings(actor.CompanyID)
 	if err != nil {
 		return nil, err
 	}
-	floors, err := s.Master.ListFloors()
+	floors, err := s.Master.ListFloors(actor.CompanyID)
 	if err != nil {
 		return nil, err
 	}
-	rooms, err := s.Master.ListRooms()
+	rooms, err := s.Master.ListRooms(actor.CompanyID)
 	if err != nil {
 		return nil, err
 	}
 	scope := ScopeOf(actor)
 	counts := map[string]int{}
-	if items, err := s.Items.List(repository.ItemFilter{ScopeUnitID: scope}); err == nil {
+	if items, err := s.Items.List(repository.ItemFilter{CompanyID: actor.CompanyID, ScopeUnitID: scope}); err == nil {
 		for _, it := range items {
 			if it.Status != "Dihapuskan" {
 				counts[it.LocationCode]++
@@ -807,12 +813,12 @@ func (s *M4Service) Denah(actor *util.Claims) (map[string]any, error) {
 	if denah == nil {
 		denah = []models.FloorplanFloor{}
 	}
-	warehouses, err := s.Master.ListWarehouses()
+	warehouses, err := s.Master.ListWarehouses(actor.CompanyID)
 	if err != nil {
 		return nil, err
 	}
 	for i := range warehouses {
-		zones, err := s.Master.ListZones(warehouses[i].ID)
+		zones, err := s.Master.ListZones(actor.CompanyID, warehouses[i].ID)
 		if err == nil {
 			warehouses[i].Zones = zones
 		}

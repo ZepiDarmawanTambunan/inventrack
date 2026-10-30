@@ -17,9 +17,9 @@ func TestMatriksBawaanMeniruPenegakanLama(t *testing.T) {
 		izin  string
 		ingin bool
 	}{
-		{models.RoleSuperAdmin, "settings.update", true},
-		{models.RoleSuperAdmin, "users.manage", true},
-		{models.RoleSuperAdmin, "roles.manage", true},
+		{models.RoleOwner, "settings.update", true},
+		{models.RoleOwner, "users.manage", true},
+		{models.RoleOwner, "roles.manage", true},
 		{models.RoleAdminInventaris, "settings.update", false},
 		{models.RoleAdminInventaris, "users.manage", false},
 		{models.RoleAdminInventaris, "master.manage", true},
@@ -61,7 +61,7 @@ func TestGabunganPeranTambahan(t *testing.T) {
 
 func TestIzinDatabaseMengalahkanBawaan(t *testing.T) {
 	// Bila klaim membawa daftar dari DB (bahkan kosong untuk bawaan),
-	// daftar itu yang berlaku — perubahan matriks Super Admin menang.
+	// daftar itu yang berlaku — perubahan matriks Owner menang.
 	if rbac.Has([]string{}, models.RolePegawai, "", "loans.create") {
 		t.Error("daftar izin DB kosong harus berarti tanpa izin")
 	}
@@ -98,13 +98,15 @@ func TestKatalogKonsisten(t *testing.T) {
 			}
 		}
 	}
-	if len(rbac.MenuKeys) != 19 {
-		t.Errorf("MenuKeys harus 19, dapat %d", len(rbac.MenuKeys))
+	// 21 menu sejak SaaS Fase 1: 19 menu aplikasi lama + langganan
+	// + tiket (menu tiket tampil mulai Fase 4, kuncinya sudah ada).
+	if len(rbac.MenuKeys) != 21 {
+		t.Errorf("MenuKeys harus 21, dapat %d", len(rbac.MenuKeys))
 	}
-	// Izin inti Super Admin harus selalu ada di matriks bawaannya.
-	for _, core := range rbac.CoreSuperAdmin {
-		if !rbac.Has(nil, models.RoleSuperAdmin, "", core) {
-			t.Errorf("Super Admin bawaan kehilangan izin inti %q", core)
+	// Izin inti Owner harus selalu ada di matriks bawaannya.
+	for _, core := range rbac.CoreOwner {
+		if !rbac.Has(nil, models.RoleOwner, "", core) {
+			t.Errorf("Owner bawaan kehilangan izin inti %q", core)
 		}
 	}
 }

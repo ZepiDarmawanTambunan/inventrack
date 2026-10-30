@@ -1974,3 +1974,192 @@ Langkah & hasil dari volume kosong:
    (MySQL + API :8080 + web :3000) dipulihkan dan diverifikasi
    (health 200, dashboard kanonik, DB utama tetap seed murni);
    regresi `scripts/e2e.sh` (DB uji) tetap **343/343**.
+
+## 22. SaaS Fase 1 — Fondasi Multi-Tenant, Master/Owner, Pendaftaran, Trial & Kunci Langganan (2026-10-30)
+
+Permintaan: InvenTrack diubah menjadi SaaS — paket langganan
+1/6/12 bulan + trial 1 bulan; daftar/login email/kata sandi (Google
+menyusul); akun **Master** (pemilik platform) mengelola paket,
+biaya, token Midtrans & mode, token Google Auth, monitoring
+perusahaan & akun; **Owner** = akun perusahaan pertama yang
+mendaftar dan membuat akun turunan; tiket pengaduan Owner → Master
+dengan progres. Rancangan disetujui utuh; fase ini mengerjakan
+**fondasinya saja** — billing Midtrans, panel Master penuh, Google
+OAuth, dan tiket adalah fase berikutnya (skema tabelnya sudah
+disiapkan sekarang).
+
+### 22.1 Migrasi 000007_saas — skema tenancy
+
+- Tabel `companies` (id, nama, status `aktif`/`suspend`,
+  dibuat_pada). Backfill: perusahaan id=1 "PT Nusantara Karya"
+  dibuat di migrasi; **semua** baris lama mendapat `company_id = 1`
+  (kolom ditambah NULL → diisi → dijadikan NOT NULL DEFAULT 1).
+- `users`: + `company_id` NULL (NULL hanya untuk Master) +
+  `is_master`. `users.email` tetap **UNIK GLOBAL** — satu alamat =
+  satu akun di seluruh platform.
+- `company_id` (NOT NULL, terindeks) ditambahkan ke **semua tabel
+  akar tenant**: organizations, units, buildings, floors, rooms,
+  warehouses, warehouse_zones, categories, vendors, items,
+  consumable_stocks, activity_logs, evidence_files, goods_receipts,
+  basts, loans, approvals, mutations, disposals,
+  maintenance_tickets, opname_sessions, notifications,
+  notification_settings, roles, settings. Indeks unik yang dulu
+  global dilonggarkan menjadi per-tenant: categories(name),
+  rooms(code), warehouses(code), items(code),
+  consumable_stocks(code), roles(name), settings — kunci utama
+  settings berubah menjadi `(company_id, setting_key)`.
+- **Pengecualian anak-via-induk** (didokumentasikan sesuai
+  rancangan): `mutation_items`, `opname_items`, `approval_actions`,
+  dan `role_permissions` TIDAK membawa company_id — keempatnya
+  selalu diakses lewat induknya yang ber-company_id (batch/sesi/
+  pengajuan/peran), dan setiap query induk kini tersaring tenant,
+  jadi tidak ada jalur baca yang melewati induk. warehouse_zones
+  sebenarnya anak warehouses, tetapi ikut diberi company_id karena
+  murah dan di-query langsung oleh repo zona.
+- Rename peran puncak: baris roles "Super Admin" tenant 1 **diubah
+  nama di tempat** menjadi **Owner** (id & matriks izinnya sama);
+  `users.role`/`extra_role` bernilai "Super Admin" ikut diganti.
+- Tabel platform (skema sekarang, logika fase berikut): `plans`
+  (nama, durasi_bulan, harga, keterangan, aktif, urutan),
+  `subscriptions` (company_id, plan_id NULL untuk trial/manual,
+  jenis trial/berbayar/manual, status baris, mulai, berakhir),
+  `payments` (order_id unik, jumlah, status, snap_token, payload,
+  paid_at), `platform_settings` (kunci PK, nilai_terenkripsi —
+  tempat token Midtrans & Google terenkripsi di Fase 2/3).
+- Down membalikkan semuanya (nama peran kembali, unik global,
+  kolom & tabel SaaS dibuang). **Batas jujur down**: mengembalikan
+  indeks unik global akan gagal bila saat itu sudah ada data
+  multi-tenant yang duplikat antar perusahaan (dua kategori
+  bernama sama di dua tenant, dst.) — wajar untuk DB uji; produksi
+  tidak melakukan down lintas fase ini tanpa pembersihan data.
+
+### 22.2 Plumbing tenant di backend
+
+- **JWT** membawa `company_id` + `is_master`; `AuthChecked`
+  menyegarkannya dari baris pengguna DB pada setiap request
+  (bersama pola lama: peran/izin/cakupan). Klaim disusun satu
+  sumber (`service.KlaimUntuk`) untuk login & register.
+- **Semua repository tenant menyaring company_id**: pola yang
+  dipakai — (a) method baca/list/next-number menerima `companyID`
+  eksplisit dari service (yang mengambilnya dari `actor.CompanyID`);
+  (b) method ubah memakai `company_id` dari struct yang sudah
+  termuat tersaring sebagai pengaman Where; (c) insert mengisi
+  `CompanyID` dari actor di service. Penomoran dokumen (GR, BAST,
+  PJ, APR, MIG, DSP, SRV, OPN, BA*) kini **per perusahaan**.
+  Agregat dashboard & semua laporan resmi ikut tersaring (sumbernya
+  daftar barang/stok/lokasi per tenant).
+- **Settings per-tenant**: `SettingsService.Untuk(companyID)`
+  (salinan dangkal terikat tenant) dipakai handler, mesin
+  persetujuan (aturan jenjang per perusahaan), notifikasi (template
+  per perusahaan), dan kop cetak. `SeedTenantDefaults(companyID)`
+  membuat 6 peran dari `rbac.DefaultMatrix` + baris organizations +
+  `org.nama` = nama perusahaan untuk tenant baru.
+- **RBAC per-tenant**: roles milik tenant; anti-terkunci Owner
+  dihitung **dalam tenant yang sama** (Owner aktif terakhir
+  perusahaan itu). Matriks Owner = matriks puncak lama (semua
+  katalog) + izin baru; Admin Inventaris TIDAK diberi izin baru.
+- **Penjaga grup route**: `TenantOnly` menolak token Master dari
+  seluruh modul aplikasi dengan 403 berpesan "Akun Master tidak
+  mengakses data perusahaan…"; `RequireMaster` menjaga
+  `/api/v1/master/*` (token tenant → 403). `/auth/me` berada di
+  luar kedua grup — Master dan tenant terkunci tetap dapat
+  membacanya.
+- **Akun Master seed**: `master@inventrack.local` / kata sandi
+  bawaan yang sama seperti akun contoh (terdokumentasi, **wajib
+  diganti**), nama "Master InvenTrack", company_id NULL,
+  is_master=1, peran "Master", `hak_akses` kosong tegas — ia tidak
+  memiliki izin tenant apa pun. Master dibuat oleh
+  `database.SeedPlatform` yang berjalan **setiap boot** (idempoten)
+  bersama perusahaan 1, tiga paket bawaan, dan langganan manual
+  +10 tahun untuk tenant 1 agar demo & regresi tidak terkunci.
+
+### 22.3 Pendaftaran, trial & kunci langganan
+
+- `POST /api/v1/auth/register` {nama_perusahaan, nama, email,
+  kata_sandi ≥ 8}: validasi Bahasa Indonesia; email dobel →
+  **409**; satu transaksi DB: company → `SeedTenantDefaults` →
+  user Owner → subscription trial (mulai sekarang, berakhir
+  **+30 hari**). Balas `{token, user}` (auto-login) dengan profil
+  sudah diperkaya perusahaan + langganan.
+- **Status efektif dihitung**, tidak disimpan: dari subscription
+  terakhir + status perusahaan — `suspend` (companies.status)
+  menang atas segalanya; berakhir < sekarang → `kedaluwarsa`;
+  jenis trial & masih berlaku → `trial`; selain itu `aktif`.
+  `sisa_hari` dibulatkan ke atas. `/auth/me` & login menyertakan
+  `jenis_akun`, `perusahaan {id, nama}`, `langganan
+  {status_efektif, jenis, berakhir, sisa_hari}`.
+- `SubscriptionGuard` (tenant saja, sesudah AuthChecked):
+  kedaluwarsa → **402** `{code: "LANGGANAN_BERAKHIR"}`;
+  suspend → **402** `{code: "PERUSAHAAN_DISUSP"}`. Allowlist
+  prefix: `/auth/me`, `/billing/*`, `/tiket/*`, `/platform/*`
+  (jalur fase berikut diizinkan dari sekarang).
+- `GET /api/v1/billing/paket` — paket aktif untuk halaman
+  Langganan (termasuk saat terkunci). `GET /api/v1/master/ringkasan`
+  — hitungan perusahaan per status + total akun untuk panel Master.
+- **Katalog izin baru** (rbac): `menu.langganan`, `billing.kelola`
+  (grup Langganan), `menu.tiket`, `tiket.buat`, `tiket.balas`
+  (grup Tiket Pengaduan — dipakai Fase 4). Menu kini **21**.
+  Owner satu-satunya pemegang izin baru di matriks bawaan.
+
+### 22.4 Frontend fase ini
+
+- `/daftar`: formulir pendaftaran → register → dashboard; tautan
+  timbal-balik dengan `/login`; login Master dialihkan ke panel
+  Master.
+- Panel Master di **`/platform`** (ringkasan dari
+  `/master/ringkasan`) — BUKAN `/master`, karena jalur itu sudah
+  lama adalah halaman **Data Master** milik tenant; menimpanya
+  akan merusak modul yang ada.
+- Sidebar: nama perusahaan **dinamis** dari `/auth/me`; lencana
+  langganan di kartu pengguna ("Trial • sisa X hari" / "Aktif s.d.
+  <tgl>" / "Berakhir" / "Ditangguhkan"); menu **Langganan** tampil
+  untuk pemegang `menu.langganan` (menu Tiket sengaja belum
+  ditampilkan — halamannya Fase 4).
+- Layar kunci di AppShell: status `kedaluwarsa`/`suspend` dari
+  `/auth/me` menggantikan konten dengan penjelasan + tombol ke
+  `/langganan` + keluar. `/langganan`: status efektif + daftar
+  paket + catatan pembayaran menyusul (Fase 2).
+
+### 22.5 Verifikasi fase ini
+
+- Migrasi naik/turun bersih di DB uji (reset penuh e2e: turun ke
+  0 → naik ke **versi 7** → seed).
+- `scripts/e2e.sh`: **384/384 pemeriksaan lulus** — seluruh seksi
+  lama (S1–S22) hijau dalam konteks tenant 1 (asersi peran puncak
+  disesuaikan ke "Owner"; menu Owner 21), ditambah seksi baru
+  **S23 (40 pemeriksaan)**: register B → daftar barang kosong →
+  buat barang di B → token A ambil barang B **404** & sebaliknya
+  **404** (termasuk scan kode A) → pengguna B hanya berisi B →
+  peran B = 6 bawaan dengan Owner → settings org B berubah tanpa
+  memengaruhi A → token Master ke endpoint tenant **403** →
+  token tenant ke `/master/ringkasan` **403** → register email
+  dobel **409** → berakhir B digeser ke masa lalu (SQL uji) →
+  endpoint barang B **402 LANGGANAN_BERAKHIR**, `/auth/me` &
+  `/billing/paket` tetap **200**, tenant A tidak terkunci. Data B
+  dibersihkan lagi di akhir S23 agar migrasi turun saat reset
+  tidak tersangkut unik global (lihat batas down di 22.1).
+- `go build`/`go vet`/`go test`/`gofmt` bersih; `tsc --noEmit` &
+  `next build` bersih (route baru /daftar, /langganan, /platform
+  terdaftar). DB utama di-reseed bentuk SaaS & stack native
+  di-restart dengan build baru.
+
+### 22.6 Peta fase berikutnya (disiapkan skemanya di fase ini)
+
+- **Fase 2 — Billing**: checkout Midtrans Snap memakai `plans` &
+  `payments` (order_id, snap_token, payload); webhook bertanda
+  tangan → subscription berbayar baru dengan berakhir =
+  **menumpuk** dari berakhir langganan berjalan (bukan dari
+  tanggal bayar); token & mode sandbox/production dari
+  `platform_settings` terenkripsi.
+- **Fase 3 — Panel Master penuh**: CRUD paket & biaya, pengaturan
+  token Midtrans/Google (terenkripsi di `platform_settings`),
+  monitoring perusahaan & akun per baris, suspend/aktifkan &
+  perpanjangan manual (jenis `manual` sudah dikenal status
+  efektif).
+- **Fase 3/4 — Google OAuth**: kredensial dari `platform_settings`;
+  mencocokkan email akun yang ada; pendaftaran perusahaan baru
+  lewat Google memakai jalur `Register` yang sama.
+- **Fase 4 — Tiket pengaduan**: izin `menu.tiket`/`tiket.buat`/
+  `tiket.balas` sudah di katalog & matriks Owner; prefix
+  `/tiket/*` sudah di allowlist SubscriptionGuard (perusahaan
+  terkunci tetap dapat mengadu).

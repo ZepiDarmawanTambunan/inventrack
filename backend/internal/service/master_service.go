@@ -2,7 +2,8 @@ package service
 
 // MasterService M4: CRUD Data Master (kategori, unit kerja, vendor,
 // jenis stok, gedung/lantai/ruangan, gudang + zona) dan MANAJEMEN
-// PENGGUNA oleh Super Admin.
+// PENGGUNA oleh Owner — semua data terikat TENANT pemanggil
+// (actor.CompanyID, SaaS Fase 1).
 //
 // Aturan bersama: HAPUS BERPENGAMAN — data master yang masih dipakai
 // data lain tidak dapat dihapus; penolakan menyebut alasannya dan
@@ -30,19 +31,20 @@ type MasterService struct {
 	Vendors *repository.VendorRepo
 	Logs    *repository.LogRepo
 	// Roles (RBAC dinamis, opsional): validasi nama peran pengguna
-	// membaca tabel roles di database — peran baru buatan Super
-	// Admin langsung sah untuk pengguna. Nil → daftar bawaan.
+	// membaca tabel roles TENANT di database — peran baru buatan
+	// Owner langsung sah untuk pengguna. Nil → daftar bawaan.
 	Roles *repository.RoleRepo
 }
 
-// peranSah memeriksa nama peran ke tabel roles (jatuh ke daftar
-// bawaan enam peran bila repo peran tidak terpasang / tabel kosong).
-func (s *MasterService) peranSah(nama string) bool {
+// peranSah memeriksa nama peran ke tabel roles TENANT pemanggil
+// (jatuh ke daftar bawaan enam peran bila repo peran tidak
+// terpasang / tabel kosong).
+func (s *MasterService) peranSah(companyID int64, nama string) bool {
 	if nama == "" {
 		return false
 	}
 	if s.Roles != nil {
-		if ok, err := s.Roles.Exists(nama); err == nil && ok {
+		if ok, err := s.Roles.Exists(companyID, nama); err == nil && ok {
 			return true
 		}
 		// Baris belum ada di DB (database lama): daftar bawaan tetap sah.
@@ -52,7 +54,8 @@ func (s *MasterService) peranSah(nama string) bool {
 
 func (s *MasterService) log(actor *util.Claims, action, entity, entityID, desc string) {
 	_ = s.Logs.Insert(models.ActivityLog{
-		UserID: &actor.UserID, UserName: actor.Name, Action: action,
+		CompanyID: actor.CompanyID,
+		UserID:    &actor.UserID, UserName: actor.Name, Action: action,
 		Entity: entity, EntityID: entityID, Description: desc,
 	})
 }
@@ -68,6 +71,7 @@ func wajibIsi(nilai, pesan string) error {
 
 // SimpanKategori membuat (id=0) atau mengubah kategori.
 func (s *MasterService) SimpanKategori(actor *util.Claims, c *models.Category) (*models.Category, error) {
+	c.CompanyID = actor.CompanyID
 	if err := wajibIsi(c.Name, "nama kategori wajib diisi"); err != nil {
 		return nil, err
 	}
@@ -80,7 +84,7 @@ func (s *MasterService) SimpanKategori(actor *util.Claims, c *models.Category) (
 	// Nama kategori unik di database — periksa lebih dulu agar
 	// duplikat menerima 422 yang jelas, bukan 500 berisi error SQL
 	// mentah (temuan ronde review).
-	if ada, err := s.Items.CategoryByName(c.Name); err != nil {
+	if ada, err := s.Items.CategoryByName(actor.CompanyID, c.Name); err != nil {
 		return nil, err
 	} else if ada != nil && ada.ID != c.ID {
 		return nil, ErrValidasi{"nama kategori sudah dipakai: " + c.Name}
@@ -94,7 +98,7 @@ func (s *MasterService) SimpanKategori(actor *util.Claims, c *models.Category) (
 		s.log(actor, "MASTER_CREATE", "categories", c.Name, "Menambah kategori "+c.Name+" (prefiks "+c.CodePrefix+")")
 		return c, nil
 	}
-	if ada, err := s.Items.FindCategoryByID(c.ID); err != nil {
+	if ada, err := s.Items.FindCategoryByID(actor.CompanyID, c.ID); err != nil {
 		return nil, err
 	} else if ada == nil {
 		return nil, ErrTidakKetemu{"kategori tidak ditemukan"}
@@ -111,19 +115,19 @@ func (s *MasterService) HapusKategori(actor *util.Claims, id int64) error {
 	// Dulu id yang tidak ada ikut "berhasil" terhapus (update/delete
 	// GORM tanpa baris terdampak tidak dianggap error) — handler
 	// menjawab sukses palsu (temuan probe API menyeluruh).
-	if ada, err := s.Items.FindCategoryByID(id); err != nil {
+	if ada, err := s.Items.FindCategoryByID(actor.CompanyID, id); err != nil {
 		return err
 	} else if ada == nil {
 		return ErrTidakKetemu{"kategori tidak ditemukan"}
 	}
-	n, err := s.Items.CountItemsInCategory(id)
+	n, err := s.Items.CountItemsInCategory(actor.CompanyID, id)
 	if err != nil {
 		return err
 	}
 	if n > 0 {
 		return ErrValidasi{fmt.Sprintf("kategori tidak dapat dihapus — masih dipakai %d barang; pindahkan barangnya atau biarkan kategori ini", n)}
 	}
-	if err := s.Items.DeleteCategory(id); err != nil {
+	if err := s.Items.DeleteCategory(actor.CompanyID, id); err != nil {
 		return err
 	}
 	s.log(actor, "MASTER_DELETE", "categories", fmt.Sprint(id), "Menghapus kategori yang sudah tidak dipakai")
@@ -134,12 +138,13 @@ func (s *MasterService) HapusKategori(actor *util.Claims, id int64) error {
 
 // SimpanUnit membuat (id=0) atau mengubah unit kerja.
 func (s *MasterService) SimpanUnit(actor *util.Claims, u *models.Unit) (*models.Unit, error) {
+	u.CompanyID = actor.CompanyID
 	if err := wajibIsi(u.Name, "nama unit kerja wajib diisi"); err != nil {
 		return nil, err
 	}
 	// Nama unit unik secara makna (dipakai sebagai rujukan pengguna,
 	// ruangan, dan cakupan data) — duplikat diperiksa seperti kategori.
-	if daftar, err := s.Users.ListUnits(); err != nil {
+	if daftar, err := s.Users.ListUnits(actor.CompanyID); err != nil {
 		return nil, err
 	} else {
 		for _, x := range daftar {
@@ -149,14 +154,18 @@ func (s *MasterService) SimpanUnit(actor *util.Claims, u *models.Unit) (*models.
 		}
 	}
 	if u.ID != 0 {
-		if ada, err := s.Users.FindUnitByID(u.ID); err != nil {
+		if ada, err := s.Users.FindUnitByID(actor.CompanyID, u.ID); err != nil {
 			return nil, err
 		} else if ada == nil {
 			return nil, ErrTidakKetemu{"unit kerja tidak ditemukan"}
 		}
 	}
 	if u.ID == 0 {
-		id, err := s.Users.InsertUnit(u)
+		orgID, err := s.Users.OrgIDOf(actor.CompanyID)
+		if err != nil {
+			return nil, err
+		}
+		id, err := s.Users.InsertUnit(u, orgID)
 		if err != nil {
 			return nil, err
 		}
@@ -173,17 +182,17 @@ func (s *MasterService) SimpanUnit(actor *util.Claims, u *models.Unit) (*models.
 
 // HapusUnit menolak bila unit masih punya pengguna, ruangan, atau barang.
 func (s *MasterService) HapusUnit(actor *util.Claims, id int64) error {
-	if ada, err := s.Users.FindUnitByID(id); err != nil {
+	if ada, err := s.Users.FindUnitByID(actor.CompanyID, id); err != nil {
 		return err
 	} else if ada == nil {
 		return ErrTidakKetemu{"unit kerja tidak ditemukan"}
 	}
-	if n, err := s.Users.CountUsersWithUnit(id); err != nil {
+	if n, err := s.Users.CountUsersWithUnit(actor.CompanyID, id); err != nil {
 		return err
 	} else if n > 0 {
 		return ErrValidasi{fmt.Sprintf("unit tidak dapat dihapus — masih ada %d pengguna di unit ini", n)}
 	}
-	rooms, err := s.Master.ListRooms()
+	rooms, err := s.Master.ListRooms(actor.CompanyID)
 	if err != nil {
 		return err
 	}
@@ -192,14 +201,14 @@ func (s *MasterService) HapusUnit(actor *util.Claims, id int64) error {
 			return ErrValidasi{"unit tidak dapat dihapus — ruangan " + rm.Name + " masih berada di unit ini"}
 		}
 	}
-	items, err := s.Items.List(repository.ItemFilter{UnitID: &id})
+	items, err := s.Items.List(repository.ItemFilter{CompanyID: actor.CompanyID, UnitID: &id})
 	if err != nil {
 		return err
 	}
 	if len(items) > 0 {
 		return ErrValidasi{fmt.Sprintf("unit tidak dapat dihapus — masih ada %d barang tercatat di unit ini", len(items))}
 	}
-	if err := s.Users.DeleteUnit(id); err != nil {
+	if err := s.Users.DeleteUnit(actor.CompanyID, id); err != nil {
 		return err
 	}
 	s.log(actor, "MASTER_DELETE", "units", fmt.Sprint(id), "Menghapus unit kerja yang sudah tidak dipakai")
@@ -210,10 +219,11 @@ func (s *MasterService) HapusUnit(actor *util.Claims, id int64) error {
 
 // SimpanVendor membuat (id=0) atau mengubah vendor.
 func (s *MasterService) SimpanVendor(actor *util.Claims, v *models.Vendor) (*models.Vendor, error) {
+	v.CompanyID = actor.CompanyID
 	if err := wajibIsi(v.Name, "nama vendor wajib diisi"); err != nil {
 		return nil, err
 	}
-	if daftar, err := s.Vendors.List(); err != nil {
+	if daftar, err := s.Vendors.List(actor.CompanyID); err != nil {
 		return nil, err
 	} else {
 		for _, x := range daftar {
@@ -223,7 +233,7 @@ func (s *MasterService) SimpanVendor(actor *util.Claims, v *models.Vendor) (*mod
 		}
 	}
 	if v.ID != 0 {
-		if ada, err := s.Vendors.FindByID(v.ID); err != nil {
+		if ada, err := s.Vendors.FindByID(actor.CompanyID, v.ID); err != nil {
 			return nil, err
 		} else if ada == nil {
 			return nil, ErrTidakKetemu{"vendor tidak ditemukan"}
@@ -247,19 +257,19 @@ func (s *MasterService) SimpanVendor(actor *util.Claims, v *models.Vendor) (*mod
 
 // HapusVendor menolak bila vendor masih dirujuk tiket perawatan.
 func (s *MasterService) HapusVendor(actor *util.Claims, id int64) error {
-	if ada, err := s.Vendors.FindByID(id); err != nil {
+	if ada, err := s.Vendors.FindByID(actor.CompanyID, id); err != nil {
 		return err
 	} else if ada == nil {
 		return ErrTidakKetemu{"vendor tidak ditemukan"}
 	}
-	n, err := s.Vendors.CountTicketsWithVendor(id)
+	n, err := s.Vendors.CountTicketsWithVendor(actor.CompanyID, id)
 	if err != nil {
 		return err
 	}
 	if n > 0 {
 		return ErrValidasi{fmt.Sprintf("vendor tidak dapat dihapus — masih dirujuk %d tiket perawatan", n)}
 	}
-	if err := s.Vendors.DeleteVendor(id); err != nil {
+	if err := s.Vendors.DeleteVendor(actor.CompanyID, id); err != nil {
 		return err
 	}
 	s.log(actor, "MASTER_DELETE", "vendors", fmt.Sprint(id), "Menghapus vendor yang sudah tidak dipakai")
@@ -271,6 +281,7 @@ func (s *MasterService) HapusVendor(actor *util.Claims, id int64) error {
 // SimpanStok membuat (id=0) atau mengubah jenis stok. Jumlah (qty)
 // hanya berubah lewat penerimaan/pemakaian — tidak dari master.
 func (s *MasterService) SimpanStok(actor *util.Claims, st *models.ConsumableStock) (*models.ConsumableStock, error) {
+	st.CompanyID = actor.CompanyID
 	if err := wajibIsi(st.Code, "kode jenis stok wajib diisi"); err != nil {
 		return nil, err
 	}
@@ -288,13 +299,13 @@ func (s *MasterService) SimpanStok(actor *util.Claims, st *models.ConsumableStoc
 	}
 	// Kode stok unik di database — duplikat diperiksa lebih dulu
 	// agar pesannya jelas (bukan 500 berisi error SQL mentah).
-	if ada, err := s.Items.FindStockByCode(st.Code); err != nil {
+	if ada, err := s.Items.FindStockByCode(actor.CompanyID, st.Code); err != nil {
 		return nil, err
 	} else if ada != nil && ada.ID != st.ID {
 		return nil, ErrValidasi{"kode stok sudah dipakai: " + st.Code}
 	}
 	if st.WarehouseCode != "" {
-		if loc, err := s.Items.LocationByCode(st.WarehouseCode); err != nil {
+		if loc, err := s.Items.LocationByCode(actor.CompanyID, st.WarehouseCode); err != nil {
 			return nil, err
 		} else if loc == nil || loc.Type != "gudang" {
 			return nil, ErrValidasi{"gudang untuk stok tidak dikenal: " + st.WarehouseCode}
@@ -318,7 +329,7 @@ func (s *MasterService) SimpanStok(actor *util.Claims, st *models.ConsumableStoc
 
 // HapusStok menolak bila stok masih berisi (qty > 0).
 func (s *MasterService) HapusStok(actor *util.Claims, id int64) error {
-	st, err := s.Items.FindStockByID(id)
+	st, err := s.Items.FindStockByID(actor.CompanyID, id)
 	if err != nil {
 		return err
 	}
@@ -328,7 +339,7 @@ func (s *MasterService) HapusStok(actor *util.Claims, id int64) error {
 	if st.Qty > 0 {
 		return ErrValidasi{fmt.Sprintf("jenis stok %s tidak dapat dihapus — masih berisi %d %s", st.Code, st.Qty, st.Unit)}
 	}
-	if err := s.Items.DeleteStock(id); err != nil {
+	if err := s.Items.DeleteStock(actor.CompanyID, id); err != nil {
 		return err
 	}
 	s.log(actor, "MASTER_DELETE", "stocks", st.Code, "Menghapus jenis stok "+st.Name)
@@ -339,10 +350,11 @@ func (s *MasterService) HapusStok(actor *util.Claims, id int64) error {
 
 // SimpanGedung membuat (id=0) atau mengubah gedung.
 func (s *MasterService) SimpanGedung(actor *util.Claims, b *models.Building) (*models.Building, error) {
+	b.CompanyID = actor.CompanyID
 	if err := wajibIsi(b.Name, "nama gedung wajib diisi"); err != nil {
 		return nil, err
 	}
-	if daftar, err := s.Master.ListBuildings(); err != nil {
+	if daftar, err := s.Master.ListBuildings(actor.CompanyID); err != nil {
 		return nil, err
 	} else {
 		for _, x := range daftar {
@@ -352,7 +364,7 @@ func (s *MasterService) SimpanGedung(actor *util.Claims, b *models.Building) (*m
 		}
 	}
 	if b.ID != 0 {
-		if ada, err := s.Master.FindBuildingByID(b.ID); err != nil {
+		if ada, err := s.Master.FindBuildingByID(actor.CompanyID, b.ID); err != nil {
 			return nil, err
 		} else if ada == nil {
 			return nil, ErrTidakKetemu{"gedung tidak ditemukan"}
@@ -373,19 +385,19 @@ func (s *MasterService) SimpanGedung(actor *util.Claims, b *models.Building) (*m
 
 // HapusGedung menolak bila gedung masih punya lantai.
 func (s *MasterService) HapusGedung(actor *util.Claims, id int64) error {
-	if ada, err := s.Master.FindBuildingByID(id); err != nil {
+	if ada, err := s.Master.FindBuildingByID(actor.CompanyID, id); err != nil {
 		return err
 	} else if ada == nil {
 		return ErrTidakKetemu{"gedung tidak ditemukan"}
 	}
-	n, err := s.Master.CountFloorsOfBuilding(id)
+	n, err := s.Master.CountFloorsOfBuilding(actor.CompanyID, id)
 	if err != nil {
 		return err
 	}
 	if n > 0 {
 		return ErrValidasi{fmt.Sprintf("gedung tidak dapat dihapus — masih punya %d lantai", n)}
 	}
-	if err := s.Master.DeleteBuilding(id); err != nil {
+	if err := s.Master.DeleteBuilding(actor.CompanyID, id); err != nil {
 		return err
 	}
 	s.log(actor, "MASTER_DELETE", "buildings", fmt.Sprint(id), "Menghapus gedung kosong")
@@ -394,18 +406,19 @@ func (s *MasterService) HapusGedung(actor *util.Claims, id int64) error {
 
 // SimpanLantai membuat (id=0) atau mengubah lantai.
 func (s *MasterService) SimpanLantai(actor *util.Claims, f *models.Floor) (*models.Floor, error) {
+	f.CompanyID = actor.CompanyID
 	if err := wajibIsi(f.Name, "nama lantai wajib diisi"); err != nil {
 		return nil, err
 	}
 	if f.BuildingID != 0 {
-		if ada, err := s.Master.FindBuildingByID(f.BuildingID); err != nil {
+		if ada, err := s.Master.FindBuildingByID(actor.CompanyID, f.BuildingID); err != nil {
 			return nil, err
 		} else if ada == nil {
 			return nil, ErrTidakKetemu{"gedung untuk lantai ini tidak ditemukan"}
 		}
 	}
 	if f.ID != 0 {
-		if ada, err := s.Master.FindFloorByID(f.ID); err != nil {
+		if ada, err := s.Master.FindFloorByID(actor.CompanyID, f.ID); err != nil {
 			return nil, err
 		} else if ada == nil {
 			return nil, ErrTidakKetemu{"lantai tidak ditemukan"}
@@ -426,19 +439,19 @@ func (s *MasterService) SimpanLantai(actor *util.Claims, f *models.Floor) (*mode
 
 // HapusLantai menolak bila lantai masih punya ruangan.
 func (s *MasterService) HapusLantai(actor *util.Claims, id int64) error {
-	if ada, err := s.Master.FindFloorByID(id); err != nil {
+	if ada, err := s.Master.FindFloorByID(actor.CompanyID, id); err != nil {
 		return err
 	} else if ada == nil {
 		return ErrTidakKetemu{"lantai tidak ditemukan"}
 	}
-	n, err := s.Master.CountRoomsOfFloor(id)
+	n, err := s.Master.CountRoomsOfFloor(actor.CompanyID, id)
 	if err != nil {
 		return err
 	}
 	if n > 0 {
 		return ErrValidasi{fmt.Sprintf("lantai tidak dapat dihapus — masih punya %d ruangan", n)}
 	}
-	if err := s.Master.DeleteFloor(id); err != nil {
+	if err := s.Master.DeleteFloor(actor.CompanyID, id); err != nil {
 		return err
 	}
 	s.log(actor, "MASTER_DELETE", "floors", fmt.Sprint(id), "Menghapus lantai kosong")
@@ -447,6 +460,7 @@ func (s *MasterService) HapusLantai(actor *util.Claims, id int64) error {
 
 // SimpanRuangan membuat (id=0) atau mengubah ruangan.
 func (s *MasterService) SimpanRuangan(actor *util.Claims, rm *models.Room) (*models.Room, error) {
+	rm.CompanyID = actor.CompanyID
 	if err := wajibIsi(rm.Code, "kode ruangan wajib diisi (menjadi kode lokasi barang)"); err != nil {
 		return nil, err
 	}
@@ -454,14 +468,14 @@ func (s *MasterService) SimpanRuangan(actor *util.Claims, rm *models.Room) (*mod
 		return nil, err
 	}
 	if rm.FloorID != 0 {
-		if ada, err := s.Master.FindFloorByID(rm.FloorID); err != nil {
+		if ada, err := s.Master.FindFloorByID(actor.CompanyID, rm.FloorID); err != nil {
 			return nil, err
 		} else if ada == nil {
 			return nil, ErrTidakKetemu{"lantai untuk ruangan ini tidak ditemukan"}
 		}
 	}
 	if rm.ID == 0 {
-		if existing, err := s.Items.LocationByCode(rm.Code); err != nil {
+		if existing, err := s.Items.LocationByCode(actor.CompanyID, rm.Code); err != nil {
 			return nil, err
 		} else if existing != nil {
 			return nil, ErrValidasi{"kode lokasi sudah dipakai: " + rm.Code}
@@ -472,12 +486,12 @@ func (s *MasterService) SimpanRuangan(actor *util.Claims, rm *models.Room) (*mod
 		}
 		rm.ID = id
 	} else {
-		if ada, err := s.Master.FindRoomByID(rm.ID); err != nil {
+		if ada, err := s.Master.FindRoomByID(actor.CompanyID, rm.ID); err != nil {
 			return nil, err
 		} else if ada == nil {
 			return nil, ErrTidakKetemu{"ruangan tidak ditemukan"}
 		}
-		if daftar, err := s.Master.ListRooms(); err != nil {
+		if daftar, err := s.Master.ListRooms(actor.CompanyID); err != nil {
 			return nil, err
 		} else {
 			for _, x := range daftar {
@@ -496,21 +510,21 @@ func (s *MasterService) SimpanRuangan(actor *util.Claims, rm *models.Room) (*mod
 
 // HapusRuangan menolak bila ruangan masih berisi barang.
 func (s *MasterService) HapusRuangan(actor *util.Claims, id int64) error {
-	rm, err := s.Master.FindRoomByID(id)
+	rm, err := s.Master.FindRoomByID(actor.CompanyID, id)
 	if err != nil {
 		return err
 	}
 	if rm == nil {
 		return ErrTidakKetemu{"ruangan tidak ditemukan"}
 	}
-	n, err := s.Master.CountItemsAtLocation(rm.Code)
+	n, err := s.Master.CountItemsAtLocation(actor.CompanyID, rm.Code)
 	if err != nil {
 		return err
 	}
 	if n > 0 {
 		return ErrValidasi{fmt.Sprintf("ruangan %s tidak dapat dihapus — masih berisi %d barang; migrasikan dulu barangnya lewat menu Migrasi", rm.Name, n)}
 	}
-	if err := s.Master.DeleteRoom(id); err != nil {
+	if err := s.Master.DeleteRoom(actor.CompanyID, id); err != nil {
 		return err
 	}
 	s.log(actor, "MASTER_DELETE", "rooms", rm.Code, "Menghapus ruangan kosong "+rm.Name)
@@ -521,6 +535,7 @@ func (s *MasterService) HapusRuangan(actor *util.Claims, id int64) error {
 
 // SimpanGudang membuat (id=0) atau mengubah gudang.
 func (s *MasterService) SimpanGudang(actor *util.Claims, w *models.Warehouse) (*models.Warehouse, error) {
+	w.CompanyID = actor.CompanyID
 	if err := wajibIsi(w.Code, "kode gudang wajib diisi (menjadi kode lokasi barang/stok)"); err != nil {
 		return nil, err
 	}
@@ -531,13 +546,13 @@ func (s *MasterService) SimpanGudang(actor *util.Claims, w *models.Warehouse) (*
 	// lokasi gabungan (LocationByCode) melewatkan gudang ber-unit
 	// kosong (JOIN units), sehingga duplikat dulu lolos pemeriksaan
 	// dan menabrak indeks unik sebagai 500 (temuan probe API).
-	if sama, err := s.Master.FindWarehouseByCode(w.Code); err != nil {
+	if sama, err := s.Master.FindWarehouseByCode(actor.CompanyID, w.Code); err != nil {
 		return nil, err
 	} else if sama != nil && sama.ID != w.ID {
 		return nil, ErrValidasi{"kode gudang sudah dipakai: " + w.Code}
 	}
 	if w.ID == 0 {
-		if existing, err := s.Items.LocationByCode(w.Code); err != nil {
+		if existing, err := s.Items.LocationByCode(actor.CompanyID, w.Code); err != nil {
 			return nil, err
 		} else if existing != nil {
 			return nil, ErrValidasi{"kode lokasi sudah dipakai: " + w.Code}
@@ -548,7 +563,7 @@ func (s *MasterService) SimpanGudang(actor *util.Claims, w *models.Warehouse) (*
 		}
 		w.ID = id
 	} else {
-		if ada, err := s.Master.FindWarehouseByID(w.ID); err != nil {
+		if ada, err := s.Master.FindWarehouseByID(actor.CompanyID, w.ID); err != nil {
 			return nil, err
 		} else if ada == nil {
 			return nil, ErrTidakKetemu{"gudang tidak ditemukan"}
@@ -563,24 +578,24 @@ func (s *MasterService) SimpanGudang(actor *util.Claims, w *models.Warehouse) (*
 
 // HapusGudang menolak bila gudang masih berisi barang atau jenis stok.
 func (s *MasterService) HapusGudang(actor *util.Claims, id int64) error {
-	w, err := s.Master.FindWarehouseByID(id)
+	w, err := s.Master.FindWarehouseByID(actor.CompanyID, id)
 	if err != nil {
 		return err
 	}
 	if w == nil {
 		return ErrTidakKetemu{"gudang tidak ditemukan"}
 	}
-	if n, err := s.Master.CountItemsAtLocation(w.Code); err != nil {
+	if n, err := s.Master.CountItemsAtLocation(actor.CompanyID, w.Code); err != nil {
 		return err
 	} else if n > 0 {
 		return ErrValidasi{fmt.Sprintf("gudang %s tidak dapat dihapus — masih berisi %d barang; migrasikan dulu lewat menu Migrasi", w.Name, n)}
 	}
-	if n, err := s.Master.CountStocksAtWarehouse(w.Code); err != nil {
+	if n, err := s.Master.CountStocksAtWarehouse(actor.CompanyID, w.Code); err != nil {
 		return err
 	} else if n > 0 {
 		return ErrValidasi{fmt.Sprintf("gudang %s tidak dapat dihapus — masih menampung %d jenis stok habis pakai", w.Name, n)}
 	}
-	if err := s.Master.DeleteWarehouse(id); err != nil {
+	if err := s.Master.DeleteWarehouse(actor.CompanyID, id); err != nil {
 		return err
 	}
 	s.log(actor, "MASTER_DELETE", "warehouses", w.Code, "Menghapus gudang kosong "+w.Name)
@@ -589,10 +604,11 @@ func (s *MasterService) HapusGudang(actor *util.Claims, id int64) error {
 
 // SimpanZona membuat (id=0) atau mengubah zona/rak satu gudang.
 func (s *MasterService) SimpanZona(actor *util.Claims, z *models.WarehouseZone) (*models.WarehouseZone, error) {
+	z.CompanyID = actor.CompanyID
 	if err := wajibIsi(z.Name, "nama zona/rak wajib diisi"); err != nil {
 		return nil, err
 	}
-	if w, err := s.Master.FindWarehouseByID(z.WarehouseID); err != nil {
+	if w, err := s.Master.FindWarehouseByID(actor.CompanyID, z.WarehouseID); err != nil {
 		return nil, err
 	} else if w == nil {
 		return nil, ErrTidakKetemu{"gudang untuk zona ini tidak ditemukan"}
@@ -604,7 +620,7 @@ func (s *MasterService) SimpanZona(actor *util.Claims, z *models.WarehouseZone) 
 		}
 		z.ID = id
 	} else {
-		if ada, err := s.Master.FindZoneByID(z.ID); err != nil {
+		if ada, err := s.Master.FindZoneByID(actor.CompanyID, z.ID); err != nil {
 			return nil, err
 		} else if ada == nil {
 			return nil, ErrTidakKetemu{"zona/rak tidak ditemukan"}
@@ -620,30 +636,30 @@ func (s *MasterService) SimpanZona(actor *util.Claims, z *models.WarehouseZone) 
 // HapusZona menghapus zona/rak (barang menunjuk kode gudang, bukan
 // zona, jadi zona tidak menahan data barang secara langsung).
 func (s *MasterService) HapusZona(actor *util.Claims, id int64) error {
-	if ada, err := s.Master.FindZoneByID(id); err != nil {
+	if ada, err := s.Master.FindZoneByID(actor.CompanyID, id); err != nil {
 		return err
 	} else if ada == nil {
 		return ErrTidakKetemu{"zona/rak tidak ditemukan"}
 	}
-	if err := s.Master.DeleteZone(id); err != nil {
+	if err := s.Master.DeleteZone(actor.CompanyID, id); err != nil {
 		return err
 	}
 	s.log(actor, "MASTER_DELETE", "warehouse_zones", fmt.Sprint(id), "Menghapus zona/rak")
 	return nil
 }
 
-// ---------- Manajemen pengguna (Super Admin) ----------
+// ---------- Manajemen pengguna (Owner, dalam tenantnya) ----------
 
 // DaftarPeranSah adalah enam peran bawaan InvenTrack — sejak RBAC
 // dinamis hanya menjadi jalan pintas aman; sumber kebenaran nama
 // peran adalah tabel roles (lihat peranSah).
 var DaftarPeranSah = map[string]bool{
-	models.RoleSuperAdmin: true, models.RoleAdminInventaris: true,
+	models.RoleOwner: true, models.RoleAdminInventaris: true,
 	models.RolePimpinan: true, models.RoleAdminUnit: true,
 	models.RoleAuditor: true, models.RolePegawai: true,
 }
 
-// CreateUserInput adalah data pembuatan pengguna oleh Super Admin.
+// CreateUserInput adalah data pembuatan pengguna oleh Owner.
 type CreateUserInput struct {
 	Name      string `json:"nama"`
 	Email     string `json:"email"`
@@ -676,11 +692,11 @@ func emailSah(email string) bool {
 // unitSah memastikan unit rujukan pengguna benar-benar ada — dulu
 // unit_id 999999 tersimpan apa adanya dan pengguna yatim itu tampil
 // tanpa unit kerja yang jelas (temuan probe API menyeluruh).
-func (s *MasterService) unitSah(unitID *int64) error {
+func (s *MasterService) unitSah(companyID int64, unitID *int64) error {
 	if unitID == nil {
 		return nil
 	}
-	u, err := s.Users.FindUnitByID(*unitID)
+	u, err := s.Users.FindUnitByID(companyID, *unitID)
 	if err != nil {
 		return err
 	}
@@ -690,10 +706,11 @@ func (s *MasterService) unitSah(unitID *int64) error {
 	return nil
 }
 
-// BuatPengguna membuat akun baru dengan kata sandi ter-hash bcrypt.
-// Dipakai antara lain untuk membuat akun Super Admin KEDUA — penutup
-// catatan M3 bahwa usulan milik Super Admin hanya dapat difinalkan
-// Super Admin lain (pemisahan tugas per identitas, bukan peran).
+// BuatPengguna membuat akun baru dengan kata sandi ter-hash bcrypt
+// DALAM tenant pemanggil. Dipakai antara lain untuk membuat akun
+// Owner KEDUA — penutup catatan M3 bahwa usulan milik Owner hanya
+// dapat difinalkan Owner lain (pemisahan tugas per identitas,
+// bukan peran).
 func (s *MasterService) BuatPengguna(actor *util.Claims, in CreateUserInput) (*models.User, error) {
 	if err := wajibIsi(in.Name, "nama pengguna wajib diisi"); err != nil {
 		return nil, err
@@ -707,13 +724,13 @@ func (s *MasterService) BuatPengguna(actor *util.Claims, in CreateUserInput) (*m
 	if len(in.Password) < 8 {
 		return nil, ErrValidasi{"kata sandi minimal 8 karakter"}
 	}
-	if err := s.unitSah(in.UnitID); err != nil {
+	if err := s.unitSah(actor.CompanyID, in.UnitID); err != nil {
 		return nil, err
 	}
-	if !s.peranSah(in.Role) {
+	if !s.peranSah(actor.CompanyID, in.Role) {
 		return nil, ErrValidasi{"peran tidak dikenal: " + in.Role}
 	}
-	if in.ExtraRole != "" && !s.peranSah(in.ExtraRole) {
+	if in.ExtraRole != "" && !s.peranSah(actor.CompanyID, in.ExtraRole) {
 		return nil, ErrValidasi{"peran tambahan tidak dikenal: " + in.ExtraRole}
 	}
 	if existing, err := s.Users.FindByEmail(in.Email); err != nil {
@@ -726,7 +743,8 @@ func (s *MasterService) BuatPengguna(actor *util.Claims, in CreateUserInput) (*m
 		return nil, err
 	}
 	u := &models.User{
-		Name: in.Name, Email: in.Email, PasswordHash: string(hash),
+		CompanyID: &actor.CompanyID,
+		Name:      in.Name, Email: in.Email, PasswordHash: string(hash),
 		Role: in.Role, ExtraRole: in.ExtraRole, UnitID: in.UnitID, Active: true,
 	}
 	id, err := s.Users.InsertUser(u)
@@ -754,7 +772,8 @@ func (s *MasterService) UbahPengguna(actor *util.Claims, id int64, in UpdateUser
 	if err != nil {
 		return nil, err
 	}
-	if u == nil {
+	if u == nil || u.CompanyID == nil || *u.CompanyID != actor.CompanyID {
+		// Pengguna perusahaan lain tidak terlihat dari tenant ini.
 		return nil, ErrTidakKetemu{"pengguna tidak ditemukan"}
 	}
 	peranLama, aktifLama := u.Role, u.Active
@@ -762,40 +781,41 @@ func (s *MasterService) UbahPengguna(actor *util.Claims, id int64, in UpdateUser
 		u.Name = in.Name
 	}
 	if in.Role != "" {
-		if !s.peranSah(in.Role) {
+		if !s.peranSah(actor.CompanyID, in.Role) {
 			return nil, ErrValidasi{"peran tidak dikenal: " + in.Role}
 		}
 		u.Role = in.Role
 	}
-	if !s.peranSah(in.ExtraRole) && in.ExtraRole != "" {
+	if !s.peranSah(actor.CompanyID, in.ExtraRole) && in.ExtraRole != "" {
 		return nil, ErrValidasi{"peran tambahan tidak dikenal: " + in.ExtraRole}
 	}
 	u.ExtraRole = in.ExtraRole
-	if err := s.unitSah(in.UnitID); err != nil {
+	if err := s.unitSah(actor.CompanyID, in.UnitID); err != nil {
 		return nil, err
 	}
 	u.UnitID = in.UnitID
-	// Anti-terkunci (lanjutan invarian RBAC §17): Super Admin AKTIF
-	// TERAKHIR tidak boleh dinonaktifkan atau diturunkan perannya —
-	// sesudah itu tidak ada lagi yang bisa masuk untuk memulihkan
-	// akses siapa pun. Dulu menonaktifkan diri sendiri sebagai
-	// satu-satunya Super Admin berhasil dan mengunci seluruh sistem
-	// (temuan probe API menyeluruh).
+	// Anti-terkunci (lanjutan invarian RBAC §17): Owner AKTIF
+	// TERAKHIR DALAM TENANT ini tidak boleh dinonaktifkan atau
+	// diturunkan perannya — sesudah itu tidak ada lagi yang bisa
+	// masuk untuk memulihkan akses siapa pun di perusahaan itu.
+	// Dulu menonaktifkan diri sendiri sebagai satu-satunya Owner
+	// berhasil dan mengunci seluruh sistem (temuan probe API
+	// menyeluruh).
 	menonaktifkan := in.Active != nil && !*in.Active
-	menurunkan := in.Role != "" && in.Role != models.RoleSuperAdmin
-	if peranLama == models.RoleSuperAdmin && aktifLama && (menonaktifkan || menurunkan) {
-		daftar, err := s.Users.ListUsers()
+	menurunkan := in.Role != "" && in.Role != models.RoleOwner
+	if peranLama == models.RoleOwner && aktifLama && (menonaktifkan || menurunkan) {
+		daftar, err := s.Users.ListUsers(actor.CompanyID)
 		if err != nil {
 			return nil, err
 		}
 		lain := 0
 		for _, x := range daftar {
-			if x.ID != u.ID && x.Role == models.RoleSuperAdmin && x.Active {
+			if x.ID != u.ID && x.Role == models.RoleOwner && x.Active {
 				lain++
 			}
 		}
 		if lain == 0 {
-			return nil, ErrValidasi{"tidak dapat menonaktifkan/menurunkan Super Admin aktif terakhir — buat atau aktifkan Super Admin lain terlebih dahulu"}
+			return nil, ErrValidasi{"tidak dapat menonaktifkan/menurunkan Owner aktif terakhir — buat atau aktifkan Owner lain terlebih dahulu"}
 		}
 	}
 	if in.Active != nil {
@@ -826,7 +846,8 @@ func (s *MasterService) UbahPengguna(actor *util.Claims, id int64, in UpdateUser
 	return saved, nil
 }
 
-// DaftarPengguna mengembalikan semua pengguna (tanpa hash).
-func (s *MasterService) DaftarPengguna() ([]models.User, error) {
-	return s.Users.ListUsers()
+// DaftarPengguna mengembalikan pengguna TENANT pemanggil
+// (tanpa hash).
+func (s *MasterService) DaftarPengguna(actor *util.Claims) ([]models.User, error) {
+	return s.Users.ListUsers(actor.CompanyID)
 }

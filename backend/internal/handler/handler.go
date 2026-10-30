@@ -38,10 +38,12 @@ type Handler struct {
 	M4     *service.M4Service
 	Master *service.MasterService
 	Notif  *service.NotifService
-	// Paket Dinamis — pengaturan yang dapat diubah Super Admin.
+	// Paket Dinamis — pengaturan yang dapat diubah Owner.
 	Settings *service.SettingsService
-	// RBAC Dinamis — pengelolaan peran & hak akses oleh Super Admin.
+	// RBAC Dinamis — pengelolaan peran & hak akses oleh Owner.
 	RolesSvc *service.RoleService
+	// SaaS Fase 1 — pendaftaran, langganan, paket, ringkasan Master.
+	Saas *service.SaasService
 }
 
 // Health: pemeriksaan sederhana bahwa server hidup.
@@ -86,6 +88,7 @@ func (h *Handler) ListItems(c *gin.Context) {
 	cl := middleware.User(c)
 	q := c.Request.URL.Query()
 	f := repository.ItemFilter{
+		CompanyID:   cl.CompanyID,
 		Category:    q.Get("kategori"),
 		Status:      q.Get("status"),
 		Location:    q.Get("lokasi"),
@@ -119,7 +122,7 @@ func (h *Handler) GetItem(c *gin.Context) {
 		util.Fail(c.Writer, http.StatusBadRequest, "id tidak valid")
 		return
 	}
-	it, err := h.Items.Get(id, middleware.ScopeUnitID(cl))
+	it, err := h.Items.Get(cl.CompanyID, id, middleware.ScopeUnitID(cl))
 	if errors.Is(err, service.ErrDiLuarCakupan) {
 		util.Fail(c.Writer, http.StatusForbidden, err.Error())
 		return
@@ -189,7 +192,10 @@ func writeServiceError(c *gin.Context, err error) {
 	var ve service.ErrValidasi
 	var te service.ErrTerlarang
 	var tk service.ErrTidakKetemu
+	var kf *service.ErrKonflik
 	switch {
+	case errors.As(err, &kf):
+		util.Fail(c.Writer, http.StatusConflict, kf.Msg)
 	case errors.As(err, &tk):
 		util.Fail(c.Writer, http.StatusNotFound, tk.Msg)
 	case errors.As(err, &ve):
@@ -210,7 +216,7 @@ func writeServiceError(c *gin.Context, err error) {
 // Dashboard: GET /api/v1/dashboard — agregat dihitung dari data.
 func (h *Handler) Dashboard(c *gin.Context) {
 	cl := middleware.User(c)
-	d, err := h.DashboardSvc.Get(middleware.ScopeUnitID(cl))
+	d, err := h.DashboardSvc.Get(cl.CompanyID, middleware.ScopeUnitID(cl))
 	if err != nil {
 		util.Fail(c.Writer, http.StatusInternalServerError, "gagal menghitung dashboard")
 		return
@@ -220,13 +226,14 @@ func (h *Handler) Dashboard(c *gin.Context) {
 
 // ListLogs: GET /api/v1/logs?limit=100 — fondasi audit trail (hanya baca).
 func (h *Handler) ListLogs(c *gin.Context) {
+	cl := middleware.User(c)
 	limit := 100
 	if v := c.Query("limit"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {
 			limit = n
 		}
 	}
-	logs, err := h.Logs.List(limit)
+	logs, err := h.Logs.List(cl.CompanyID, limit)
 	if err != nil {
 		util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca log")
 		return
@@ -236,7 +243,7 @@ func (h *Handler) ListLogs(c *gin.Context) {
 
 // ListLocations: GET /api/v1/locations — dropdown lokasi (ruangan + gudang).
 func (h *Handler) ListLocations(c *gin.Context) {
-	locs, err := h.ItemsRepo.ListLocations()
+	locs, err := h.ItemsRepo.ListLocations(middleware.User(c).CompanyID)
 	if err != nil {
 		util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca lokasi")
 		return
@@ -246,7 +253,7 @@ func (h *Handler) ListLocations(c *gin.Context) {
 
 // ListCategories: GET /api/v1/categories
 func (h *Handler) ListCategories(c *gin.Context) {
-	cats, err := h.ItemsRepo.ListCategories()
+	cats, err := h.ItemsRepo.ListCategories(middleware.User(c).CompanyID)
 	if err != nil {
 		util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca kategori")
 		return
@@ -256,7 +263,7 @@ func (h *Handler) ListCategories(c *gin.Context) {
 
 // ListUnits: GET /api/v1/units
 func (h *Handler) ListUnits(c *gin.Context) {
-	units, err := h.UsersRepo.ListUnits()
+	units, err := h.UsersRepo.ListUnits(middleware.User(c).CompanyID)
 	if err != nil {
 		util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca unit kerja")
 		return

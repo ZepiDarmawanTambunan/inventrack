@@ -112,7 +112,7 @@ export default function NotifikasiPage() {
             ))}
           </tbody>
         </table></div>
-        {!bolehAtur && <p className="hint">Hanya Super Admin & Admin Inventaris yang dapat mengubah pengaturan pemicu.</p>}
+        {!bolehAtur && <p className="hint">Hanya Owner & Admin Inventaris yang dapat mengubah pengaturan pemicu.</p>}
       </div>
     </AppShell>
   );

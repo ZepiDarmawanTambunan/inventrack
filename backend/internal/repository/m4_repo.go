@@ -19,13 +19,13 @@ import (
 type OpnameRepo struct{ DB *gorm.DB }
 
 // NextOpnameNo: OPN-<tahun>-<urut 3 digit>.
-func (r *OpnameRepo) NextOpnameNo(year int) (string, error) {
-	return nextNo(r.DB, "opname_sessions", "opname_no", "OPN-"+itoa(year)+"-", 3)
+func (r *OpnameRepo) NextOpnameNo(companyID int64, year int) (string, error) {
+	return nextNo(r.DB, companyID, "opname_sessions", "opname_no", "OPN-"+itoa(year)+"-", 3)
 }
 
 // NextBANo: nomor Berita Acara Opname BAO-<tahun>-<urut 4 digit>.
-func (r *OpnameRepo) NextBANo(year int) (string, error) {
-	return nextNo(r.DB, "opname_sessions", "ba_no", "BAO-"+itoa(year)+"-", 4)
+func (r *OpnameRepo) NextBANo(companyID int64, year int) (string, error) {
+	return nextNo(r.DB, companyID, "opname_sessions", "ba_no", "BAO-"+itoa(year)+"-", 4)
 }
 
 // Insert menyimpan sesi + seluruh baris daftar periksanya (satu
@@ -47,7 +47,7 @@ func (r *OpnameRepo) Insert(s *models.OpnameSession, rows []models.OpnameItem) (
 			})
 		},
 		func() error {
-			no, err := r.NextOpnameNo(tahunNomor(s.OpnameNo))
+			no, err := r.NextOpnameNo(s.CompanyID, tahunNomor(s.OpnameNo))
 			if err == nil {
 				s.OpnameNo = no
 			}
@@ -61,7 +61,7 @@ func (r *OpnameRepo) Insert(s *models.OpnameSession, rows []models.OpnameItem) (
 // finalisasi ganda bersamaan hanya dimenangkan satu permintaan.
 func (r *OpnameRepo) UpdateSessionBilaStatus(s *models.OpnameSession, statusHarapan string) (bool, error) {
 	res := r.DB.Model(&models.OpnameSession{}).
-		Where("id = ? AND status = ?", s.ID, statusHarapan).
+		Where("id = ? AND company_id = ? AND status = ?", s.ID, s.CompanyID, statusHarapan).
 		Updates(map[string]any{
 			"status": s.Status, "ba_no": s.BANo,
 			"finalized_by": s.FinalizedBy, "finalized_at": s.FinalizedAt,
@@ -69,19 +69,20 @@ func (r *OpnameRepo) UpdateSessionBilaStatus(s *models.OpnameSession, statusHara
 	return res.RowsAffected == 1, res.Error
 }
 
-// FindByID mengambil satu sesi (tanpa daftar periksa).
-func (r *OpnameRepo) FindByID(id int64) (*models.OpnameSession, error) {
+// FindByID mengambil satu sesi milik tenant (tanpa daftar periksa).
+func (r *OpnameRepo) FindByID(companyID, id int64) (*models.OpnameSession, error) {
 	var s models.OpnameSession
-	err := r.DB.First(&s, id).Error
+	err := r.DB.Where("company_id = ?", companyID).First(&s, id).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}
 	return &s, err
 }
 
-// List mengembalikan semua sesi (terbaru lebih dulu), dapat disaring status.
-func (r *OpnameRepo) List(status string) ([]models.OpnameSession, error) {
-	q := r.DB.Model(&models.OpnameSession{})
+// List mengembalikan sesi milik tenant (terbaru lebih dulu),
+// dapat disaring status.
+func (r *OpnameRepo) List(companyID int64, status string) ([]models.OpnameSession, error) {
+	q := r.DB.Model(&models.OpnameSession{}).Where("company_id = ?", companyID)
 	if status != "" {
 		q = q.Where("status = ?", status)
 	}
@@ -109,7 +110,7 @@ func (r *OpnameRepo) FindItem(sessionID, itemID int64) (*models.OpnameItem, erro
 
 // UpdateItem menyimpan hasil pemeriksaan satu baris.
 func (r *OpnameRepo) UpdateItem(row *models.OpnameItem) error {
-	return r.DB.Model(row).Updates(map[string]any{
+	return r.DB.Model(&models.OpnameItem{}).Where("id = ?", row.ID).Updates(map[string]any{
 		"check_status": row.CheckStatus, "condition_found": row.ConditionFound,
 		"note": row.Note, "evidence_id": row.EvidenceID,
 		"checked_by_name": row.CheckedBy, "checked_at": row.CheckedAt,
@@ -118,7 +119,7 @@ func (r *OpnameRepo) UpdateItem(row *models.OpnameItem) error {
 
 // UpdateSession menyimpan perubahan keadaan satu sesi (finalisasi).
 func (r *OpnameRepo) UpdateSession(s *models.OpnameSession) error {
-	return r.DB.Model(s).Updates(map[string]any{
+	return r.DB.Model(&models.OpnameSession{}).Where("id = ? AND company_id = ?", s.ID, s.CompanyID).Updates(map[string]any{
 		"status": s.Status, "ba_no": s.BANo,
 		"finalized_by": s.FinalizedBy, "finalized_at": s.FinalizedAt,
 	}).Error
@@ -126,11 +127,11 @@ func (r *OpnameRepo) UpdateSession(s *models.OpnameSession) error {
 
 // ActiveDraftForItem mencari sesi Draf yang daftar periksanya memuat
 // barang ini (untuk aksi "tandai opname" pada hasil scan QR).
-func (r *OpnameRepo) ActiveDraftForItem(itemID int64) (*models.OpnameSession, error) {
+func (r *OpnameRepo) ActiveDraftForItem(companyID, itemID int64) (*models.OpnameSession, error) {
 	var s models.OpnameSession
 	err := r.DB.Table("opname_sessions").
 		Joins("JOIN opname_items ON opname_items.session_id = opname_sessions.id").
-		Where("opname_items.item_id = ? AND opname_sessions.status = ?", itemID, "Draf").
+		Where("opname_sessions.company_id = ? AND opname_items.item_id = ? AND opname_sessions.status = ?", companyID, itemID, "Draf").
 		Order("opname_sessions.id DESC").Take(&s).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
@@ -151,11 +152,11 @@ func (r *NotificationRepo) Insert(n *models.Notification) (int64, error) {
 	return n.ID, nil
 }
 
-// ListFor mengembalikan notifikasi untuk satu pemanggil: ditujukan ke
-// perannya, ke dirinya, atau semua (Super Admin — ditandai peran kosong
-// dari pemanggil khusus di service). Terbaru lebih dulu.
-func (r *NotificationRepo) ListFor(role string, userID int64, all bool, limit int) ([]models.Notification, error) {
-	q := r.DB.Model(&models.Notification{})
+// ListFor mengembalikan notifikasi milik tenant untuk satu
+// pemanggil: ditujukan ke perannya, ke dirinya, atau semua
+// (ditandai "all" dari service). Terbaru lebih dulu.
+func (r *NotificationRepo) ListFor(companyID int64, role string, userID int64, all bool, limit int) ([]models.Notification, error) {
+	q := r.DB.Model(&models.Notification{}).Where("company_id = ?", companyID)
 	if !all {
 		q = q.Where("recipient_role = ? OR recipient_user_id = ?", role, userID)
 	}
@@ -171,8 +172,8 @@ func (r *NotificationRepo) ListFor(role string, userID int64, all bool, limit in
 // Mengembalikan false bila barisnya tidak ada — dulu update pada id
 // yang hilang berlalu diam-diam dan handler tetap menjawab sukses
 // "Dibaca" untuk notifikasi yang tidak pernah ada (temuan probe API).
-func (r *NotificationRepo) MarkRead(id int64, at string) (bool, error) {
-	res := r.DB.Model(&models.Notification{}).Where("id = ?", id).
+func (r *NotificationRepo) MarkRead(companyID, id int64, at string) (bool, error) {
+	res := r.DB.Model(&models.Notification{}).Where("id = ? AND company_id = ?", id, companyID).
 		Updates(map[string]any{"status": "Dibaca", "read_at": at})
 	return res.RowsAffected == 1, res.Error
 }
@@ -180,26 +181,26 @@ func (r *NotificationRepo) MarkRead(id int64, at string) (bool, error) {
 // ExistsToday memeriksa apakah notifikasi peristiwa+rujukan yang sama
 // sudah dibuat HARI INI (pencegahan dobel untuk pemicu berkala —
 // tanggal dibuat disimpan sebagai teks "YYYY-MM-DD …").
-func (r *NotificationRepo) ExistsToday(eventType, refType, refID, todayPrefix string) (bool, error) {
+func (r *NotificationRepo) ExistsToday(companyID int64, eventType, refType, refID, todayPrefix string) (bool, error) {
 	var n int64
 	err := r.DB.Model(&models.Notification{}).
-		Where("event_type = ? AND ref_type = ? AND ref_id = ? AND created_at LIKE ?",
-			eventType, refType, refID, todayPrefix+"%").
+		Where("company_id = ? AND event_type = ? AND ref_type = ? AND ref_id = ? AND created_at LIKE ?",
+			companyID, eventType, refType, refID, todayPrefix+"%").
 		Count(&n).Error
 	return n > 0, err
 }
 
-// ListSettings mengembalikan semua pengaturan pemicu.
-func (r *NotificationRepo) ListSettings() ([]models.NotificationSetting, error) {
+// ListSettings mengembalikan pengaturan pemicu milik tenant.
+func (r *NotificationRepo) ListSettings(companyID int64) ([]models.NotificationSetting, error) {
 	out := []models.NotificationSetting{}
-	err := r.DB.Order("id").Find(&out).Error
+	err := r.DB.Where("company_id = ?", companyID).Order("id").Find(&out).Error
 	return out, err
 }
 
-// FindSetting mengambil pengaturan satu pemicu.
-func (r *NotificationRepo) FindSetting(eventType string) (*models.NotificationSetting, error) {
+// FindSetting mengambil pengaturan satu pemicu milik tenant.
+func (r *NotificationRepo) FindSetting(companyID int64, eventType string) (*models.NotificationSetting, error) {
 	var s models.NotificationSetting
-	err := r.DB.Where("event_type = ?", eventType).First(&s).Error
+	err := r.DB.Where("company_id = ? AND event_type = ?", companyID, eventType).First(&s).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}
@@ -208,7 +209,7 @@ func (r *NotificationRepo) FindSetting(eventType string) (*models.NotificationSe
 
 // UpsertSetting menyimpan (baru/ubah) satu pengaturan pemicu.
 func (r *NotificationRepo) UpsertSetting(s *models.NotificationSetting) error {
-	existing, err := r.FindSetting(s.EventType)
+	existing, err := r.FindSetting(s.CompanyID, s.EventType)
 	if err != nil {
 		return err
 	}
@@ -226,10 +227,10 @@ func (r *NotificationRepo) UpsertSetting(s *models.NotificationSetting) error {
 // warehouse_zones — plus hitungan pemakaian untuk hapus berpengaman.
 type MasterRepo struct{ DB *gorm.DB }
 
-// ListBuildings mengembalikan semua gedung.
-func (r *MasterRepo) ListBuildings() ([]models.Building, error) {
+// ListBuildings mengembalikan gedung milik tenant.
+func (r *MasterRepo) ListBuildings(companyID int64) ([]models.Building, error) {
 	out := []models.Building{}
-	err := r.DB.Order("name").Find(&out).Error
+	err := r.DB.Where("company_id = ?", companyID).Order("name").Find(&out).Error
 	return out, err
 }
 
@@ -241,27 +242,30 @@ func (r *MasterRepo) InsertBuilding(b *models.Building) (int64, error) {
 	return b.ID, nil
 }
 
-// UpdateBuilding menyimpan perubahan gedung.
+// UpdateBuilding menyimpan perubahan gedung milik tenant.
 func (r *MasterRepo) UpdateBuilding(b *models.Building) error {
-	return r.DB.Model(b).Updates(map[string]any{"name": b.Name, "address": b.Address}).Error
+	return r.DB.Model(&models.Building{}).Where("id = ? AND company_id = ?", b.ID, b.CompanyID).
+		Updates(map[string]any{"name": b.Name, "address": b.Address}).Error
 }
 
-// DeleteBuilding menghapus gedung (pengaman di service).
-func (r *MasterRepo) DeleteBuilding(id int64) error {
-	return r.DB.Delete(&models.Building{}, id).Error
+// DeleteBuilding menghapus gedung milik tenant (pengaman di service).
+func (r *MasterRepo) DeleteBuilding(companyID, id int64) error {
+	return r.DB.Where("company_id = ?", companyID).Delete(&models.Building{}, id).Error
 }
 
-// CountFloorsOfBuilding menghitung lantai di satu gedung (pengaman hapus).
-func (r *MasterRepo) CountFloorsOfBuilding(buildingID int64) (int64, error) {
+// CountFloorsOfBuilding menghitung lantai milik tenant di satu
+// gedung (pengaman hapus).
+func (r *MasterRepo) CountFloorsOfBuilding(companyID, buildingID int64) (int64, error) {
 	var n int64
-	err := r.DB.Model(&models.Floor{}).Where("building_id = ?", buildingID).Count(&n).Error
+	err := r.DB.Model(&models.Floor{}).Where("company_id = ? AND building_id = ?", companyID, buildingID).Count(&n).Error
 	return n, err
 }
 
-// ListFloors mengembalikan semua lantai + nama gedungnya lewat kolom bantu.
-func (r *MasterRepo) ListFloors() ([]models.Floor, error) {
+// ListFloors mengembalikan lantai milik tenant + nama gedungnya
+// lewat kolom bantu.
+func (r *MasterRepo) ListFloors(companyID int64) ([]models.Floor, error) {
 	out := []models.Floor{}
-	err := r.DB.Order("building_id, name").Find(&out).Error
+	err := r.DB.Where("company_id = ?", companyID).Order("building_id, name").Find(&out).Error
 	return out, err
 }
 
@@ -273,27 +277,29 @@ func (r *MasterRepo) InsertFloor(f *models.Floor) (int64, error) {
 	return f.ID, nil
 }
 
-// UpdateFloor menyimpan perubahan lantai.
+// UpdateFloor menyimpan perubahan lantai milik tenant.
 func (r *MasterRepo) UpdateFloor(f *models.Floor) error {
-	return r.DB.Model(f).Updates(map[string]any{"building_id": f.BuildingID, "name": f.Name}).Error
+	return r.DB.Model(&models.Floor{}).Where("id = ? AND company_id = ?", f.ID, f.CompanyID).
+		Updates(map[string]any{"building_id": f.BuildingID, "name": f.Name}).Error
 }
 
-// DeleteFloor menghapus lantai (pengaman di service).
-func (r *MasterRepo) DeleteFloor(id int64) error {
-	return r.DB.Delete(&models.Floor{}, id).Error
+// DeleteFloor menghapus lantai milik tenant (pengaman di service).
+func (r *MasterRepo) DeleteFloor(companyID, id int64) error {
+	return r.DB.Where("company_id = ?", companyID).Delete(&models.Floor{}, id).Error
 }
 
-// CountRoomsOfFloor menghitung ruangan di satu lantai (pengaman hapus).
-func (r *MasterRepo) CountRoomsOfFloor(floorID int64) (int64, error) {
+// CountRoomsOfFloor menghitung ruangan milik tenant di satu
+// lantai (pengaman hapus).
+func (r *MasterRepo) CountRoomsOfFloor(companyID, floorID int64) (int64, error) {
 	var n int64
-	err := r.DB.Model(&models.Room{}).Where("floor_id = ?", floorID).Count(&n).Error
+	err := r.DB.Model(&models.Room{}).Where("company_id = ? AND floor_id = ?", companyID, floorID).Count(&n).Error
 	return n, err
 }
 
-// ListRooms mengembalikan semua ruangan.
-func (r *MasterRepo) ListRooms() ([]models.Room, error) {
+// ListRooms mengembalikan ruangan milik tenant.
+func (r *MasterRepo) ListRooms(companyID int64) ([]models.Room, error) {
 	out := []models.Room{}
-	err := r.DB.Order("name").Find(&out).Error
+	err := r.DB.Where("company_id = ?", companyID).Order("name").Find(&out).Error
 	return out, err
 }
 
@@ -305,43 +311,43 @@ func (r *MasterRepo) InsertRoom(rm *models.Room) (int64, error) {
 	return rm.ID, nil
 }
 
-// UpdateRoom menyimpan perubahan ruangan.
+// UpdateRoom menyimpan perubahan ruangan milik tenant.
 func (r *MasterRepo) UpdateRoom(rm *models.Room) error {
-	return r.DB.Model(rm).Updates(map[string]any{
+	return r.DB.Model(&models.Room{}).Where("id = ? AND company_id = ?", rm.ID, rm.CompanyID).Updates(map[string]any{
 		"floor_id": rm.FloorID, "code": rm.Code, "name": rm.Name,
 		"unit_id": rm.UnitID, "custodian": rm.Custodian,
 	}).Error
 }
 
-// DeleteRoom menghapus ruangan (pengaman di service).
-func (r *MasterRepo) DeleteRoom(id int64) error {
-	return r.DB.Delete(&models.Room{}, id).Error
+// DeleteRoom menghapus ruangan milik tenant (pengaman di service).
+func (r *MasterRepo) DeleteRoom(companyID, id int64) error {
+	return r.DB.Where("company_id = ?", companyID).Delete(&models.Room{}, id).Error
 }
 
-// FindBuildingByID mengambil satu gedung.
-func (r *MasterRepo) FindBuildingByID(id int64) (*models.Building, error) {
+// FindBuildingByID mengambil satu gedung milik tenant.
+func (r *MasterRepo) FindBuildingByID(companyID, id int64) (*models.Building, error) {
 	var b models.Building
-	err := r.DB.First(&b, id).Error
+	err := r.DB.Where("company_id = ?", companyID).First(&b, id).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}
 	return &b, err
 }
 
-// FindFloorByID mengambil satu lantai.
-func (r *MasterRepo) FindFloorByID(id int64) (*models.Floor, error) {
+// FindFloorByID mengambil satu lantai milik tenant.
+func (r *MasterRepo) FindFloorByID(companyID, id int64) (*models.Floor, error) {
 	var f models.Floor
-	err := r.DB.First(&f, id).Error
+	err := r.DB.Where("company_id = ?", companyID).First(&f, id).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}
 	return &f, err
 }
 
-// FindZoneByID mengambil satu zona/rak.
-func (r *MasterRepo) FindZoneByID(id int64) (*models.WarehouseZone, error) {
+// FindZoneByID mengambil satu zona/rak milik tenant.
+func (r *MasterRepo) FindZoneByID(companyID, id int64) (*models.WarehouseZone, error) {
 	var z models.WarehouseZone
-	err := r.DB.First(&z, id).Error
+	err := r.DB.Where("company_id = ?", companyID).First(&z, id).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}
@@ -353,29 +359,29 @@ func (r *MasterRepo) FindZoneByID(id int64) (*models.WarehouseZone, error) {
 // ber-unit kosong tidak muncul di daftar itu (JOIN units) sehingga
 // pemeriksaan duplikat kode gudang dulu terlewat dan menabrak indeks
 // unik sebagai 500 (temuan probe API).
-func (r *MasterRepo) FindWarehouseByCode(code string) (*models.Warehouse, error) {
+func (r *MasterRepo) FindWarehouseByCode(companyID int64, code string) (*models.Warehouse, error) {
 	var w models.Warehouse
-	err := r.DB.Where("code = ?", code).First(&w).Error
+	err := r.DB.Where("company_id = ? AND code = ?", companyID, code).First(&w).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}
 	return &w, err
 }
 
-// FindRoomByID mengambil satu ruangan.
-func (r *MasterRepo) FindRoomByID(id int64) (*models.Room, error) {
+// FindRoomByID mengambil satu ruangan milik tenant.
+func (r *MasterRepo) FindRoomByID(companyID, id int64) (*models.Room, error) {
 	var rm models.Room
-	err := r.DB.First(&rm, id).Error
+	err := r.DB.Where("company_id = ?", companyID).First(&rm, id).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}
 	return &rm, err
 }
 
-// ListWarehouses mengembalikan semua gudang.
-func (r *MasterRepo) ListWarehouses() ([]models.Warehouse, error) {
+// ListWarehouses mengembalikan gudang milik tenant.
+func (r *MasterRepo) ListWarehouses(companyID int64) ([]models.Warehouse, error) {
 	out := []models.Warehouse{}
-	err := r.DB.Order("name").Find(&out).Error
+	err := r.DB.Where("company_id = ?", companyID).Order("name").Find(&out).Error
 	return out, err
 }
 
@@ -387,33 +393,33 @@ func (r *MasterRepo) InsertWarehouse(w *models.Warehouse) (int64, error) {
 	return w.ID, nil
 }
 
-// UpdateWarehouse menyimpan perubahan gudang.
+// UpdateWarehouse menyimpan perubahan gudang milik tenant.
 func (r *MasterRepo) UpdateWarehouse(w *models.Warehouse) error {
-	return r.DB.Model(w).Updates(map[string]any{
+	return r.DB.Model(&models.Warehouse{}).Where("id = ? AND company_id = ?", w.ID, w.CompanyID).Updates(map[string]any{
 		"code": w.Code, "name": w.Name, "address": w.Address,
 		"unit_id": w.UnitID, "custodian": w.Custodian,
 	}).Error
 }
 
-// DeleteWarehouse menghapus gudang (pengaman di service).
-func (r *MasterRepo) DeleteWarehouse(id int64) error {
-	return r.DB.Delete(&models.Warehouse{}, id).Error
+// DeleteWarehouse menghapus gudang milik tenant (pengaman di service).
+func (r *MasterRepo) DeleteWarehouse(companyID, id int64) error {
+	return r.DB.Where("company_id = ?", companyID).Delete(&models.Warehouse{}, id).Error
 }
 
-// FindWarehouseByID mengambil satu gudang.
-func (r *MasterRepo) FindWarehouseByID(id int64) (*models.Warehouse, error) {
+// FindWarehouseByID mengambil satu gudang milik tenant.
+func (r *MasterRepo) FindWarehouseByID(companyID, id int64) (*models.Warehouse, error) {
 	var w models.Warehouse
-	err := r.DB.First(&w, id).Error
+	err := r.DB.Where("company_id = ?", companyID).First(&w, id).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}
 	return &w, err
 }
 
-// ListZones mengembalikan zona/rak satu gudang.
-func (r *MasterRepo) ListZones(warehouseID int64) ([]models.WarehouseZone, error) {
+// ListZones mengembalikan zona/rak milik tenant di satu gudang.
+func (r *MasterRepo) ListZones(companyID, warehouseID int64) ([]models.WarehouseZone, error) {
 	out := []models.WarehouseZone{}
-	err := r.DB.Where("warehouse_id = ?", warehouseID).Order("name").Find(&out).Error
+	err := r.DB.Where("company_id = ? AND warehouse_id = ?", companyID, warehouseID).Order("name").Find(&out).Error
 	return out, err
 }
 
@@ -425,40 +431,43 @@ func (r *MasterRepo) InsertZone(z *models.WarehouseZone) (int64, error) {
 	return z.ID, nil
 }
 
-// UpdateZone menyimpan perubahan zona/rak.
+// UpdateZone menyimpan perubahan zona/rak milik tenant.
 func (r *MasterRepo) UpdateZone(z *models.WarehouseZone) error {
-	return r.DB.Model(z).Updates(map[string]any{"name": z.Name, "capacity": z.Capacity}).Error
+	return r.DB.Model(&models.WarehouseZone{}).Where("id = ? AND company_id = ?", z.ID, z.CompanyID).
+		Updates(map[string]any{"name": z.Name, "capacity": z.Capacity}).Error
 }
 
-// DeleteZone menghapus zona/rak (zona tidak menampung barang secara
-// langsung di skema — barang menunjuk kode gudang — jadi tanpa pengaman).
-func (r *MasterRepo) DeleteZone(id int64) error {
-	return r.DB.Delete(&models.WarehouseZone{}, id).Error
+// DeleteZone menghapus zona/rak milik tenant (zona tidak menampung
+// barang secara langsung di skema — barang menunjuk kode gudang —
+// jadi tanpa pengaman).
+func (r *MasterRepo) DeleteZone(companyID, id int64) error {
+	return r.DB.Where("company_id = ?", companyID).Delete(&models.WarehouseZone{}, id).Error
 }
 
 // CountItemsAtLocation menghitung barang pada satu kode lokasi
 // (pengaman hapus ruangan/gudang: masih berisi barang → ditolak).
-func (r *MasterRepo) CountItemsAtLocation(code string) (int64, error) {
+func (r *MasterRepo) CountItemsAtLocation(companyID int64, code string) (int64, error) {
 	var n int64
-	err := r.DB.Model(&models.Item{}).Where("location_code = ?", code).Count(&n).Error
+	err := r.DB.Model(&models.Item{}).Where("company_id = ? AND location_code = ?", companyID, code).Count(&n).Error
 	return n, err
 }
 
 // CountStocksAtWarehouse menghitung jenis stok pada satu gudang
 // (pengaman hapus gudang).
-func (r *MasterRepo) CountStocksAtWarehouse(code string) (int64, error) {
+func (r *MasterRepo) CountStocksAtWarehouse(companyID int64, code string) (int64, error) {
 	var n int64
-	err := r.DB.Model(&models.ConsumableStock{}).Where("warehouse_code = ?", code).Count(&n).Error
+	err := r.DB.Model(&models.ConsumableStock{}).Where("company_id = ? AND warehouse_code = ?", companyID, code).Count(&n).Error
 	return n, err
 }
 
 // ---------- Administrasi pengguna & master generik (tambahan repo lama) ----------
 
-// ListUsers mengembalikan semua pengguna (untuk manajemen pengguna
-// Super Admin) — kata sandi hash tidak pernah disertakan oleh service.
-func (r *UserRepo) ListUsers() ([]models.User, error) {
+// ListUsers mengembalikan pengguna milik satu tenant (untuk
+// manajemen pengguna oleh Owner) — kata sandi hash tidak pernah
+// disertakan oleh service.
+func (r *UserRepo) ListUsers(companyID int64) ([]models.User, error) {
 	out := []models.User{}
-	rows, err := r.userQuery().Order("users.name").Rows()
+	rows, err := r.userQuery().Where("users.company_id = ?", companyID).Order("users.name").Rows()
 	if err != nil {
 		return nil, err
 	}
@@ -479,6 +488,7 @@ func (r *UserRepo) InsertUser(u *models.User) (int64, error) {
 	err := r.DB.Table("users").Create(map[string]any{
 		"name": u.Name, "email": u.Email, "password_hash": u.PasswordHash,
 		"role": u.Role, "extra_role": u.ExtraRole, "unit_id": u.UnitID, "active": u.Active,
+		"company_id": u.CompanyID, "is_master": u.IsMaster,
 	}).Error
 	if err != nil {
 		return 0, err
@@ -500,43 +510,56 @@ func (r *UserRepo) UpdateUser(u *models.User) error {
 	if u.PasswordHash != "" { // ganti kata sandi hanya bila diisi
 		upd["password_hash"] = u.PasswordHash
 	}
-	return r.DB.Table("users").Where("id = ?", u.ID).Updates(upd).Error
+	q := r.DB.Table("users").Where("id = ?", u.ID)
+	if u.CompanyID != nil { // pengguna tenant hanya diubah dalam tenantnya
+		q = q.Where("company_id = ?", *u.CompanyID)
+	}
+	return q.Updates(upd).Error
 }
 
-// CountUsersWithUnit menghitung pengguna pada satu unit (pengaman hapus unit).
-func (r *UserRepo) CountUsersWithUnit(unitID int64) (int64, error) {
+// CountUsersWithUnit menghitung pengguna satu tenant pada satu unit
+// (pengaman hapus unit).
+func (r *UserRepo) CountUsersWithUnit(companyID, unitID int64) (int64, error) {
 	var n int64
-	err := r.DB.Model(&models.User{}).Where("unit_id = ?", unitID).Count(&n).Error
+	err := r.DB.Model(&models.User{}).
+		Where("company_id = ? AND unit_id = ?", companyID, unitID).Count(&n).Error
 	return n, err
 }
 
-// InsertUnit menyimpan unit kerja baru.
-func (r *UserRepo) InsertUnit(u *models.Unit) (int64, error) {
+// InsertUnit menyimpan unit kerja baru milik tenant (org_id = baris
+// organizations milik tenant itu, diisi service).
+func (r *UserRepo) InsertUnit(u *models.Unit, orgID int64) (int64, error) {
 	if err := r.DB.Table("units").Create(map[string]any{
-		"name": u.Name, "parent_id": u.ParentID, "org_id": 1,
+		"name": u.Name, "parent_id": u.ParentID, "org_id": orgID,
+		"company_id": u.CompanyID,
 	}).Error; err != nil {
 		return 0, err
 	}
 	var id int64
-	err := r.DB.Table("units").Where("name = ?", u.Name).Order("id DESC").Pluck("id", &id).Error
+	err := r.DB.Table("units").
+		Where("company_id = ? AND name = ?", u.CompanyID, u.Name).
+		Order("id DESC").Pluck("id", &id).Error
 	return id, err
 }
 
-// UpdateUnit menyimpan perubahan unit kerja.
+// UpdateUnit menyimpan perubahan unit kerja milik tenant.
 func (r *UserRepo) UpdateUnit(u *models.Unit) error {
-	return r.DB.Table("units").Where("id = ?", u.ID).
+	return r.DB.Table("units").
+		Where("id = ? AND company_id = ?", u.ID, u.CompanyID).
 		Updates(map[string]any{"name": u.Name, "parent_id": u.ParentID}).Error
 }
 
-// DeleteUnit menghapus unit kerja (pengaman di service).
-func (r *UserRepo) DeleteUnit(id int64) error {
-	return r.DB.Delete(&models.Unit{}, id).Error
+// DeleteUnit menghapus unit kerja milik tenant (pengaman di service).
+func (r *UserRepo) DeleteUnit(companyID, id int64) error {
+	return r.DB.Table("units").
+		Where("id = ? AND company_id = ?", id, companyID).
+		Delete(&models.Unit{}).Error
 }
 
-// FindUnitByID mengambil satu unit kerja.
-func (r *UserRepo) FindUnitByID(id int64) (*models.Unit, error) {
+// FindUnitByID mengambil satu unit kerja milik tenant.
+func (r *UserRepo) FindUnitByID(companyID, id int64) (*models.Unit, error) {
 	var u models.Unit
-	err := r.DB.First(&u, id).Error
+	err := r.DB.Where("company_id = ?", companyID).First(&u, id).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}
@@ -545,10 +568,11 @@ func (r *UserRepo) FindUnitByID(id int64) (*models.Unit, error) {
 
 // ---------- Tambahan ItemRepo / Category / Vendor / Stock untuk Data Master ----------
 
-// FindByCode mencari barang dari kode aset persisnya (hasil scan QR).
-func (r *ItemRepo) FindByCode(code string) (*models.Item, error) {
+// FindByCode mencari barang milik tenant dari kode aset persisnya
+// (hasil scan QR).
+func (r *ItemRepo) FindByCode(companyID int64, code string) (*models.Item, error) {
 	var it models.Item
-	err := r.DB.Preload("CategoryRel").Where("code = ?", code).First(&it).Error
+	err := r.DB.Preload("CategoryRel").Where("company_id = ? AND code = ?", companyID, code).First(&it).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}
@@ -561,8 +585,8 @@ func (r *ItemRepo) FindByCode(code string) (*models.Item, error) {
 
 // SetItemCondition mengubah kondisi fisik satu barang (temuan opname
 // "Selisih Kondisi" — selalu lewat service yang mencatatnya ke log).
-func (r *ItemRepo) SetItemCondition(id int64, condition string) error {
-	return r.DB.Model(&models.Item{}).Where("id = ?", id).
+func (r *ItemRepo) SetItemCondition(companyID, id int64, condition string) error {
+	return r.DB.Model(&models.Item{}).Where("id = ? AND company_id = ?", id, companyID).
 		Updates(map[string]any{
 			"condition_state": condition,
 			"updated_at":      gorm.Expr("CURRENT_TIMESTAMP"),
@@ -577,22 +601,23 @@ func (r *ItemRepo) InsertCategory(c *models.Category) (int64, error) {
 	return c.ID, nil
 }
 
-// UpdateCategory menyimpan perubahan kategori.
+// UpdateCategory menyimpan perubahan kategori milik tenant.
 func (r *ItemRepo) UpdateCategory(c *models.Category) error {
-	return r.DB.Model(c).Updates(map[string]any{
+	return r.DB.Model(&models.Category{}).Where("id = ? AND company_id = ?", c.ID, c.CompanyID).Updates(map[string]any{
 		"name": c.Name, "code_prefix": c.CodePrefix, "economic_life": c.EconomicLife,
 	}).Error
 }
 
-// DeleteCategory menghapus kategori (pengaman di service).
-func (r *ItemRepo) DeleteCategory(id int64) error {
-	return r.DB.Delete(&models.Category{}, id).Error
+// DeleteCategory menghapus kategori milik tenant (pengaman di service).
+func (r *ItemRepo) DeleteCategory(companyID, id int64) error {
+	return r.DB.Where("company_id = ?", companyID).Delete(&models.Category{}, id).Error
 }
 
-// CountItemsInCategory menghitung barang dalam satu kategori (pengaman hapus).
-func (r *ItemRepo) CountItemsInCategory(categoryID int64) (int64, error) {
+// CountItemsInCategory menghitung barang milik tenant dalam satu
+// kategori (pengaman hapus).
+func (r *ItemRepo) CountItemsInCategory(companyID, categoryID int64) (int64, error) {
 	var n int64
-	err := r.DB.Model(&models.Item{}).Where("category_id = ?", categoryID).Count(&n).Error
+	err := r.DB.Model(&models.Item{}).Where("company_id = ? AND category_id = ?", companyID, categoryID).Count(&n).Error
 	return n, err
 }
 
@@ -608,21 +633,22 @@ func (r *ItemRepo) InsertStock(s *models.ConsumableStock) (int64, error) {
 // Jumlah stok TIDAK diubah dari sini — jumlah hanya bergerak lewat
 // penerimaan & pemakaian agar tetap berjejak.
 func (r *ItemRepo) UpdateStock(s *models.ConsumableStock) error {
-	return r.DB.Model(s).Updates(map[string]any{
+	return r.DB.Model(&models.ConsumableStock{}).Where("id = ? AND company_id = ?", s.ID, s.CompanyID).Updates(map[string]any{
 		"name": s.Name, "unit_measure": s.Unit, "min_qty": s.MinQty,
 		"warehouse_code": s.WarehouseCode,
 	}).Error
 }
 
-// DeleteStock menghapus jenis stok (pengaman di service: qty harus 0).
-func (r *ItemRepo) DeleteStock(id int64) error {
-	return r.DB.Delete(&models.ConsumableStock{}, id).Error
+// DeleteStock menghapus jenis stok milik tenant (pengaman di
+// service: qty harus 0).
+func (r *ItemRepo) DeleteStock(companyID, id int64) error {
+	return r.DB.Where("company_id = ?", companyID).Delete(&models.ConsumableStock{}, id).Error
 }
 
-// FindStockByID mengambil satu jenis stok.
-func (r *ItemRepo) FindStockByID(id int64) (*models.ConsumableStock, error) {
+// FindStockByID mengambil satu jenis stok milik tenant.
+func (r *ItemRepo) FindStockByID(companyID, id int64) (*models.ConsumableStock, error) {
 	var s models.ConsumableStock
-	err := r.DB.First(&s, id).Error
+	err := r.DB.Where("company_id = ?", companyID).First(&s, id).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}
@@ -637,22 +663,22 @@ func (r *VendorRepo) InsertVendor(v *models.Vendor) (int64, error) {
 	return v.ID, nil
 }
 
-// UpdateVendor menyimpan perubahan vendor.
+// UpdateVendor menyimpan perubahan vendor milik tenant.
 func (r *VendorRepo) UpdateVendor(v *models.Vendor) error {
-	return r.DB.Model(v).Updates(map[string]any{
+	return r.DB.Model(&models.Vendor{}).Where("id = ? AND company_id = ?", v.ID, v.CompanyID).Updates(map[string]any{
 		"name": v.Name, "service": v.Service, "contact": v.Contact,
 	}).Error
 }
 
-// DeleteVendor menghapus vendor (pengaman di service).
-func (r *VendorRepo) DeleteVendor(id int64) error {
-	return r.DB.Delete(&models.Vendor{}, id).Error
+// DeleteVendor menghapus vendor milik tenant (pengaman di service).
+func (r *VendorRepo) DeleteVendor(companyID, id int64) error {
+	return r.DB.Where("company_id = ?", companyID).Delete(&models.Vendor{}, id).Error
 }
 
 // CountTicketsWithVendor menghitung tiket perawatan yang memakai vendor
 // (pengaman hapus vendor).
-func (r *VendorRepo) CountTicketsWithVendor(vendorID int64) (int64, error) {
+func (r *VendorRepo) CountTicketsWithVendor(companyID, vendorID int64) (int64, error) {
 	var n int64
-	err := r.DB.Model(&models.MaintenanceTicket{}).Where("vendor_id = ?", vendorID).Count(&n).Error
+	err := r.DB.Model(&models.MaintenanceTicket{}).Where("company_id = ? AND vendor_id = ?", companyID, vendorID).Count(&n).Error
 	return n, err
 }

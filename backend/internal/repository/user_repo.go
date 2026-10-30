@@ -31,17 +31,30 @@ type UserRepo struct {
 }
 
 // enrich mengisi Permissions, RoleScope, dan HakAkses pengguna dari
-// tabel roles (peran utama + tambahan digabung). Kesalahan di sini
-// tidak menggagalkan pemuatan pengguna: izin jatuh ke matriks bawaan.
+// tabel roles TENANT-nya (peran utama + tambahan digabung). Kesalahan
+// di sini tidak menggagalkan pemuatan pengguna: izin jatuh ke matriks
+// bawaan. Akun Master tidak memiliki izin tenant sama sekali (daftar
+// kosong tegas — bukan matriks bawaan peran mana pun).
 func (r *UserRepo) enrich(u *models.User) {
 	if u == nil {
 		return
 	}
+	if u.IsMaster {
+		u.Permissions = []string{}
+		u.RoleScope = ""
+		menu, aksi := rbac.HakAkses(u.Permissions)
+		u.HakAkses = &models.HakAkses{Menu: menu, Aksi: aksi}
+		return
+	}
+	companyID := int64(0)
+	if u.CompanyID != nil {
+		companyID = *u.CompanyID
+	}
 	if r.Roles != nil {
-		if perms, err := r.Roles.PermissionsFor(u.Role, u.ExtraRole); err == nil {
+		if perms, err := r.Roles.PermissionsFor(companyID, u.Role, u.ExtraRole); err == nil {
 			u.Permissions = perms
 		}
-		if scope, err := r.Roles.ScopeOf(u.Role); err == nil {
+		if scope, err := r.Roles.ScopeOf(companyID, u.Role); err == nil {
 			u.RoleScope = scope
 		}
 	}
@@ -62,7 +75,7 @@ func (r *UserRepo) enrich(u *models.User) {
 // dibaca sekali jalan — bukan query per baris).
 func (r *UserRepo) userQuery() *gorm.DB {
 	return r.DB.Table("users").
-		Select("users.id, users.name, users.email, users.password_hash, users.role, users.extra_role, users.unit_id, units.name AS unit_name, users.active").
+		Select("users.id, users.company_id, users.is_master, users.name, users.email, users.password_hash, users.role, users.extra_role, users.unit_id, units.name AS unit_name, users.active").
 		Joins("LEFT JOIN units ON units.id = users.unit_id")
 }
 
@@ -92,10 +105,11 @@ func (r *UserRepo) FindByID(id int64) (*models.User, error) {
 	return &u, err
 }
 
-// ListUnits mengembalikan semua unit kerja (untuk filter & form).
-func (r *UserRepo) ListUnits() ([]models.Unit, error) {
+// ListUnits mengembalikan unit kerja milik satu tenant
+// (untuk filter & form).
+func (r *UserRepo) ListUnits(companyID int64) ([]models.Unit, error) {
 	out := []models.Unit{}
-	err := r.DB.Order("name").Find(&out).Error
+	err := r.DB.Where("company_id = ?", companyID).Order("name").Find(&out).Error
 	return out, err
 }
 
@@ -107,4 +121,14 @@ func (r *UserRepo) UnitName(id int64) (string, error) {
 		return "", nil
 	}
 	return name, err
+}
+
+// OrgIDOf mengembalikan ID baris organizations milik tenant
+// (setiap tenant punya tepat satu baris organisasi induk unit).
+func (r *UserRepo) OrgIDOf(companyID int64) (int64, error) {
+	var id int64
+	err := r.DB.Table("organizations").
+		Where("company_id = ?", companyID).
+		Order("id").Pluck("id", &id).Error
+	return id, err
 }

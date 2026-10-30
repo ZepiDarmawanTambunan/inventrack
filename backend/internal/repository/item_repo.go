@@ -18,9 +18,11 @@ import (
 type ItemRepo struct{ DB *gorm.DB }
 
 // ItemFilter adalah parameter pencarian daftar inventaris.
-// ScopeUnitID (bila tidak nil) membatasi hasil ke satu unit kerja —
-// inilah penegakan "cakupan unit" di tingkat data.
+// CompanyID membatasi hasil ke satu perusahaan (SaaS — penegakan
+// isolasi tenant di tingkat data). ScopeUnitID (bila tidak nil)
+// membatasi hasil ke satu unit kerja — penegakan "cakupan unit".
 type ItemFilter struct {
+	CompanyID   int64
 	Category    string
 	Status      string
 	Location    string
@@ -36,9 +38,11 @@ func fillCategory(it *models.Item) {
 	}
 }
 
-// List mengembalikan daftar barang sesuai filter + cakupan unit.
+// List mengembalikan daftar barang sesuai filter + perusahaan +
+// cakupan unit.
 func (r *ItemRepo) List(f ItemFilter) ([]models.Item, error) {
-	q := r.DB.Model(&models.Item{}).Preload("CategoryRel")
+	q := r.DB.Model(&models.Item{}).Preload("CategoryRel").
+		Where("items.company_id = ?", f.CompanyID)
 	if f.Category != "" {
 		q = q.Joins("JOIN categories ON categories.id = items.category_id").
 			Where("categories.name = ?", f.Category)
@@ -75,31 +79,34 @@ func (r *ItemRepo) List(f ItemFilter) ([]models.Item, error) {
 	return out, nil
 }
 
-// FindByID mengambil satu barang (tanpa cakupan — cakupan diperiksa service).
-// FindCategoryByID mengambil satu kategori dari id-nya.
-func (r *ItemRepo) FindCategoryByID(id int64) (*models.Category, error) {
+// FindByID mengambil satu barang milik tenant (tanpa cakupan unit —
+// cakupan diperiksa service). Barang milik perusahaan lain dianggap
+// tidak ada (nil), bukan bocor.
+// FindCategoryByID mengambil satu kategori milik tenant dari id-nya.
+func (r *ItemRepo) FindCategoryByID(companyID, id int64) (*models.Category, error) {
 	var c models.Category
-	err := r.DB.First(&c, id).Error
+	err := r.DB.Where("company_id = ?", companyID).First(&c, id).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}
 	return &c, err
 }
 
-// FindBySerial mencari barang bernomor seri tertentu (untuk penjaga
-// duplikat nomor seri — nomor seri pabrik bersifat unik per barang).
-func (r *ItemRepo) FindBySerial(serial string) (*models.Item, error) {
+// FindBySerial mencari barang bernomor seri tertentu dalam tenant
+// (untuk penjaga duplikat nomor seri — nomor seri pabrik bersifat
+// unik per barang dalam satu perusahaan).
+func (r *ItemRepo) FindBySerial(companyID int64, serial string) (*models.Item, error) {
 	var it models.Item
-	err := r.DB.Where("serial_number = ?", serial).First(&it).Error
+	err := r.DB.Where("company_id = ? AND serial_number = ?", companyID, serial).First(&it).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}
 	return &it, err
 }
 
-func (r *ItemRepo) FindByID(id int64) (*models.Item, error) {
+func (r *ItemRepo) FindByID(companyID, id int64) (*models.Item, error) {
 	var it models.Item
-	err := r.DB.Preload("CategoryRel").First(&it, id).Error
+	err := r.DB.Where("company_id = ?", companyID).Preload("CategoryRel").First(&it, id).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}
@@ -110,28 +117,31 @@ func (r *ItemRepo) FindByID(id int64) (*models.Item, error) {
 	return &it, nil
 }
 
-// CategoryByName mencari kategori dari namanya.
-func (r *ItemRepo) CategoryByName(name string) (*models.Category, error) {
+// CategoryByName mencari kategori milik tenant dari namanya.
+func (r *ItemRepo) CategoryByName(companyID int64, name string) (*models.Category, error) {
 	var c models.Category
-	err := r.DB.Where("name = ?", name).First(&c).Error
+	err := r.DB.Where("company_id = ? AND name = ?", companyID, name).First(&c).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}
 	return &c, err
 }
 
-// ListCategories mengembalikan semua kategori.
-func (r *ItemRepo) ListCategories() ([]models.Category, error) {
+// ListCategories mengembalikan kategori milik tenant.
+func (r *ItemRepo) ListCategories(companyID int64) ([]models.Category, error) {
 	out := []models.Category{}
-	err := r.DB.Order("name").Find(&out).Error
+	err := r.DB.Where("company_id = ?", companyID).Order("name").Find(&out).Error
 	return out, err
 }
 
-// MaxCodeSuffix mengembalikan nomor urut terbesar untuk prefiks kode tertentu
-// (mis. prefiks "ELK" → kode INV-ELK-0016 → 16), untuk membuat kode otomatis.
-func (r *ItemRepo) MaxCodeSuffix(prefix string) (int, error) {
+// MaxCodeSuffix mengembalikan nomor urut terbesar untuk prefiks kode
+// tertentu dalam tenant (mis. prefiks "ELK" → kode INV-ELK-0016 → 16),
+// untuk membuat kode otomatis per perusahaan.
+func (r *ItemRepo) MaxCodeSuffix(companyID int64, prefix string) (int, error) {
 	var codes []string
-	if err := r.DB.Model(&models.Item{}).Where("code LIKE ?", "INV-"+prefix+"-%").Pluck("code", &codes).Error; err != nil {
+	if err := r.DB.Model(&models.Item{}).
+		Where("company_id = ? AND code LIKE ?", companyID, "INV-"+prefix+"-%").
+		Pluck("code", &codes).Error; err != nil {
 		return 0, err
 	}
 	max := 0
@@ -157,7 +167,7 @@ func (r *ItemRepo) Insert(it *models.Item, categoryID int64) (int64, error) {
 			if len(bagian) != 3 {
 				return fmt.Errorf("format kode aset tidak dikenal: %s", it.Code)
 			}
-			maks, err := r.MaxCodeSuffix(bagian[1])
+			maks, err := r.MaxCodeSuffix(it.CompanyID, bagian[1])
 			if err != nil {
 				return err
 			}
@@ -170,25 +180,29 @@ func (r *ItemRepo) Insert(it *models.Item, categoryID int64) (int64, error) {
 	return it.ID, nil
 }
 
-// Update menyimpan perubahan barang yang sudah ada.
+// Update menyimpan perubahan barang yang sudah ada (dijaga
+// company_id pemiliknya pada klausa Where).
 func (r *ItemRepo) Update(it *models.Item, categoryID int64) error {
 	it.CategoryID = categoryID
-	err := r.DB.Model(it).Updates(map[string]any{
-		"name": it.Name, "category_id": categoryID, "brand": it.Brand,
-		"location_code": it.LocationCode, "unit_id": it.UnitID,
-		"custodian": it.Custodian, "condition_state": it.Condition,
-		"status": it.Status, "acquisition_value": it.AcquisitionValue,
-		"acquisition_year": it.AcquisitionYear, "serial_number": it.SerialNumber,
-		"serial_state": it.SerialState, "photo_overall": it.PhotoOverall,
-		"photo_nameplate": it.PhotoNameplate, "invoice_status": it.InvoiceStatus,
-		"updated_at": gorm.Expr("CURRENT_TIMESTAMP"),
-	}).Error
+	err := r.DB.Model(&models.Item{}).
+		Where("id = ? AND company_id = ?", it.ID, it.CompanyID).
+		Updates(map[string]any{
+			"name": it.Name, "category_id": categoryID, "brand": it.Brand,
+			"location_code": it.LocationCode, "unit_id": it.UnitID,
+			"custodian": it.Custodian, "condition_state": it.Condition,
+			"status": it.Status, "acquisition_value": it.AcquisitionValue,
+			"acquisition_year": it.AcquisitionYear, "serial_number": it.SerialNumber,
+			"serial_state": it.SerialState, "photo_overall": it.PhotoOverall,
+			"photo_nameplate": it.PhotoNameplate, "invoice_status": it.InvoiceStatus,
+			"updated_at": gorm.Expr("CURRENT_TIMESTAMP"),
+		}).Error
 	return err
 }
 
-// ListLocations menggabungkan ruangan & gudang menjadi daftar lokasi seragam,
-// lengkap dengan nama unit pemiliknya (dua query join, bukan per baris).
-func (r *ItemRepo) ListLocations() ([]models.Location, error) {
+// ListLocations menggabungkan ruangan & gudang milik tenant menjadi
+// daftar lokasi seragam, lengkap dengan nama unit pemiliknya
+// (dua query join, bukan per baris).
+func (r *ItemRepo) ListLocations(companyID int64) ([]models.Location, error) {
 	out := []models.Location{}
 	type roomRow struct {
 		Code      string
@@ -205,6 +219,7 @@ func (r *ItemRepo) ListLocations() ([]models.Location, error) {
 		Joins("JOIN floors ON floors.id = rooms.floor_id").
 		Joins("JOIN buildings ON buildings.id = floors.building_id").
 		Joins("JOIN units ON units.id = rooms.unit_id").
+		Where("rooms.company_id = ?", companyID).
 		Order("rooms.name").Scan(&rooms).Error
 	if err != nil {
 		return nil, err
@@ -228,6 +243,7 @@ func (r *ItemRepo) ListLocations() ([]models.Location, error) {
 	err = r.DB.Table("warehouses").
 		Select("warehouses.code, warehouses.name, warehouses.address, warehouses.unit_id, units.name AS unit, COALESCE(warehouses.custodian, '') AS custodian").
 		Joins("JOIN units ON units.id = warehouses.unit_id").
+		Where("warehouses.company_id = ?", companyID).
 		Order("warehouses.name").Scan(&whs).Error
 	if err != nil {
 		return nil, err
@@ -242,9 +258,9 @@ func (r *ItemRepo) ListLocations() ([]models.Location, error) {
 	return out, nil
 }
 
-// LocationByCode mencari satu lokasi dari kodenya.
-func (r *ItemRepo) LocationByCode(code string) (*models.Location, error) {
-	locs, err := r.ListLocations()
+// LocationByCode mencari satu lokasi milik tenant dari kodenya.
+func (r *ItemRepo) LocationByCode(companyID int64, code string) (*models.Location, error) {
+	locs, err := r.ListLocations(companyID)
 	if err != nil {
 		return nil, err
 	}
@@ -256,8 +272,9 @@ func (r *ItemRepo) LocationByCode(code string) (*models.Location, error) {
 	return nil, nil
 }
 
-// ListStocks mengembalikan stok habis pakai (untuk agregat dashboard & gudang).
-func (r *ItemRepo) ListStocks() ([]models.ConsumableStock, error) {
+// ListStocks mengembalikan stok habis pakai milik tenant
+// (untuk agregat dashboard & gudang).
+func (r *ItemRepo) ListStocks(companyID int64) ([]models.ConsumableStock, error) {
 	type stockRow struct {
 		models.ConsumableStock
 		GudangNama string
@@ -265,7 +282,8 @@ func (r *ItemRepo) ListStocks() ([]models.ConsumableStock, error) {
 	var rows []stockRow
 	err := r.DB.Table("consumable_stocks").
 		Select("consumable_stocks.*, COALESCE(warehouses.name, consumable_stocks.warehouse_code) AS gudang_nama").
-		Joins("LEFT JOIN warehouses ON warehouses.code = consumable_stocks.warehouse_code").
+		Joins("LEFT JOIN warehouses ON warehouses.code = consumable_stocks.warehouse_code AND warehouses.company_id = consumable_stocks.company_id").
+		Where("consumable_stocks.company_id = ?", companyID).
 		Order("consumable_stocks.code").Scan(&rows).Error
 	if err != nil {
 		return nil, err

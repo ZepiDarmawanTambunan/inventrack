@@ -1,5 +1,5 @@
 // Penghapusan Aset (M3) — usulkan (foto kondisi terakhir wajib) →
-// persetujuan dua jenjang Pimpinan → Super Admin → Berita Acara
+// persetujuan dua jenjang Pimpinan → Owner → Berita Acara
 // Penghapusan terbit; barang berstatus "Dihapuskan": keluar dari aset
 // aktif dashboard, tetapi datanya tetap ada & tertelusur di sini.
 "use client";
@@ -89,7 +89,7 @@ export default function PenghapusanPage() {
           onClose={() => setShowForm(false)}
           onSaved={(d) => {
             setShowForm(false);
-            setNotice(`Usulan ${d.no_usulan} terkirim — menunggu persetujuan dua jenjang (Pimpinan → Super Admin).`);
+            setNotice(`Usulan ${d.no_usulan} terkirim — menunggu persetujuan dua jenjang (Pimpinan → Owner).`);
             load();
           }}
         />

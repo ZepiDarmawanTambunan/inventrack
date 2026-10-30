@@ -1,11 +1,17 @@
 // Package router merangkai route HTTP InvenTrack di atas Gin.
 //
-// Peta penjagaan route sejak RBAC dinamis (migrasi 000006):
+// Peta penjagaan route sejak SaaS Fase 1 (di atas RBAC dinamis
+// migrasi 000006):
 //   - grup /api/v1 terproteksi JWT (middleware.AuthChecked — akun
 //     dimuat ulang per request, izin efektif selalu segar dari DB);
-//   - SETIAP route dijaga IZIN dari katalog rbac (middleware
-//     .RequirePermission), bukan lagi nama peran: Super Admin dapat
-//     membagi ulang izin per peran dari aplikasi tanpa mengubah kode;
+//   - grup TENANT (semua modul aplikasi) dijaga TenantOnly (akun
+//     Master ditolak 403 berpesan jelas) + SubscriptionGuard
+//     (langganan kedaluwarsa/suspend → 402, kecuali jalur allowlist
+//     /auth/me, /billing/*, /tiket/*, /platform/*);
+//   - grup /master/* dijaga RequireMaster (akun tenant ditolak 403);
+//   - SETIAP route tenant dijaga IZIN dari katalog rbac (middleware
+//     .RequirePermission), bukan nama peran: Owner dapat membagi
+//     ulang izin per peran dari aplikasi tanpa mengubah kode;
 //   - endpoint baca per modul dijaga izin menu.<modul> yang sama
 //     dengan yang menyaring sidebar frontend — mencabut menu dari
 //     peran juga menutup endpoint bacanya;
@@ -37,6 +43,22 @@ func New(cfg config.Config, h *handler.Handler) *gin.Engine {
 
 	e.GET("/api/v1/health", h.Health)
 	e.POST("/api/v1/auth/login", h.Login)
+	// Pendaftaran perusahaan baru (publik): membuat perusahaan +
+	// Owner + trial 30 hari, membalas token (auto-login).
+	e.POST("/api/v1/auth/register", h.RegisterCompany)
+
+	// Pemeriksa langganan untuk SubscriptionGuard — nil bila layanan
+	// SaaS tidak terpasang (guard nonaktif; pemakaian tes lama).
+	var cekLangganan middleware.PemeriksaLangganan
+	if h.Saas != nil {
+		cekLangganan = func(companyID int64) (string, error) {
+			l, _, err := h.Saas.StatusLangganan(companyID)
+			if err != nil || l == nil {
+				return "", err
+			}
+			return l.StatusEfektif, nil
+		}
+	}
 
 	api := e.Group("/api/v1")
 	// AuthChecked: setiap permintaan memeriksa ulang akun ke database —
@@ -44,142 +66,157 @@ func New(cfg config.Config, h *handler.Handler) *gin.Engine {
 	// perubahan peran/izin langsung berlaku tanpa menunggu login ulang.
 	api.Use(middleware.AuthChecked(cfg.JWTSecret, h.UsersRepo.FindByID))
 	{
+		// Profil: boleh untuk tenant (termasuk yang terkunci — layar
+		// kunci membutuhkannya) maupun Master.
 		api.GET("/auth/me", h.Me)
 
-		// ---------- Baca per modul (dijaga izin menu modulnya) ----------
-		api.GET("/dashboard", middleware.RequirePermission(rbac.MenuPerm("dashboard")), h.Dashboard)
-		api.GET("/items", middleware.RequirePermission(rbac.MenuPerm("inventaris")), h.ListItems)
-		api.GET("/items/:id", middleware.RequirePermission(rbac.MenuPerm("inventaris")), h.GetItem)
-		api.GET("/logs", middleware.RequirePermission("logs.view"), h.ListLogs)
-		// Referensi formulir lintas modul — cukup login.
-		api.GET("/locations", h.ListLocations)
-		api.GET("/categories", h.ListCategories)
-		api.GET("/units", h.ListUnits)
-		api.GET("/vendors", h.ListVendors)
-		api.GET("/evidence", h.ListEvidence)
-		api.GET("/evidence/:id/file", h.DownloadEvidence)
+		// ---------- Area Master platform ----------
+		masterGrp := api.Group("/master", middleware.RequireMaster())
+		masterGrp.GET("/ringkasan", h.MasterSummary)
 
-		api.GET("/goods-receipts", middleware.RequirePermission(rbac.MenuPerm("gudang")), h.ListReceipts)
-		api.GET("/stocks", middleware.RequirePermission(rbac.MenuPerm("gudang")), h.ListStocks)
-		api.GET("/labels/pending", middleware.RequirePermission(rbac.MenuPerm("label")), h.PendingLabels)
-		api.GET("/items/:id/label", middleware.RequirePermission(rbac.MenuPerm("label")), h.LabelData)
-		api.GET("/basts", middleware.RequirePermission(rbac.MenuPerm("bast")), h.ListBasts)
-		api.GET("/basts/:id/print", middleware.RequirePermission(rbac.MenuPerm("bast")), h.PrintBast)
-		api.GET("/loans", middleware.RequirePermission(rbac.MenuPerm("peminjaman")), h.ListLoans)
-		api.GET("/loans/:id", middleware.RequirePermission(rbac.MenuPerm("peminjaman")), h.GetLoan)
-		api.GET("/approvals", middleware.RequirePermission(rbac.MenuPerm("persetujuan")), h.ListApprovals)
-		api.GET("/approvals/:id", middleware.RequirePermission(rbac.MenuPerm("persetujuan")), h.GetApproval)
-		api.GET("/mutations", middleware.RequirePermission(rbac.MenuPerm("migrasi")), h.ListMutations)
-		api.GET("/mutations/:id", middleware.RequirePermission(rbac.MenuPerm("migrasi")), h.GetMutation)
-		api.GET("/mutations/:id/print", middleware.RequirePermission(rbac.MenuPerm("migrasi")), h.PrintMutationBA)
-		api.GET("/disposals", middleware.RequirePermission(rbac.MenuPerm("penghapusan")), h.ListDisposals)
-		api.GET("/disposals/:id/print", middleware.RequirePermission(rbac.MenuPerm("penghapusan")), h.PrintDisposalBA)
-		api.GET("/maintenance", middleware.RequirePermission(rbac.MenuPerm("perawatan")), h.ListTickets)
-		api.GET("/maintenance/warranty", middleware.RequirePermission(rbac.MenuPerm("perawatan")), h.WarrantyAlerts)
-		api.GET("/maintenance/costs", middleware.RequirePermission(rbac.MenuPerm("perawatan")), h.MaintenanceCosts)
-		api.GET("/opname", middleware.RequirePermission(rbac.MenuPerm("opname")), h.ListOpname)
-		api.GET("/opname/:id", middleware.RequirePermission(rbac.MenuPerm("opname")), h.GetOpname)
-		api.GET("/opname/:id/print", middleware.RequirePermission(rbac.MenuPerm("opname")), h.PrintOpnameBA)
-		api.GET("/reports/kib", middleware.RequirePermission(rbac.MenuPerm("laporan")), h.ReportKIB)
-		api.GET("/reports/kib/print", middleware.RequirePermission(rbac.MenuPerm("laporan")), h.PrintKIB)
-		api.GET("/reports/dbr", middleware.RequirePermission(rbac.MenuPerm("laporan")), h.ReportDBR)
-		api.GET("/reports/dbr/print", middleware.RequirePermission(rbac.MenuPerm("laporan")), h.PrintDBR)
-		api.GET("/reports/semester", middleware.RequirePermission(rbac.MenuPerm("laporan")), h.ReportSemester)
-		api.GET("/reports/semester/print", middleware.RequirePermission(rbac.MenuPerm("laporan")), h.PrintSemester)
-		api.GET("/reports/penyusutan", middleware.RequirePermission(rbac.MenuPerm("laporan")), h.ReportPenyusutan)
-		api.GET("/reports/penyusutan/print", middleware.RequirePermission(rbac.MenuPerm("laporan")), h.PrintPenyusutan)
-		api.GET("/notifications", middleware.RequirePermission(rbac.MenuPerm("notifikasi")), h.ListNotifications)
-		api.GET("/notifications/settings", middleware.RequirePermission(rbac.MenuPerm("notifikasi")), h.ListNotifSettings)
-		api.GET("/scan", middleware.RequirePermission(rbac.MenuPerm("scan")), h.ScanLookup)
-		api.GET("/floorplan", middleware.RequirePermission(rbac.MenuPerm("denah")), h.Floorplan)
-		api.GET("/documents", middleware.RequirePermission(rbac.MenuPerm("dokumen")), h.ListDocuments)
-		api.GET("/master", middleware.RequirePermission(rbac.MenuPerm("master")), h.MasterOverview)
+		// ---------- Area tenant (aplikasi perusahaan) ----------
+		tenant := api.Group("", middleware.TenantOnly(),
+			middleware.SubscriptionGuard(cekLangganan))
+		{
+			// Langganan: paket yang dijual (termasuk saat terkunci —
+			// prefix /billing/ ada di allowlist guard).
+			tenant.GET("/billing/paket", h.ListPlans)
 
-		// ---------- Tulis inventaris & siklus aset ----------
-		api.POST("/items", middleware.RequirePermission("items.create"), h.CreateItem)
-		api.PUT("/items/:id", middleware.RequirePermission("items.update"), h.UpdateItem)
-		api.POST("/goods-receipts", middleware.RequirePermission("receipts.create"), h.CreateReceipt)
-		api.POST("/goods-receipts/:id/register", middleware.RequirePermission("receipts.register"), h.RegisterReceipt)
-		api.POST("/items/:id/label/verify", middleware.RequirePermission("labels.verify"), h.VerifyLabel)
-		api.POST("/items/:id/label/temp", middleware.RequirePermission("labels.temp"), h.TempLabel)
-		api.POST("/basts", middleware.RequirePermission("basts.create"), h.CreateBast)
-		// Unggah bukti: izin umum ATAU izin khusus opname (Auditor) —
-		// pembedaan jenis buktinya ditegakkan EvidenceService.
-		api.POST("/evidence", middleware.RequireAnyPermission("evidence.upload", "evidence.upload_opname"), h.UploadEvidence)
+			// ---------- Baca per modul (dijaga izin menu modulnya) ----------
+			tenant.GET("/dashboard", middleware.RequirePermission(rbac.MenuPerm("dashboard")), h.Dashboard)
+			tenant.GET("/items", middleware.RequirePermission(rbac.MenuPerm("inventaris")), h.ListItems)
+			tenant.GET("/items/:id", middleware.RequirePermission(rbac.MenuPerm("inventaris")), h.GetItem)
+			tenant.GET("/logs", middleware.RequirePermission("logs.view"), h.ListLogs)
+			// Referensi formulir lintas modul — cukup login.
+			tenant.GET("/locations", h.ListLocations)
+			tenant.GET("/categories", h.ListCategories)
+			tenant.GET("/units", h.ListUnits)
+			tenant.GET("/vendors", h.ListVendors)
+			tenant.GET("/evidence", h.ListEvidence)
+			tenant.GET("/evidence/:id/file", h.DownloadEvidence)
 
-		// ---------- Peminjaman & persetujuan ----------
-		api.POST("/loans", middleware.RequirePermission("loans.create"), h.CreateLoan)
-		api.POST("/loans/:id/checkout", middleware.RequirePermission("loans.checkout"), h.CheckoutLoan)
-		api.POST("/loans/:id/return", middleware.RequirePermission("loans.return"), h.ReturnLoan)
-		api.POST("/loans/:id/approve", middleware.RequirePermission("loans.approve"), h.ApproveLoan)
-		// Keputusan pengajuan: route menerima pemegang salah satu izin
-		// putus; ketepatan jenjangnya (biasa vs akhir) diperiksa mesin
-		// persetujuan di service (izinBolehMemutus).
-		api.POST("/approvals/:id/decide", middleware.RequireAnyPermission("approvals.decide", "approvals.decide_final"), h.DecideApproval)
+			tenant.GET("/goods-receipts", middleware.RequirePermission(rbac.MenuPerm("gudang")), h.ListReceipts)
+			tenant.GET("/stocks", middleware.RequirePermission(rbac.MenuPerm("gudang")), h.ListStocks)
+			tenant.GET("/labels/pending", middleware.RequirePermission(rbac.MenuPerm("label")), h.PendingLabels)
+			tenant.GET("/items/:id/label", middleware.RequirePermission(rbac.MenuPerm("label")), h.LabelData)
+			tenant.GET("/basts", middleware.RequirePermission(rbac.MenuPerm("bast")), h.ListBasts)
+			tenant.GET("/basts/:id/print", middleware.RequirePermission(rbac.MenuPerm("bast")), h.PrintBast)
+			tenant.GET("/loans", middleware.RequirePermission(rbac.MenuPerm("peminjaman")), h.ListLoans)
+			tenant.GET("/loans/:id", middleware.RequirePermission(rbac.MenuPerm("peminjaman")), h.GetLoan)
+			tenant.GET("/approvals", middleware.RequirePermission(rbac.MenuPerm("persetujuan")), h.ListApprovals)
+			tenant.GET("/approvals/:id", middleware.RequirePermission(rbac.MenuPerm("persetujuan")), h.GetApproval)
+			tenant.GET("/mutations", middleware.RequirePermission(rbac.MenuPerm("migrasi")), h.ListMutations)
+			tenant.GET("/mutations/:id", middleware.RequirePermission(rbac.MenuPerm("migrasi")), h.GetMutation)
+			tenant.GET("/mutations/:id/print", middleware.RequirePermission(rbac.MenuPerm("migrasi")), h.PrintMutationBA)
+			tenant.GET("/disposals", middleware.RequirePermission(rbac.MenuPerm("penghapusan")), h.ListDisposals)
+			tenant.GET("/disposals/:id/print", middleware.RequirePermission(rbac.MenuPerm("penghapusan")), h.PrintDisposalBA)
+			tenant.GET("/maintenance", middleware.RequirePermission(rbac.MenuPerm("perawatan")), h.ListTickets)
+			tenant.GET("/maintenance/warranty", middleware.RequirePermission(rbac.MenuPerm("perawatan")), h.WarrantyAlerts)
+			tenant.GET("/maintenance/costs", middleware.RequirePermission(rbac.MenuPerm("perawatan")), h.MaintenanceCosts)
+			tenant.GET("/opname", middleware.RequirePermission(rbac.MenuPerm("opname")), h.ListOpname)
+			tenant.GET("/opname/:id", middleware.RequirePermission(rbac.MenuPerm("opname")), h.GetOpname)
+			tenant.GET("/opname/:id/print", middleware.RequirePermission(rbac.MenuPerm("opname")), h.PrintOpnameBA)
+			tenant.GET("/reports/kib", middleware.RequirePermission(rbac.MenuPerm("laporan")), h.ReportKIB)
+			tenant.GET("/reports/kib/print", middleware.RequirePermission(rbac.MenuPerm("laporan")), h.PrintKIB)
+			tenant.GET("/reports/dbr", middleware.RequirePermission(rbac.MenuPerm("laporan")), h.ReportDBR)
+			tenant.GET("/reports/dbr/print", middleware.RequirePermission(rbac.MenuPerm("laporan")), h.PrintDBR)
+			tenant.GET("/reports/semester", middleware.RequirePermission(rbac.MenuPerm("laporan")), h.ReportSemester)
+			tenant.GET("/reports/semester/print", middleware.RequirePermission(rbac.MenuPerm("laporan")), h.PrintSemester)
+			tenant.GET("/reports/penyusutan", middleware.RequirePermission(rbac.MenuPerm("laporan")), h.ReportPenyusutan)
+			tenant.GET("/reports/penyusutan/print", middleware.RequirePermission(rbac.MenuPerm("laporan")), h.PrintPenyusutan)
+			tenant.GET("/notifications", middleware.RequirePermission(rbac.MenuPerm("notifikasi")), h.ListNotifications)
+			tenant.GET("/notifications/settings", middleware.RequirePermission(rbac.MenuPerm("notifikasi")), h.ListNotifSettings)
+			tenant.GET("/scan", middleware.RequirePermission(rbac.MenuPerm("scan")), h.ScanLookup)
+			tenant.GET("/floorplan", middleware.RequirePermission(rbac.MenuPerm("denah")), h.Floorplan)
+			tenant.GET("/documents", middleware.RequirePermission(rbac.MenuPerm("dokumen")), h.ListDocuments)
+			tenant.GET("/master", middleware.RequirePermission(rbac.MenuPerm("master")), h.MasterOverview)
 
-		// ---------- Mutasi, penghapusan, perawatan ----------
-		api.POST("/mutations", middleware.RequirePermission("mutations.create"), h.CreateMutation)
-		api.POST("/mutations/:id/execute", middleware.RequirePermission("mutations.execute"), h.ExecuteMutation)
-		api.POST("/disposals", middleware.RequirePermission("disposals.create"), h.CreateDisposal)
-		api.POST("/maintenance", middleware.RequirePermission("maintenance.create"), h.CreateTicket)
-		api.POST("/maintenance/:id/close", middleware.RequirePermission("maintenance.close"), h.CloseTicket)
+			// ---------- Tulis inventaris & siklus aset ----------
+			tenant.POST("/items", middleware.RequirePermission("items.create"), h.CreateItem)
+			tenant.PUT("/items/:id", middleware.RequirePermission("items.update"), h.UpdateItem)
+			tenant.POST("/goods-receipts", middleware.RequirePermission("receipts.create"), h.CreateReceipt)
+			tenant.POST("/goods-receipts/:id/register", middleware.RequirePermission("receipts.register"), h.RegisterReceipt)
+			tenant.POST("/items/:id/label/verify", middleware.RequirePermission("labels.verify"), h.VerifyLabel)
+			tenant.POST("/items/:id/label/temp", middleware.RequirePermission("labels.temp"), h.TempLabel)
+			tenant.POST("/basts", middleware.RequirePermission("basts.create"), h.CreateBast)
+			// Unggah bukti: izin umum ATAU izin khusus opname (Auditor) —
+			// pembedaan jenis buktinya ditegakkan EvidenceService.
+			tenant.POST("/evidence", middleware.RequireAnyPermission("evidence.upload", "evidence.upload_opname"), h.UploadEvidence)
 
-		// ---------- Opname (dipimpin pemegang izin opname) ----------
-		api.POST("/opname", middleware.RequirePermission("opname.create"), h.CreateOpname)
-		api.POST("/opname/:id/mark", middleware.RequirePermission("opname.mark"), h.MarkOpname)
-		api.POST("/opname/:id/finalize", middleware.RequirePermission("opname.finalize"), h.FinalizeOpname)
+			// ---------- Peminjaman & persetujuan ----------
+			tenant.POST("/loans", middleware.RequirePermission("loans.create"), h.CreateLoan)
+			tenant.POST("/loans/:id/checkout", middleware.RequirePermission("loans.checkout"), h.CheckoutLoan)
+			tenant.POST("/loans/:id/return", middleware.RequirePermission("loans.return"), h.ReturnLoan)
+			tenant.POST("/loans/:id/approve", middleware.RequirePermission("loans.approve"), h.ApproveLoan)
+			// Keputusan pengajuan: route menerima pemegang salah satu izin
+			// putus; ketepatan jenjangnya (biasa vs akhir) diperiksa mesin
+			// persetujuan di service (izinBolehMemutus).
+			tenant.POST("/approvals/:id/decide", middleware.RequireAnyPermission("approvals.decide", "approvals.decide_final"), h.DecideApproval)
 
-		// ---------- Notifikasi & scan ----------
-		api.POST("/notifications/:id/read", middleware.RequirePermission(rbac.MenuPerm("notifikasi")), h.ReadNotification)
-		api.POST("/notifications/check", middleware.RequirePermission(rbac.MenuPerm("notifikasi")), h.CheckNotifications)
-		api.PUT("/notifications/settings", middleware.RequirePermission("notifications.manage"), h.UpdateNotifSetting)
-		api.POST("/scan/lapor-rusak", middleware.RequirePermission("scan.report"), h.ScanReport)
+			// ---------- Mutasi, penghapusan, perawatan ----------
+			tenant.POST("/mutations", middleware.RequirePermission("mutations.create"), h.CreateMutation)
+			tenant.POST("/mutations/:id/execute", middleware.RequirePermission("mutations.execute"), h.ExecuteMutation)
+			tenant.POST("/disposals", middleware.RequirePermission("disposals.create"), h.CreateDisposal)
+			tenant.POST("/maintenance", middleware.RequirePermission("maintenance.create"), h.CreateTicket)
+			tenant.POST("/maintenance/:id/close", middleware.RequirePermission("maintenance.close"), h.CloseTicket)
 
-		// ---------- Data master (tulis) ----------
-		master := middleware.RequirePermission("master.manage")
-		api.POST("/master/categories", master, h.SaveCategory)
-		api.PUT("/master/categories/:id", master, h.SaveCategory)
-		api.DELETE("/master/categories/:id", master, h.DeleteCategory)
-		api.POST("/master/units", master, h.SaveUnit)
-		api.PUT("/master/units/:id", master, h.SaveUnit)
-		api.DELETE("/master/units/:id", master, h.DeleteUnit)
-		api.POST("/master/vendors", master, h.SaveVendor)
-		api.PUT("/master/vendors/:id", master, h.SaveVendor)
-		api.DELETE("/master/vendors/:id", master, h.DeleteVendor)
-		api.POST("/master/stocks", master, h.SaveStock)
-		api.PUT("/master/stocks/:id", master, h.SaveStock)
-		api.DELETE("/master/stocks/:id", master, h.DeleteStock)
-		api.POST("/master/buildings", master, h.SaveBuilding)
-		api.PUT("/master/buildings/:id", master, h.SaveBuilding)
-		api.DELETE("/master/buildings/:id", master, h.DeleteBuilding)
-		api.POST("/master/floors", master, h.SaveFloor)
-		api.PUT("/master/floors/:id", master, h.SaveFloor)
-		api.DELETE("/master/floors/:id", master, h.DeleteFloor)
-		api.POST("/master/rooms", master, h.SaveRoom)
-		api.PUT("/master/rooms/:id", master, h.SaveRoom)
-		api.DELETE("/master/rooms/:id", master, h.DeleteRoom)
-		api.POST("/master/warehouses", master, h.SaveWarehouse)
-		api.PUT("/master/warehouses/:id", master, h.SaveWarehouse)
-		api.DELETE("/master/warehouses/:id", master, h.DeleteWarehouse)
-		api.POST("/master/zones", master, h.SaveZone)
-		api.PUT("/master/zones/:id", master, h.SaveZone)
-		api.DELETE("/master/zones/:id", master, h.DeleteZone)
+			// ---------- Opname (dipimpin pemegang izin opname) ----------
+			tenant.POST("/opname", middleware.RequirePermission("opname.create"), h.CreateOpname)
+			tenant.POST("/opname/:id/mark", middleware.RequirePermission("opname.mark"), h.MarkOpname)
+			tenant.POST("/opname/:id/finalize", middleware.RequirePermission("opname.finalize"), h.FinalizeOpname)
 
-		// ---------- Pengguna, peran, pengaturan ----------
-		users := middleware.RequirePermission("users.manage")
-		api.GET("/users", users, h.ListUsers)
-		api.POST("/users", users, h.CreateUser)
-		api.PUT("/users/:id", users, h.UpdateUser)
+			// ---------- Notifikasi & scan ----------
+			tenant.POST("/notifications/:id/read", middleware.RequirePermission(rbac.MenuPerm("notifikasi")), h.ReadNotification)
+			tenant.POST("/notifications/check", middleware.RequirePermission(rbac.MenuPerm("notifikasi")), h.CheckNotifications)
+			tenant.PUT("/notifications/settings", middleware.RequirePermission("notifications.manage"), h.UpdateNotifSetting)
+			tenant.POST("/scan/lapor-rusak", middleware.RequirePermission("scan.report"), h.ScanReport)
 
-		roles := middleware.RequirePermission("roles.manage")
-		api.GET("/roles", roles, h.ListRoles)
-		api.POST("/roles", roles, h.CreateRole)
-		api.PUT("/roles/:nama", roles, h.UpdateRole)
-		api.PUT("/roles/:nama/permissions", roles, h.UpdateRolePermissions)
-		api.DELETE("/roles/:nama", roles, h.DeleteRole)
+			// ---------- Data master tenant (tulis) ----------
+			master := middleware.RequirePermission("master.manage")
+			tenant.POST("/master/categories", master, h.SaveCategory)
+			tenant.PUT("/master/categories/:id", master, h.SaveCategory)
+			tenant.DELETE("/master/categories/:id", master, h.DeleteCategory)
+			tenant.POST("/master/units", master, h.SaveUnit)
+			tenant.PUT("/master/units/:id", master, h.SaveUnit)
+			tenant.DELETE("/master/units/:id", master, h.DeleteUnit)
+			tenant.POST("/master/vendors", master, h.SaveVendor)
+			tenant.PUT("/master/vendors/:id", master, h.SaveVendor)
+			tenant.DELETE("/master/vendors/:id", master, h.DeleteVendor)
+			tenant.POST("/master/stocks", master, h.SaveStock)
+			tenant.PUT("/master/stocks/:id", master, h.SaveStock)
+			tenant.DELETE("/master/stocks/:id", master, h.DeleteStock)
+			tenant.POST("/master/buildings", master, h.SaveBuilding)
+			tenant.PUT("/master/buildings/:id", master, h.SaveBuilding)
+			tenant.DELETE("/master/buildings/:id", master, h.DeleteBuilding)
+			tenant.POST("/master/floors", master, h.SaveFloor)
+			tenant.PUT("/master/floors/:id", master, h.SaveFloor)
+			tenant.DELETE("/master/floors/:id", master, h.DeleteFloor)
+			tenant.POST("/master/rooms", master, h.SaveRoom)
+			tenant.PUT("/master/rooms/:id", master, h.SaveRoom)
+			tenant.DELETE("/master/rooms/:id", master, h.DeleteRoom)
+			tenant.POST("/master/warehouses", master, h.SaveWarehouse)
+			tenant.PUT("/master/warehouses/:id", master, h.SaveWarehouse)
+			tenant.DELETE("/master/warehouses/:id", master, h.DeleteWarehouse)
+			tenant.POST("/master/zones", master, h.SaveZone)
+			tenant.PUT("/master/zones/:id", master, h.SaveZone)
+			tenant.DELETE("/master/zones/:id", master, h.DeleteZone)
 
-		api.GET("/settings", middleware.RequirePermission("settings.view"), h.GetSettings)
-		api.PUT("/settings", middleware.RequirePermission("settings.update"), h.UpdateSettings)
+			// ---------- Pengguna, peran, pengaturan ----------
+			users := middleware.RequirePermission("users.manage")
+			tenant.GET("/users", users, h.ListUsers)
+			tenant.POST("/users", users, h.CreateUser)
+			tenant.PUT("/users/:id", users, h.UpdateUser)
+
+			roles := middleware.RequirePermission("roles.manage")
+			tenant.GET("/roles", roles, h.ListRoles)
+			tenant.POST("/roles", roles, h.CreateRole)
+			tenant.PUT("/roles/:nama", roles, h.UpdateRole)
+			tenant.PUT("/roles/:nama/permissions", roles, h.UpdateRolePermissions)
+			tenant.DELETE("/roles/:nama", roles, h.DeleteRole)
+
+			tenant.GET("/settings", middleware.RequirePermission("settings.view"), h.GetSettings)
+			tenant.PUT("/settings", middleware.RequirePermission("settings.update"), h.UpdateSettings)
+		}
 	}
 
 	// 404 JSON untuk jalur tak dikenal (kontrak format respons seragam).

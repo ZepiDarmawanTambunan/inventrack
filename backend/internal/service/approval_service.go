@@ -31,10 +31,10 @@ import (
 )
 
 // AmbangNilaiTinggi adalah nilai BAWAAN batas nilai buku total (Rp)
-// yang membuat mutasi naik satu jenjang tambahan hingga Super Admin
+// yang membuat mutasi naik satu jenjang tambahan hingga Owner
 // sebagai persetujuan akhir. Sejak Paket Dinamis nilai efektifnya
 // adalah pengaturan "approval.threshold_nilai_tinggi" yang dapat
-// diubah Super Admin — konstanta ini hanya nilai bawaannya (dan
+// diubah Owner — konstanta ini hanya nilai bawaannya (dan
 // cadangan bila pengaturan tak terbaca).
 const AmbangNilaiTinggi int64 = 25_000_000
 
@@ -82,7 +82,7 @@ func batasiJenjang(n int) int {
 //   - Mutasi: jenjang dasar mutasi, DITAMBAH satu jenjang (maks 3)
 //     bila total nilai buku barang yang dimutasi ≥ ambang.
 //   - Penghapusan: jenjang dasar penghapusan — aset keluar dari buku
-//     secara permanen, dan jenjang terakhirnya selalu Super Admin
+//     secara permanen, dan jenjang terakhirnya selalu Owner
 //     (lihat peranJenjangUntuk).
 func TahapanDenganAturan(jenis string, totalNilai int64, a AturanJenjang) int {
 	switch jenis {
@@ -107,14 +107,14 @@ func TahapanPersetujuan(jenis string, totalNilai int64) int {
 }
 
 // peranJenjangUntuk mengembalikan peran penanggung satu jenjang:
-// jenjang terakhir pengajuan multi-jenjang dipegang Super Admin
+// jenjang terakhir pengajuan multi-jenjang dipegang Owner
 // (persetujuan akhir); KHUSUS Penghapusan, jenjang terakhir selalu
-// Super Admin berapapun jumlah jenjangnya — penghapusan tidak pernah
-// tuntas tanpa persetujuan akhir Super Admin, sekalipun jumlah
+// Owner berapapun jumlah jenjangnya — penghapusan tidak pernah
+// tuntas tanpa persetujuan akhir Owner, sekalipun jumlah
 // jenjangnya disetel menjadi 1. Jenjang lain dipegang Pimpinan.
 func peranJenjangUntuk(jenis string, jenjang, total int) string {
 	if jenjang == total && (total > 1 || jenis == "Penghapusan") {
-		return models.RoleSuperAdmin
+		return models.RoleOwner
 	}
 	return models.RolePimpinan
 }
@@ -124,7 +124,7 @@ func peranJenjangUntuk(jenis string, jenjang, total int) string {
 // peran — jenjang biasa mensyaratkan approvals.decide; jenjang akhir
 // yang menjadi persetujuan akhir (multi-jenjang, atau penghapusan)
 // mensyaratkan approvals.decide_final. Pada matriks bawaan ini persis
-// perilaku lama: Pimpinan memegang decide, Super Admin memegang
+// perilaku lama: Pimpinan memegang decide, Owner memegang
 // keduanya. Nama peran pada CurrentRole kini hanya LABEL tampil
 // jenjang (peranJenjangUntuk), bukan penegakan.
 func izinBolehMemutus(a *models.Approval, actor *util.Claims) bool {
@@ -146,17 +146,19 @@ type ApprovalEngine struct {
 	Settings *SettingsService
 }
 
-// aturan mengembalikan aturan jenjang efektif saat ini.
-func (e *ApprovalEngine) aturan() AturanJenjang {
+// aturan mengembalikan aturan jenjang efektif TENANT tertentu
+// (pengaturan kini milik perusahaan — SaaS Fase 1).
+func (e *ApprovalEngine) aturan(companyID int64) AturanJenjang {
 	if e.Settings != nil {
-		return e.Settings.AturanJenjang()
+		return e.Settings.Untuk(companyID).AturanJenjang()
 	}
 	return AturanBawaan
 }
 
 func (e *ApprovalEngine) log(actor *util.Claims, action, entityID, desc string) {
 	_ = e.Logs.Insert(models.ActivityLog{
-		UserID: &actor.UserID, UserName: actor.Name, Action: action,
+		CompanyID: actor.CompanyID,
+		UserID:    &actor.UserID, UserName: actor.Name, Action: action,
 		Entity: "approvals", EntityID: entityID, Description: desc,
 	})
 }
@@ -166,7 +168,7 @@ func (e *ApprovalEngine) log(actor *util.Claims, action, entityID, desc string) 
 func (e *ApprovalEngine) Buat(actor *util.Claims, jenis, refType string, refID int64,
 	judul string, totalNilai int64) (*models.Approval, error) {
 
-	no, err := e.Approvals.NextApprovalNo(time.Now().Year())
+	no, err := e.Approvals.NextApprovalNo(actor.CompanyID, time.Now().Year())
 	if err != nil {
 		return nil, err
 	}
@@ -175,8 +177,9 @@ func (e *ApprovalEngine) Buat(actor *util.Claims, jenis, refType string, refID i
 	// baris pengajuan (StagesTotal). Perubahan pengaturan sesudahnya
 	// hanya memengaruhi pengajuan BARU — pengajuan berjalan tidak
 	// pernah dihitung ulang.
-	total := TahapanDenganAturan(jenis, totalNilai, e.aturan())
+	total := TahapanDenganAturan(jenis, totalNilai, e.aturan(actor.CompanyID))
 	a := &models.Approval{
+		CompanyID:  actor.CompanyID,
 		ApprovalNo: no, Kind: jenis, RefType: refType, RefID: refID,
 		Title: judul, ApplicantID: actor.UserID, Applicant: actor.Name,
 		ApplicantUnit: actor.UnitID, TotalValue: totalNilai,
@@ -233,7 +236,7 @@ func (e *ApprovalEngine) Putuskan(actor *util.Claims, a *models.Approval, setuju
 	}
 	// Satu orang, satu jenjang (temuan uji manual Fase B): pejabat yang
 	// sudah memutus jenjang sebelumnya tidak boleh memutus jenjang
-	// berikutnya pada pengajuan yang sama — tanpa ini satu Super Admin
+	// berikutnya pada pengajuan yang sama — tanpa ini satu Owner
 	// dapat menuntaskan penghapusan dua jenjang sendirian dan
 	// pengendalian berjenjang runtuh menjadi satu orang.
 	if acts, err := e.Approvals.ListActions(a.ID); err == nil {
@@ -324,9 +327,10 @@ func (e *ApprovalEngine) Putuskan(actor *util.Claims, a *models.Approval, setuju
 	return HasilPutusan{Final: true}, nil
 }
 
-// Ambil memuat pengajuan + riwayat keputusannya (untuk detail antrean).
-func (e *ApprovalEngine) Ambil(id int64) (*models.Approval, error) {
-	a, err := e.Approvals.FindByID(id)
+// Ambil memuat pengajuan milik tenant + riwayat keputusannya
+// (untuk detail antrean).
+func (e *ApprovalEngine) Ambil(companyID, id int64) (*models.Approval, error) {
+	a, err := e.Approvals.FindByID(companyID, id)
 	if err != nil || a == nil {
 		return a, err
 	}

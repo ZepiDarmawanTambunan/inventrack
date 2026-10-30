@@ -236,20 +236,37 @@ func ParseDaftarHari(nilai string) []int {
 }
 
 // SettingsService membaca & mengubah pengaturan dinamis.
+//
+// SaaS Fase 1: pengaturan adalah milik TENANT. Instance dasar
+// (CompanyID 0) hanya menghasilkan nilai bawaan registri; jalur yang
+// melayani satu perusahaan wajib memakai Untuk(companyID) — salinan
+// dangkal yang terikat ke tenant itu.
 type SettingsService struct {
-	Repo *repository.SettingRepo
-	Logs *repository.LogRepo
+	Repo      *repository.SettingRepo
+	Logs      *repository.LogRepo
+	CompanyID int64
 }
 
-// Nilai mengembalikan nilai efektif satu kunci: baris DB bila ada,
-// selain itu bawaan registri. Kunci tak dikenal → "".
+// Untuk mengembalikan salinan service yang terikat ke satu tenant.
+func (s *SettingsService) Untuk(companyID int64) *SettingsService {
+	if s == nil {
+		return nil
+	}
+	cp := *s
+	cp.CompanyID = companyID
+	return &cp
+}
+
+// Nilai mengembalikan nilai efektif satu kunci pada tenant service
+// ini: baris DB bila ada, selain itu bawaan registri. Kunci tak
+// dikenal → "".
 func (s *SettingsService) Nilai(kunci string) string {
 	def := definisiMencari(kunci)
 	if def == nil {
 		return ""
 	}
-	if s != nil && s.Repo != nil {
-		if row, err := s.Repo.Find(kunci); err == nil && row != nil {
+	if s != nil && s.Repo != nil && s.CompanyID > 0 {
+		if row, err := s.Repo.Find(s.CompanyID, kunci); err == nil && row != nil {
 			return row.Value
 		}
 	}
@@ -269,10 +286,10 @@ type SettingView struct {
 	DiubahPada  string   `json:"diubah_pada,omitempty"`
 }
 
-// Semua mengembalikan seluruh pengaturan efektif untuk halaman
-// Pengaturan (registri digabung baris DB).
+// Semua mengembalikan seluruh pengaturan efektif tenant service
+// ini untuk halaman Pengaturan (registri digabung baris DB).
 func (s *SettingsService) Semua() ([]SettingView, error) {
-	rows, err := s.Repo.All()
+	rows, err := s.Repo.All(s.CompanyID)
 	if err != nil {
 		return nil, err
 	}
@@ -332,7 +349,8 @@ func (s *SettingsService) Ubah(actor *util.Claims, masukan map[string]string) ([
 	berubah := []string{}
 	for _, r := range daftar {
 		row := &models.Setting{
-			Key: r.def.Kunci, Value: r.baru, Type: r.def.Tipe,
+			CompanyID: actor.CompanyID,
+			Key:       r.def.Kunci, Value: r.baru, Type: r.def.Tipe,
 			Description: r.def.Keterangan, UpdatedBy: actor.Name,
 		}
 		if err := s.Repo.Upsert(row); err != nil {
@@ -341,7 +359,8 @@ func (s *SettingsService) Ubah(actor *util.Claims, masukan map[string]string) ([
 		berubah = append(berubah, r.def.Kunci)
 		if s.Logs != nil {
 			_ = s.Logs.Insert(models.ActivityLog{
-				UserID: &actor.UserID, UserName: actor.Name, Action: "SETTINGS_UPDATE",
+				CompanyID: actor.CompanyID,
+				UserID:    &actor.UserID, UserName: actor.Name, Action: "SETTINGS_UPDATE",
 				Entity: "settings", EntityID: r.def.Kunci,
 				Description: "Mengubah pengaturan " + r.def.Kunci,
 				Changes:     "nilai: " + tampilNilai(r.lama) + " → " + tampilNilai(r.baru),

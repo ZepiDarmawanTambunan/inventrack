@@ -50,7 +50,7 @@ func (h *Handler) CreateOpname(c *gin.Context) {
 
 // ListOpname: GET /api/v1/opname?status=
 func (h *Handler) ListOpname(c *gin.Context) {
-	list, err := h.M4.DaftarSesi(c.Query("status"))
+	list, err := h.M4.DaftarSesi(middleware.User(c).CompanyID, c.Query("status"))
 	if err != nil {
 		util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca sesi opname")
 		return
@@ -64,7 +64,7 @@ func (h *Handler) GetOpname(c *gin.Context) {
 	if !ok {
 		return
 	}
-	sess, err := h.M4.DetailSesi(id)
+	sess, err := h.M4.DetailSesi(middleware.User(c).CompanyID, id)
 	if err != nil || sess == nil {
 		util.Fail(c.Writer, http.StatusNotFound, "sesi opname tidak ditemukan")
 		return
@@ -114,7 +114,7 @@ func (h *Handler) PrintOpnameBA(c *gin.Context) {
 	if !ok {
 		return
 	}
-	sess, err := h.M4.DetailSesi(id)
+	sess, err := h.M4.DetailSesi(middleware.User(c).CompanyID, id)
 	if err != nil || sess == nil {
 		util.Fail(c.Writer, http.StatusNotFound, "sesi opname tidak ditemukan")
 		return
@@ -143,7 +143,7 @@ persetujuan berjenjang pada sistem InvenTrack.</p>
 <table><tr><th>No</th><th>Kode</th><th>Nama Barang</th><th>Lokasi Tercatat</th><th>Hasil Periksa</th><th>Diperiksa Oleh</th></tr>%s</table>
 <div class="ttd"><div>Pemimpin Opname (Auditor),<br><br><br>( %s )</div>
 <div>Mengetahui, Admin Inventaris<br><br><br>( ______________________ )</div></div></body></html>`,
-		html.EscapeString(sess.BANo), h.kopHTML(), html.EscapeString(sess.BANo), html.EscapeString(sess.OpnameNo),
+		html.EscapeString(sess.BANo), h.kopHTML(middleware.User(c).CompanyID), html.EscapeString(sess.BANo), html.EscapeString(sess.OpnameNo),
 		html.EscapeString(sess.AuditDate), html.EscapeString(sess.Title),
 		html.EscapeString(sess.LeaderName), html.EscapeString(sess.FinalizedBy), html.EscapeString(sess.FinalizedAt),
 		sess.Stats.Total, sess.Stats.Found, sess.Stats.NotFound, sess.Stats.ConditionDiff,
@@ -239,7 +239,7 @@ func (h *Handler) cetakHeader(c *gin.Context, judul, nomor string) {
 	c.Writer.Header().Set("Content-Type", "text/html; charset=utf-8")
 	fmt.Fprintf(c.Writer, `<!doctype html><html lang="id"><head><meta charset="utf-8">
 <title>%s</title><style>%s</style></head><body>%s<h1>%s</h1><p class="meta">InvenTrack · %s</p>`,
-		html.EscapeString(judul), gayaCetak, h.kopHTML(), html.EscapeString(judul), html.EscapeString(nomor))
+		html.EscapeString(judul), gayaCetak, h.kopHTML(middleware.User(c).CompanyID), html.EscapeString(judul), html.EscapeString(nomor))
 }
 
 // PrintKIB: GET /api/v1/reports/kib/print?kategori=
@@ -368,7 +368,7 @@ func (h *Handler) ReadNotification(c *gin.Context) {
 
 // CheckNotifications: POST /api/v1/notifications/check — paksa periksa pemicu.
 func (h *Handler) CheckNotifications(c *gin.Context) {
-	if err := h.Notif.PeriksaPemicu(); err != nil {
+	if err := h.Notif.PeriksaPemicu(middleware.User(c).CompanyID); err != nil {
 		util.Fail(c.Writer, http.StatusInternalServerError, "gagal memeriksa pemicu")
 		return
 	}
@@ -377,7 +377,7 @@ func (h *Handler) CheckNotifications(c *gin.Context) {
 
 // ListNotifSettings: GET /api/v1/notifications/settings
 func (h *Handler) ListNotifSettings(c *gin.Context) {
-	list, err := h.Notif.DaftarPengaturan()
+	list, err := h.Notif.DaftarPengaturan(middleware.User(c).CompanyID)
 	if err != nil {
 		util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca pengaturan notifikasi")
 		return
@@ -396,7 +396,7 @@ func (h *Handler) UpdateNotifSetting(c *gin.Context) {
 		util.Fail(c.Writer, http.StatusBadRequest, "body JSON tidak valid")
 		return
 	}
-	set, err := h.Notif.UbahPengaturan(in.EventType, in.Channel, in.Enabled)
+	set, err := h.Notif.UbahPengaturan(middleware.User(c).CompanyID, in.EventType, in.Channel, in.Enabled)
 	if err != nil {
 		writeServiceError(c, err)
 		return
@@ -459,20 +459,20 @@ func (h *Handler) ListDocuments(c *gin.Context) {
 
 // MasterOverview: GET /api/v1/master — seluruh data master sekali baca.
 func (h *Handler) MasterOverview(c *gin.Context) {
-	cats, err := h.ItemsRepo.ListCategories()
+	cats, err := h.ItemsRepo.ListCategories(middleware.User(c).CompanyID)
 	if err != nil {
 		util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca data master")
 		return
 	}
-	units, _ := h.UsersRepo.ListUnits()
-	vendors, _ := h.Vendors.List()
-	stocks, _ := h.ItemsRepo.ListStocks()
-	buildings, _ := h.Master.Master.ListBuildings()
-	floors, _ := h.Master.Master.ListFloors()
-	rooms, _ := h.Master.Master.ListRooms()
-	warehouses, _ := h.Master.Master.ListWarehouses()
+	units, _ := h.UsersRepo.ListUnits(middleware.User(c).CompanyID)
+	vendors, _ := h.Vendors.List(middleware.User(c).CompanyID)
+	stocks, _ := h.ItemsRepo.ListStocks(middleware.User(c).CompanyID)
+	buildings, _ := h.Master.Master.ListBuildings(middleware.User(c).CompanyID)
+	floors, _ := h.Master.Master.ListFloors(middleware.User(c).CompanyID)
+	rooms, _ := h.Master.Master.ListRooms(middleware.User(c).CompanyID)
+	warehouses, _ := h.Master.Master.ListWarehouses(middleware.User(c).CompanyID)
 	for i := range warehouses {
-		zones, _ := h.Master.Master.ListZones(warehouses[i].ID)
+		zones, _ := h.Master.Master.ListZones(middleware.User(c).CompanyID, warehouses[i].ID)
 		warehouses[i].Zones = zones
 	}
 	util.OK(c.Writer, http.StatusOK, map[string]any{
@@ -801,7 +801,7 @@ func (h *Handler) DeleteZone(c *gin.Context) {
 
 // ListUsers: GET /api/v1/users — seluruh pengguna (Super Admin).
 func (h *Handler) ListUsers(c *gin.Context) {
-	list, err := h.Master.DaftarPengguna()
+	list, err := h.Master.DaftarPengguna(middleware.User(c))
 	if err != nil {
 		util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca pengguna")
 		return

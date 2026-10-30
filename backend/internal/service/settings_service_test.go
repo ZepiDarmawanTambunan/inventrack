@@ -112,7 +112,7 @@ func TestParseDaftarHari(t *testing.T) {
 }
 
 // Aturan dari pengaturan: jenjang pengajuan baru mengikuti setelan,
-// termasuk aturan aman penghapusan (jenjang akhir Super Admin) yang
+// termasuk aturan aman penghapusan (jenjang akhir Owner) yang
 // tercermin lewat peranJenjangUntuk (label) & izinBolehMemutus.
 func TestTahapanDenganAturanPengaturan(t *testing.T) {
 	kustom := AturanJenjang{AmbangNilaiTinggi: 1_000_000, JenjangPeminjaman: 2, JenjangMutasi: 2, JenjangPenghapusan: 3}
@@ -131,9 +131,10 @@ func TestTahapanDenganAturanPengaturan(t *testing.T) {
 			t.Errorf("TahapanDenganAturan(%s, %d) = %d, ingin %d", k.jenis, k.nilai, got, k.ingin)
 		}
 	}
-	// Penghapusan 1 jenjang: satu-satunya jenjang adalah Super Admin.
-	if peran := peranJenjangUntuk("Penghapusan", 1, 1); peran != "Super Admin" {
-		t.Errorf("jenjang tunggal penghapusan harus Super Admin, dapat %q", peran)
+	// Penghapusan 1 jenjang: satu-satunya jenjang adalah Owner
+	// (peran puncak tenant; bernama Super Admin sebelum SaaS Fase 1).
+	if peran := peranJenjangUntuk("Penghapusan", 1, 1); peran != "Owner" {
+		t.Errorf("jenjang tunggal penghapusan harus Owner, dapat %q", peran)
 	}
 	// Peminjaman 1 jenjang tetap Pimpinan.
 	if peran := peranJenjangUntuk("Peminjaman", 1, 1); peran != "Pimpinan / Kepala Unit" {

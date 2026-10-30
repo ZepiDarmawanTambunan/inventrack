@@ -22,6 +22,9 @@ type AuthService struct {
 	Logs      *repository.LogRepo
 	JWTSecret string
 	JWTTTL    int
+	// Saas (SaaS Fase 1, opsional): memperkaya profil login & /me
+	// dengan jenis akun, perusahaan, dan status langganan.
+	Saas *SaasService
 }
 
 // LoginResult adalah hasil login: token + profil pengguna.
@@ -37,6 +40,17 @@ type LoginResult struct {
 // respons walau pesan errornya identik (temuan ronde review).
 var hashPenyeimbang, _ = bcrypt.GenerateFromPassword([]byte("penyeimbang-waktu-login"), bcrypt.DefaultCost)
 
+// KlaimUntuk menyusun klaim JWT dari baris pengguna — SATU sumber
+// untuk login & register: memuat konteks tenant (company_id,
+// is_master) yang dipakai middleware membatasi data.
+func KlaimUntuk(u *models.User) util.Claims {
+	return util.Claims{
+		UserID: u.ID, Name: u.Name, Email: u.Email, Role: u.Role,
+		ExtraRole: u.ExtraRole, UnitID: u.UnitID,
+		CompanyID: u.CompanyIDValue(), IsMaster: u.IsMaster,
+	}
+}
+
 // Login memverifikasi email + kata sandi (bcrypt) dan menerbitkan JWT.
 func (s *AuthService) Login(email, password string) (*LoginResult, error) {
 	u, err := s.Users.FindByEmail(email)
@@ -50,21 +64,24 @@ func (s *AuthService) Login(email, password string) (*LoginResult, error) {
 	if bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)) != nil {
 		return nil, ErrKredensial
 	}
-	token, err := util.SignJWT(s.JWTSecret, util.Claims{
-		UserID: u.ID, Name: u.Name, Email: u.Email, Role: u.Role, ExtraRole: u.ExtraRole, UnitID: u.UnitID,
-	}, s.JWTTTL)
+	token, err := util.SignJWT(s.JWTSecret, KlaimUntuk(u), s.JWTTTL)
 	if err != nil {
 		return nil, err
 	}
 	_ = s.Logs.Insert(models.ActivityLog{
-		UserID: &u.ID, UserName: u.Name, Action: "LOGIN", Entity: "auth",
+		CompanyID: u.CompanyIDValue(),
+		UserID:    &u.ID, UserName: u.Name, Action: "LOGIN", Entity: "auth",
 		Description: "Login ke InvenTrack sebagai " + u.Role,
 	})
 	u.PasswordHash = ""
+	if s.Saas != nil {
+		s.Saas.PerkayaUser(u)
+	}
 	return &LoginResult{Token: token, User: u}, nil
 }
 
-// Me mengembalikan profil mutakhir pengguna dari database.
+// Me mengembalikan profil mutakhir pengguna dari database
+// (diperkaya konteks SaaS bila Saas terpasang).
 func (s *AuthService) Me(userID int64) (*models.User, error) {
 	u, err := s.Users.FindByID(userID)
 	if err != nil {
@@ -72,6 +89,9 @@ func (s *AuthService) Me(userID int64) (*models.User, error) {
 	}
 	if u != nil {
 		u.PasswordHash = ""
+		if s.Saas != nil {
+			s.Saas.PerkayaUser(u)
+		}
 	}
 	return u, nil
 }

@@ -16,6 +16,7 @@ package models
 // shift) dilanjutkan petugas lain dari titik terakhir. Finalisasi
 // menerbitkan Berita Acara Opname (ba_no) dan tindak lanjut selisih.
 type OpnameSession struct {
+	CompanyID    int64        `gorm:"column:company_id" json:"-"`
 	ID           int64        `gorm:"column:id;primaryKey" json:"id"`
 	OpnameNo     string       `gorm:"column:opname_no" json:"no_opname"`
 	Title        string       `gorm:"column:title" json:"judul"`
@@ -44,6 +45,7 @@ func (OpnameSession) TableName() string { return "opname_sessions" }
 // OpnameItem adalah satu baris daftar periksa opname (potret barang saat
 // sesi dibuat + hasil pemeriksaan fisiknya).
 type OpnameItem struct {
+	CompanyID      int64  `gorm:"column:company_id" json:"-"`
 	ID             int64  `gorm:"column:id;primaryKey" json:"id"`
 	SessionID      int64  `gorm:"column:session_id" json:"sesi_id"`
 	ItemID         int64  `gorm:"column:item_id" json:"item_id"`
@@ -77,6 +79,7 @@ type OpnameStats struct {
 // peristiwa tercatat — bukan bukti terkirim ke WhatsApp/Email (belum
 // ada kredensial pengirim; lihat status & PENJELASAN_KODE bab M4).
 type Notification struct {
+	CompanyID       int64  `gorm:"column:company_id" json:"-"`
 	ID              int64  `gorm:"column:id;primaryKey" json:"id"`
 	EventType       string `gorm:"column:event_type" json:"jenis_peristiwa"`
 	Title           string `gorm:"column:title" json:"judul"`
@@ -96,6 +99,7 @@ func (Notification) TableName() string { return "notifications" }
 
 // NotificationSetting adalah toggle satu pemicu notifikasi & kanalnya.
 type NotificationSetting struct {
+	CompanyID int64  `gorm:"column:company_id" json:"-"`
 	ID        int64  `gorm:"column:id;primaryKey" json:"id"`
 	EventType string `gorm:"column:event_type" json:"jenis_peristiwa"`
 	Label     string `gorm:"column:label" json:"label"`
@@ -110,9 +114,10 @@ func (NotificationSetting) TableName() string { return "notification_settings" }
 
 // Building adalah gedung pada hierarki lokasi.
 type Building struct {
-	ID      int64  `gorm:"column:id;primaryKey" json:"id"`
-	Name    string `gorm:"column:name" json:"nama"`
-	Address string `gorm:"column:address" json:"alamat"`
+	CompanyID int64  `gorm:"column:company_id" json:"-"`
+	ID        int64  `gorm:"column:id;primaryKey" json:"id"`
+	Name      string `gorm:"column:name" json:"nama"`
+	Address   string `gorm:"column:address" json:"alamat"`
 }
 
 // TableName memetakan Building ke tabel buildings.
@@ -120,6 +125,7 @@ func (Building) TableName() string { return "buildings" }
 
 // Floor adalah lantai di dalam gedung.
 type Floor struct {
+	CompanyID  int64  `gorm:"column:company_id" json:"-"`
 	ID         int64  `gorm:"column:id;primaryKey" json:"id"`
 	BuildingID int64  `gorm:"column:building_id" json:"gedung_id"`
 	Name       string `gorm:"column:name" json:"nama"`
@@ -130,6 +136,7 @@ func (Floor) TableName() string { return "floors" }
 
 // Room adalah ruangan penempatan barang (kode = location_code barang).
 type Room struct {
+	CompanyID int64  `gorm:"column:company_id" json:"-"`
 	ID        int64  `gorm:"column:id;primaryKey" json:"id"`
 	FloorID   int64  `gorm:"column:floor_id" json:"lantai_id"`
 	Code      string `gorm:"column:code" json:"kode"`
@@ -144,6 +151,7 @@ func (Room) TableName() string { return "rooms" }
 
 // Warehouse adalah gudang penyimpanan (kode = location_code barang/stok).
 type Warehouse struct {
+	CompanyID int64           `gorm:"column:company_id" json:"-"`
 	ID        int64           `gorm:"column:id;primaryKey" json:"id"`
 	Code      string          `gorm:"column:code" json:"kode"`
 	Name      string          `gorm:"column:name" json:"nama"`
@@ -159,6 +167,7 @@ func (Warehouse) TableName() string { return "warehouses" }
 
 // WarehouseZone adalah zona/rak di dalam gudang beserta kapasitasnya.
 type WarehouseZone struct {
+	CompanyID   int64  `gorm:"column:company_id" json:"-"`
 	ID          int64  `gorm:"column:id;primaryKey" json:"id"`
 	WarehouseID int64  `gorm:"column:warehouse_id" json:"gudang_id"`
 	Name        string `gorm:"column:name" json:"nama"`

@@ -17,16 +17,16 @@ type DashboardService struct {
 // Get menyusun ringkasan: total aset, nilai perolehan, nilai buku,
 // akumulasi penyusutan, rincian per kategori/kondisi/status, daftar
 // "perlu perhatian", dan stok habis pakai yang menipis/habis.
-func (s *DashboardService) Get(scopeUnitID *int64) (*models.Dashboard, error) {
-	items, err := s.Items.List(repository.ItemFilter{ScopeUnitID: scopeUnitID})
+func (s *DashboardService) Get(companyID int64, scopeUnitID *int64) (*models.Dashboard, error) {
+	items, err := s.Items.List(repository.ItemFilter{CompanyID: companyID, ScopeUnitID: scopeUnitID})
 	if err != nil {
 		return nil, err
 	}
-	locs, err := s.Items.ListLocations()
+	locs, err := s.Items.ListLocations(companyID)
 	if err != nil {
 		return nil, err
 	}
-	stocks, err := s.Items.ListStocks()
+	stocks, err := s.Items.ListStocks(companyID)
 	if err != nil {
 		return nil, err
 	}

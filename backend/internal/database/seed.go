@@ -15,13 +15,19 @@ import (
 const SeedPassword = "inventrack123"
 
 // Seed mengisi data contoh kanonik prototipe InvenTrack bila database masih
-// kosong: organisasi & unit, gedung/lantai/ruangan, gudang + zona, kategori,
-// vendor, 6 pengguna (satu per peran), 16 aset contoh, dan stok habis pakai.
+// kosong — SEMUA barisnya milik perusahaan contoh pertama (company_id=1,
+// "PT Nusantara Karya", dibuat SeedPlatform): organisasi & unit,
+// gedung/lantai/ruangan, gudang + zona, kategori, vendor, 6 pengguna
+// (satu per peran; superadmin@ menjadi Owner perusahaan itu),
+// 16 aset contoh, dan stok habis pakai.
 // Total nilai perolehan 16 aset = Rp258.950.000; nilai bukunya (rumus garis
 // lurus util.NilaiBuku) = Rp115.343.750.
 func Seed(db *sql.DB) error {
 	var n int
-	if err := db.QueryRow("SELECT COUNT(*) FROM users").Scan(&n); err != nil {
+	// Penjaga idempotensi menghitung pengguna TENANT saja: akun
+	// Master platform dibuat SeedPlatform SEBELUM seeder ini dan
+	// tidak boleh memblokir pengisian data contoh perusahaan 1.
+	if err := db.QueryRow("SELECT COUNT(*) FROM users WHERE is_master = 0").Scan(&n); err != nil {
 		return err
 	}
 	if n > 0 {
@@ -37,17 +43,18 @@ func Seed(db *sql.DB) error {
 		return id, nil
 	}
 
-	// Peran & pembagian izin (RBAC dinamis, migrasi 000006): enam
-	// peran bawaan dengan matriks bawaan kode (rbac.DefaultMatrix) —
-	// sesudah seed, pembagian hidup di tabel ini dan dapat diubah
-	// Super Admin dari aplikasi.
+	// Peran & pembagian izin (RBAC dinamis, migrasi 000006; per-tenant
+	// sejak SaaS Fase 1): enam peran bawaan dengan matriks bawaan
+	// kode (rbac.DefaultMatrix) untuk tenant 1 — sesudah seed,
+	// pembagian hidup di tabel ini dan dapat diubah Owner dari
+	// aplikasi.
 	labels := map[string]string{
-		models.RoleSuperAdmin: "Super Admin", models.RoleAdminInventaris: "Admin Inventaris",
+		models.RoleOwner: "Owner", models.RoleAdminInventaris: "Admin Inventaris",
 		models.RolePimpinan: "Pimpinan / Kepala Unit", models.RoleAdminUnit: "Admin Unit",
 		models.RoleAuditor: "Auditor", models.RolePegawai: "Pegawai",
 	}
 	for i, nama := range rbac.BuiltinRoles {
-		rid, err := exec("INSERT INTO roles (name, label, scope, is_system, sort_order) VALUES (?, ?, ?, 1, ?)",
+		rid, err := exec("INSERT INTO roles (company_id, name, label, scope, is_system, sort_order) VALUES (1, ?, ?, ?, 1, ?)",
 			nama, labels[nama], rbac.BuiltinScope[nama], (i+1)*10)
 		if err != nil {
 			return err
@@ -59,7 +66,7 @@ func Seed(db *sql.DB) error {
 		}
 	}
 
-	orgID, err := exec("INSERT INTO organizations (name) VALUES (?)", "PT Nusantara Karya")
+	orgID, err := exec("INSERT INTO organizations (name, company_id) VALUES (?, 1)", "PT Nusantara Karya")
 	if err != nil {
 		return err
 	}
@@ -67,7 +74,7 @@ func Seed(db *sql.DB) error {
 	// Unit kerja — nama mengikuti pemetaan unit per lokasi di prototipe.
 	unitIDs := map[string]int64{}
 	for _, u := range []string{"Direksi", "Fasilitas Bersama", "Keuangan & Umum", "Teknologi Informasi", "Operasional"} {
-		id, err := exec("INSERT INTO units (org_id, name) VALUES (?, ?)", orgID, u)
+		id, err := exec("INSERT INTO units (org_id, name, company_id) VALUES (?, ?, 1)", orgID, u)
 		if err != nil {
 			return err
 		}
@@ -75,13 +82,13 @@ func Seed(db *sql.DB) error {
 	}
 
 	// Gedung, lantai, ruangan.
-	gedungA, err := exec("INSERT INTO buildings (name, address) VALUES (?, ?)", "Gedung A", "Kantor Pusat")
+	gedungA, err := exec("INSERT INTO buildings (name, address, company_id) VALUES (?, ?, 1)", "Gedung A", "Kantor Pusat")
 	if err != nil {
 		return err
 	}
 	floorIDs := map[string]int64{}
 	for _, f := range []string{"Lantai 1", "Lantai 2", "Basement"} {
-		id, err := exec("INSERT INTO floors (building_id, name) VALUES (?, ?)", gedungA, f)
+		id, err := exec("INSERT INTO floors (building_id, name, company_id) VALUES (?, ?, 1)", gedungA, f)
 		if err != nil {
 			return err
 		}
@@ -97,7 +104,7 @@ func Seed(db *sql.DB) error {
 		{"r-arsip", "Ruang Arsip", "Lantai 1", "Keuangan & Umum"},
 	}
 	for _, r := range rooms {
-		if _, err := exec("INSERT INTO rooms (floor_id, code, name, unit_id) VALUES (?, ?, ?, ?)",
+		if _, err := exec("INSERT INTO rooms (floor_id, code, name, unit_id, company_id) VALUES (?, ?, ?, ?, 1)",
 			floorIDs[r.lantai], r.code, r.name, unitIDs[r.unit]); err != nil {
 			return err
 		}
@@ -114,13 +121,13 @@ func Seed(db *sql.DB) error {
 			[][2]any{{"Rak IT-1 · Laptop", 30}, {"Rak IT-2 · Monitor", 30}, {"Rak IT-3 · Kabel & Aksesori", 45}}},
 	}
 	for _, g := range gudang {
-		gid, err := exec("INSERT INTO warehouses (code, name, address, unit_id) VALUES (?, ?, ?, ?)",
+		gid, err := exec("INSERT INTO warehouses (code, name, address, unit_id, company_id) VALUES (?, ?, ?, ?, 1)",
 			g.code, g.name, g.alamat, unitIDs[g.unit])
 		if err != nil {
 			return err
 		}
 		for _, z := range g.zones {
-			if _, err := exec("INSERT INTO warehouse_zones (warehouse_id, name, capacity) VALUES (?, ?, ?)",
+			if _, err := exec("INSERT INTO warehouse_zones (warehouse_id, name, capacity, company_id) VALUES (?, ?, ?, 1)",
 				gid, z[0], z[1]); err != nil {
 				return err
 			}
@@ -136,7 +143,7 @@ func Seed(db *sql.DB) error {
 		{"Elektronik & IT", "ELK", 4}, {"Furnitur", "FUR", 8}, {"Kendaraan", "KEN", 5},
 		{"Mesin & Perkakas", "MES", 6}, {"ATK & Habis Pakai", "ATK", 2},
 	} {
-		id, err := exec("INSERT INTO categories (name, code_prefix, economic_life) VALUES (?, ?, ?)", c.name, c.prefix, c.life)
+		id, err := exec("INSERT INTO categories (name, code_prefix, economic_life, company_id) VALUES (?, ?, ?, 1)", c.name, c.prefix, c.life)
 		if err != nil {
 			return err
 		}
@@ -151,7 +158,7 @@ func Seed(db *sql.DB) error {
 		{"HP Service Center", "Servis printer & laptop HP", "1500-862"},
 		{"Internal — Divisi IT", "Kalibrasi & perawatan internal", "Ekstensi 214"},
 	} {
-		if _, err := exec("INSERT INTO vendors (name, service, contact) VALUES (?, ?, ?)", v[0], v[1], v[2]); err != nil {
+		if _, err := exec("INSERT INTO vendors (name, service, contact, company_id) VALUES (?, ?, ?, 1)", v[0], v[1], v[2]); err != nil {
 			return err
 		}
 	}
@@ -165,7 +172,7 @@ func Seed(db *sql.DB) error {
 		name, email, role string
 		unit              *int64
 	}{
-		{"Administrator Sistem", "superadmin@inventrack.local", "Super Admin", nil},
+		{"Administrator Sistem", "superadmin@inventrack.local", models.RoleOwner, nil},
 		{"Bagas Saputra", "bagas@inventrack.local", "Admin Inventaris", nil},
 		{"Dewi Lestari", "dewi@inventrack.local", "Pimpinan / Kepala Unit", nil},
 		{"Andi Wijaya", "andi@inventrack.local", "Auditor", nil},
@@ -173,7 +180,7 @@ func Seed(db *sql.DB) error {
 		{"Rizky Pratama", "rizky@inventrack.local", "Pegawai", ptr(unitIDs["Operasional"])},
 	}
 	for _, u := range users {
-		if _, err := exec("INSERT INTO users (name, email, password_hash, role, unit_id, active) VALUES (?, ?, ?, ?, ?, 1)",
+		if _, err := exec("INSERT INTO users (company_id, name, email, password_hash, role, unit_id, active) VALUES (1, ?, ?, ?, ?, ?, 1)",
 			u.name, u.email, string(hash), u.role, u.unit); err != nil {
 			return err
 		}
@@ -210,10 +217,10 @@ func Seed(db *sql.DB) error {
 			serialState, photoNameplate = "ya", 1
 			serial = "SN-" + it.code[4:]
 		}
-		if _, err := exec(`INSERT INTO items (code, name, category_id, brand, location_code, unit_id,
+		if _, err := exec(`INSERT INTO items (company_id, code, name, category_id, brand, location_code, unit_id,
 			custodian, condition_state, status, acquisition_value, acquisition_year, source,
 			serial_number, serial_state, photo_overall, photo_nameplate, invoice_status)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pembelian', ?, ?, 1, ?, 'diunggah')`,
+			VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pembelian', ?, ?, 1, ?, 'diunggah')`,
 			it.code, it.name, catIDs[it.kat], it.brand, it.loc, unitIDs[it.unit], it.pj,
 			it.kondisi, it.status, it.nilai, it.tahun, serial, serialState, photoNameplate); err != nil {
 			return err
@@ -247,15 +254,15 @@ func Seed(db *sql.DB) error {
 		{"HP-ELK-006", "Mouse Wireless", "pcs", "gudang-it", 25, 8},
 		{"HP-UMM-007", "Sarung Tangan Kerja", "pasang", "gudang-pusat", 60, 24},
 	} {
-		if _, err := exec("INSERT INTO consumable_stocks (code, name, unit_measure, qty, min_qty, warehouse_code) VALUES (?, ?, ?, ?, ?, ?)",
+		if _, err := exec("INSERT INTO consumable_stocks (code, name, unit_measure, qty, min_qty, warehouse_code, company_id) VALUES (?, ?, ?, ?, ?, ?, 1)",
 			s.code, s.name, s.satuan, s.qty, s.min, s.loc); err != nil {
 			return err
 		}
 	}
 
 	// Baris log awal agar fondasi audit trail langsung terlihat.
-	if _, err := exec(`INSERT INTO activity_logs (user_name, action, entity, description)
-		VALUES ('Sistem', 'SEED', 'database', 'Data contoh awal InvenTrack dimuat (16 aset prototipe)')`); err != nil {
+	if _, err := exec(`INSERT INTO activity_logs (company_id, user_name, action, entity, description)
+		VALUES (1, 'Sistem', 'SEED', 'database', 'Data contoh awal InvenTrack dimuat (16 aset prototipe)')`); err != nil {
 		return err
 	}
 	return nil

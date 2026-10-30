@@ -18,9 +18,17 @@ interface AuthState {
    *  diambil dari token; AppShell menampilkan status memulihkan. */
   sesiSiap: boolean;
   login: (email: string, kata_sandi: string) => Promise<boolean>;
+  /** SaaS Fase 1: daftar perusahaan baru → langsung masuk sebagai
+   *  Owner perusahaan itu (auto-login dari POST /auth/register). */
+  register: (
+    namaPerusahaan: string,
+    nama: string,
+    email: string,
+    kataSandi: string
+  ) => Promise<boolean>;
   /** Muat ulang profil + hak_akses efektif dari server (/auth/me) —
    *  dipakai AppShell saat sesi dimuat agar perubahan peran/izin dari
-   *  Super Admin langsung tercermin di tampilan tanpa login ulang. */
+   *  Owner langsung tercermin di tampilan tanpa login ulang. */
   refreshMe: () => Promise<void>;
   logout: () => void;
 }
@@ -44,6 +52,20 @@ export const useAuthStore = create<AuthState>()(
           set({
             loading: false,
             error: e instanceof Error ? e.message : "Login gagal",
+          });
+          return false;
+        }
+      },
+      register: async (namaPerusahaan, nama, email, kataSandi) => {
+        set({ loading: true, error: null });
+        try {
+          const res = await api.register(namaPerusahaan, nama, email, kataSandi);
+          set({ token: res.token, user: res.user, loading: false, sesiSiap: true });
+          return true;
+        } catch (e) {
+          set({
+            loading: false,
+            error: e instanceof Error ? e.message : "Pendaftaran gagal",
           });
           return false;
         }

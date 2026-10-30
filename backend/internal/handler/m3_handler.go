@@ -50,8 +50,10 @@ func formatRp(n int64) string {
 
 // ListApprovals: GET /api/v1/approvals?status=&jenis= — antrean pengajuan.
 func (h *Handler) ListApprovals(c *gin.Context) {
+	cl := middleware.User(c)
 	list, err := h.Approvals.List(repository.ApprovalFilter{
-		Status: c.Query("status"), Kind: c.Query("jenis"),
+		CompanyID: cl.CompanyID,
+		Status:    c.Query("status"), Kind: c.Query("jenis"),
 	})
 	if err != nil {
 		util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca pengajuan")
@@ -67,7 +69,7 @@ func (h *Handler) GetApproval(c *gin.Context) {
 		util.Fail(c.Writer, http.StatusBadRequest, "id tidak valid")
 		return
 	}
-	a, err := h.M3.Engine.Ambil(id)
+	a, err := h.M3.Engine.Ambil(middleware.User(c).CompanyID, id)
 	if err != nil {
 		util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca pengajuan")
 		return
@@ -132,7 +134,7 @@ func (h *Handler) CreateMutation(c *gin.Context) {
 
 // ListMutations: GET /api/v1/mutations
 func (h *Handler) ListMutations(c *gin.Context) {
-	list, err := h.M3.DaftarMutasi()
+	list, err := h.M3.DaftarMutasi(middleware.User(c).CompanyID)
 	if err != nil {
 		util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca mutasi")
 		return
@@ -147,7 +149,7 @@ func (h *Handler) GetMutation(c *gin.Context) {
 		util.Fail(c.Writer, http.StatusBadRequest, "id tidak valid")
 		return
 	}
-	m, err := h.M3.DetailMutasi(id)
+	m, err := h.M3.DetailMutasi(middleware.User(c).CompanyID, id)
 	if err != nil || m == nil {
 		util.Fail(c.Writer, http.StatusNotFound, "batch mutasi tidak ditemukan")
 		return
@@ -179,7 +181,7 @@ func (h *Handler) PrintMutationBA(c *gin.Context) {
 		util.Fail(c.Writer, http.StatusBadRequest, "id tidak valid")
 		return
 	}
-	m, err := h.M3.DetailMutasi(id)
+	m, err := h.M3.DetailMutasi(middleware.User(c).CompanyID, id)
 	if err != nil || m == nil {
 		util.Fail(c.Writer, http.StatusNotFound, "batch mutasi tidak ditemukan")
 		return
@@ -205,7 +207,7 @@ ke <b>%s</b>, masing-masing dibuktikan foto verifikasi penempatan pada sistem In
 <table><tr><th>No</th><th>Kode</th><th>Nama Barang</th><th>Lokasi Asal (kode)</th><th>Lokasi Tujuan</th></tr>%s</table>
 <div class="ttd"><div>Petugas Pelaksana,<br><br><br>( %s )</div>
 <div>Mengetahui, Admin Inventaris<br><br><br>( ______________________ )</div></div></body></html>`,
-		html.EscapeString(m.BastNo), h.kopHTML(), html.EscapeString(m.BastNo), html.EscapeString(m.MutationNo),
+		html.EscapeString(m.BastNo), h.kopHTML(middleware.User(c).CompanyID), html.EscapeString(m.BastNo), html.EscapeString(m.MutationNo),
 		html.EscapeString(m.Title), html.EscapeString(m.ExecutedAt), html.EscapeString(m.ToLocName),
 		rows.String(), html.EscapeString(m.CreatedBy))
 }
@@ -230,7 +232,7 @@ func (h *Handler) CreateDisposal(c *gin.Context) {
 
 // ListDisposals: GET /api/v1/disposals
 func (h *Handler) ListDisposals(c *gin.Context) {
-	list, err := h.M3.DaftarPenghapusan()
+	list, err := h.M3.DaftarPenghapusan(middleware.User(c).CompanyID)
 	if err != nil {
 		util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca penghapusan")
 		return
@@ -245,7 +247,7 @@ func (h *Handler) PrintDisposalBA(c *gin.Context) {
 		util.Fail(c.Writer, http.StatusBadRequest, "id tidak valid")
 		return
 	}
-	disp, err := h.M3.DetailPenghapusan(id)
+	disp, err := h.M3.DetailPenghapusan(middleware.User(c).CompanyID, id)
 	if err != nil {
 		util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca penghapusan")
 		return
@@ -273,7 +275,7 @@ kondisi terakhir dan — bila diwajibkan oleh alasannya — foto pemusnahan/lela
 terlampir sebagai bukti digital berkode aset %s.</p>
 <div class="ttd"><div>Pimpinan / Kepala Unit,<br><br><br>( ______________________ )</div>
 <div>Super Admin (Persetujuan Akhir),<br><br><br>( ______________________ )</div></div></body></html>`,
-		html.EscapeString(disp.BANo), h.kopHTML(), html.EscapeString(disp.BANo), html.EscapeString(disp.DisposalNo),
+		html.EscapeString(disp.BANo), h.kopHTML(middleware.User(c).CompanyID), html.EscapeString(disp.BANo), html.EscapeString(disp.DisposalNo),
 		html.EscapeString(disp.ItemCode), html.EscapeString(disp.ItemName),
 		html.EscapeString(disp.Reason), html.EscapeString(disp.Note),
 		formatRp(disp.BookValue), html.EscapeString(disp.CreatedBy),
@@ -284,7 +286,7 @@ terlampir sebagai bukti digital berkode aset %s.</p>
 
 // ListVendors: GET /api/v1/vendors — vendor perawatan dari Data Master.
 func (h *Handler) ListVendors(c *gin.Context) {
-	list, err := h.Vendors.List()
+	list, err := h.Vendors.List(middleware.User(c).CompanyID)
 	if err != nil {
 		util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca vendor")
 		return
@@ -310,7 +312,7 @@ func (h *Handler) CreateTicket(c *gin.Context) {
 
 // ListTickets: GET /api/v1/maintenance?status=
 func (h *Handler) ListTickets(c *gin.Context) {
-	list, err := h.M3.DaftarTiket(c.Query("status"))
+	list, err := h.M3.DaftarTiket(middleware.User(c).CompanyID, c.Query("status"))
 	if err != nil {
 		util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca tiket perawatan")
 		return
@@ -342,7 +344,7 @@ func (h *Handler) CloseTicket(c *gin.Context) {
 // WarrantyAlerts: GET /api/v1/maintenance/warranty — garansi habis /
 // mendekati habis 90/30/7 hari.
 func (h *Handler) WarrantyAlerts(c *gin.Context) {
-	list, err := h.M3.PengingatGaransi()
+	list, err := h.M3.PengingatGaransi(middleware.User(c).CompanyID)
 	if err != nil {
 		util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca pengingat garansi")
 		return
@@ -352,14 +354,14 @@ func (h *Handler) WarrantyAlerts(c *gin.Context) {
 
 // MaintenanceCosts: GET /api/v1/maintenance/costs — total biaya per barang.
 func (h *Handler) MaintenanceCosts(c *gin.Context) {
-	list, err := h.M3.Maintenance.CostSummary()
+	list, err := h.M3.Maintenance.CostSummary(middleware.User(c).CompanyID)
 	if err != nil {
 		util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca ringkasan biaya")
 		return
 	}
 	// Lengkapi nama barang per baris ringkasan.
 	for i := range list {
-		if it, err := h.ItemsRepo.FindByID(list[i].ItemID); err == nil && it != nil {
+		if it, err := h.ItemsRepo.FindByID(middleware.User(c).CompanyID, list[i].ItemID); err == nil && it != nil {
 			list[i].ItemName = it.Name
 		}
 	}

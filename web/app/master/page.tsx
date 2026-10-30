@@ -2,7 +2,7 @@
 // jenis stok, gedung, lantai, ruangan, gudang, dan zona/rak. Pola
 // prototipe: HAPUS BERPENGAMAN — data yang masih dipakai (barang,
 // pengguna, tiket, stok) ditolak backend dengan alasan yang jelas.
-// Tulis hanya untuk Super Admin & Admin Inventaris.
+// Tulis hanya untuk Owner & Admin Inventaris.
 "use client";
 
 import { useCallback, useEffect, useState } from "react";

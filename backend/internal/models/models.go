@@ -8,9 +8,13 @@
 // repository dari relasi — kontrak JSON ke frontend tidak berubah.
 package models
 
-// Peran pengguna InvenTrack (sesuai prototipe).
+// Peran pengguna InvenTrack di dalam satu perusahaan (tenant).
+// Sejak SaaS Fase 1 (migrasi 000007) peran puncak tenant bernama
+// "Owner" — sebelumnya "Super Admin" (baris peran yang sama, diganti
+// nama oleh migrasi); akun Master platform adalah lapis terpisah
+// (users.is_master), bukan peran tenant.
 const (
-	RoleSuperAdmin      = "Super Admin"
+	RoleOwner           = "Owner"
 	RoleAdminInventaris = "Admin Inventaris"
 	RolePimpinan        = "Pimpinan / Kepala Unit"
 	RoleAdminUnit       = "Admin Unit"
@@ -30,6 +34,7 @@ type HakAkses struct {
 // Role adalah satu peran dalam tabel roles (RBAC dinamis, migrasi
 // 000006). Name adalah nilai yang disimpan di users.role (teks).
 type Role struct {
+	CompanyID   int64    `gorm:"column:company_id" json:"-"`
 	ID          int64    `gorm:"column:id;primaryKey" json:"id"`
 	Name        string   `gorm:"column:name" json:"nama"`
 	Label       string   `gorm:"column:label" json:"label"`
@@ -44,8 +49,14 @@ type Role struct {
 func (Role) TableName() string { return "roles" }
 
 // User adalah pengguna aplikasi. PasswordHash tidak pernah dikirim ke frontend.
+//
+// SaaS Fase 1: pengguna tenant memiliki CompanyID; akun Master
+// platform memiliki IsMaster=true dan CompanyID nil (tidak terikat
+// perusahaan mana pun).
 type User struct {
 	ID           int64  `gorm:"column:id;primaryKey" json:"id"`
+	CompanyID    *int64 `gorm:"column:company_id" json:"company_id,omitempty"`
+	IsMaster     bool   `gorm:"column:is_master" json:"-"`
 	Name         string `gorm:"column:name" json:"nama"`
 	Email        string `gorm:"column:email" json:"email"`
 	PasswordHash string `gorm:"column:password_hash" json:"-"`
@@ -59,6 +70,12 @@ type User struct {
 	Permissions []string  `gorm:"-" json:"-"` // izin efektif gabungan peran utama + tambahan
 	RoleScope   string    `gorm:"-" json:"-"` // cakupan data peran UTAMA (semua_unit | unit_sendiri)
 	HakAkses    *HakAkses `gorm:"-" json:"hak_akses,omitempty"`
+	// Konteks SaaS untuk frontend (diisi AuthService saat login & /me,
+	// bukan kolom users): jenis akun ("master" | "tenant"), ringkasan
+	// perusahaan pemilik akun, dan status langganan efektifnya.
+	JenisAkun  string             `gorm:"-" json:"jenis_akun,omitempty"`
+	Perusahaan *PerusahaanRingkas `gorm:"-" json:"perusahaan,omitempty"`
+	Langganan  *LanggananRingkas  `gorm:"-" json:"langganan,omitempty"`
 }
 
 // TableName memetakan User ke tabel users.
@@ -66,9 +83,10 @@ func (User) TableName() string { return "users" }
 
 // Unit adalah unit kerja dalam organisasi.
 type Unit struct {
-	ID       int64  `gorm:"column:id;primaryKey" json:"id"`
-	Name     string `gorm:"column:name" json:"nama"`
-	ParentID *int64 `gorm:"column:parent_id" json:"parent_id,omitempty"`
+	CompanyID int64  `gorm:"column:company_id" json:"-"`
+	ID        int64  `gorm:"column:id;primaryKey" json:"id"`
+	Name      string `gorm:"column:name" json:"nama"`
+	ParentID  *int64 `gorm:"column:parent_id" json:"parent_id,omitempty"`
 }
 
 // TableName memetakan Unit ke tabel units.
@@ -76,6 +94,7 @@ func (Unit) TableName() string { return "units" }
 
 // Category adalah kategori barang beserta kode prefiks & umur ekonomisnya.
 type Category struct {
+	CompanyID    int64  `gorm:"column:company_id" json:"-"`
 	ID           int64  `gorm:"column:id;primaryKey" json:"id"`
 	Name         string `gorm:"column:name" json:"nama"`
 	CodePrefix   string `gorm:"column:code_prefix" json:"prefiks_kode"`
@@ -102,6 +121,7 @@ type Location struct {
 
 // Item adalah satu aset/barang inventaris.
 type Item struct {
+	CompanyID        int64     `gorm:"column:company_id" json:"-"`
 	ID               int64     `gorm:"column:id;primaryKey" json:"id"`
 	Code             string    `gorm:"column:code" json:"kode"`
 	Name             string    `gorm:"column:name" json:"nama"`
@@ -139,6 +159,7 @@ func (Item) TableName() string { return "items" }
 
 // ActivityLog adalah satu baris jejak audit (siapa, apa, kapan, kenapa).
 type ActivityLog struct {
+	CompanyID   int64  `gorm:"column:company_id" json:"-"`
 	ID          int64  `gorm:"column:id;primaryKey" json:"id"`
 	UserID      *int64 `gorm:"column:user_id" json:"user_id,omitempty"`
 	UserName    string `gorm:"column:user_name" json:"pengguna"`
@@ -156,6 +177,7 @@ func (ActivityLog) TableName() string { return "activity_logs" }
 
 // ConsumableStock adalah stok barang habis pakai di gudang (dihitung per jumlah).
 type ConsumableStock struct {
+	CompanyID     int64  `gorm:"column:company_id" json:"-"`
 	ID            int64  `gorm:"column:id;primaryKey" json:"id"`
 	Code          string `gorm:"column:code" json:"kode"`
 	Name          string `gorm:"column:name" json:"nama"`
@@ -174,6 +196,7 @@ func (ConsumableStock) TableName() string { return "consumable_stocks" }
 // hanya menyimpan metadata: jenis bukti, berkas, petugas, waktu, dan kode
 // aset (dipakai sebagai label watermark metadata).
 type Evidence struct {
+	CompanyID    int64  `gorm:"column:company_id" json:"-"`
 	ID           int64  `gorm:"column:id;primaryKey" json:"id"`
 	RefType      string `gorm:"column:ref_type" json:"ref_tipe"` // items | goods_receipts | basts | loans
 	RefID        string `gorm:"column:ref_id" json:"ref_id"`     // kode aset / no GR / no PO / no BAST
@@ -195,6 +218,7 @@ func (Evidence) TableName() string { return "evidence_files" }
 
 // GoodsReceipt adalah satu penerimaan barang masuk (GR) dari pembelian.
 type GoodsReceipt struct {
+	CompanyID       int64  `gorm:"column:company_id" json:"-"`
 	ID              int64  `gorm:"column:id;primaryKey" json:"id"`
 	GRNo            string `gorm:"column:gr_no" json:"no_gr"`
 	PONo            string `gorm:"column:po_no" json:"no_po"`
@@ -224,6 +248,7 @@ func (GoodsReceipt) TableName() string { return "goods_receipts" }
 // terbitan peminjaman). BAST peminjaman diterbitkan sistem dari modul
 // Peminjaman, bukan dibuat manual dari menu BAST.
 type Bast struct {
+	CompanyID         int64  `gorm:"column:company_id" json:"-"`
 	ID                int64  `gorm:"column:id;primaryKey" json:"id"`
 	BastNo            string `gorm:"column:bast_no" json:"no_bast"`
 	ItemID            int64  `gorm:"column:item_id" json:"item_id"`
@@ -247,6 +272,7 @@ func (Bast) TableName() string { return "basts" }
 
 // Loan adalah satu pengajuan & transaksi peminjaman barang.
 type Loan struct {
+	CompanyID        int64  `gorm:"column:company_id" json:"-"`
 	ID               int64  `gorm:"column:id;primaryKey" json:"id"`
 	LoanNo           string `gorm:"column:loan_no" json:"no_peminjaman"`
 	ItemID           int64  `gorm:"column:item_id" json:"item_id"`
@@ -274,10 +300,11 @@ func (Loan) TableName() string { return "loans" }
 
 // Vendor adalah penyedia jasa perawatan/servis dari Data Master.
 type Vendor struct {
-	ID      int64  `gorm:"column:id;primaryKey" json:"id"`
-	Name    string `gorm:"column:name" json:"nama"`
-	Service string `gorm:"column:service" json:"layanan"`
-	Contact string `gorm:"column:contact" json:"kontak"`
+	CompanyID int64  `gorm:"column:company_id" json:"-"`
+	ID        int64  `gorm:"column:id;primaryKey" json:"id"`
+	Name      string `gorm:"column:name" json:"nama"`
+	Service   string `gorm:"column:service" json:"layanan"`
+	Contact   string `gorm:"column:contact" json:"kontak"`
 }
 
 // TableName memetakan Vendor ke tabel vendors.
@@ -289,6 +316,7 @@ func (Vendor) TableName() string { return "vendors" }
 // mutasi/migrasi, penghapusan, dan serah terima). Mesin jenjangnya hidup
 // di service (ApprovalEngine); tabel ini hanya menyimpan keadaan.
 type Approval struct {
+	CompanyID     int64            `gorm:"column:company_id" json:"-"`
 	ID            int64            `gorm:"column:id;primaryKey" json:"id"`
 	ApprovalNo    string           `gorm:"column:approval_no" json:"no_pengajuan"`
 	Kind          string           `gorm:"column:kind" json:"jenis"` // Peminjaman | Mutasi | Penghapusan | Serah Terima
@@ -315,6 +343,7 @@ func (Approval) TableName() string { return "approvals" }
 
 // ApprovalAction adalah satu keputusan pada satu jenjang (jejak per langkah).
 type ApprovalAction struct {
+	CompanyID  int64  `gorm:"column:company_id" json:"-"`
 	ID         int64  `gorm:"column:id;primaryKey" json:"id"`
 	ApprovalID int64  `gorm:"column:approval_id" json:"pengajuan_id"`
 	Stage      int    `gorm:"column:stage" json:"jenjang"`
@@ -332,6 +361,7 @@ func (ApprovalAction) TableName() string { return "approval_actions" }
 // Mutation adalah satu batch mutasi/migrasi massal (banyak barang,
 // satu lokasi tujuan) yang wajib disetujui sebelum dieksekusi.
 type Mutation struct {
+	CompanyID    int64          `gorm:"column:company_id" json:"-"`
 	ID           int64          `gorm:"column:id;primaryKey" json:"id"`
 	MutationNo   string         `gorm:"column:mutation_no" json:"no_mutasi"`
 	Title        string         `gorm:"column:title" json:"judul"`
@@ -355,6 +385,7 @@ func (Mutation) TableName() string { return "mutations" }
 
 // MutationItem adalah satu baris barang di dalam batch mutasi.
 type MutationItem struct {
+	CompanyID    int64  `gorm:"column:company_id" json:"-"`
 	ID           int64  `gorm:"column:id;primaryKey" json:"id"`
 	MutationID   int64  `gorm:"column:mutation_id" json:"mutasi_id"`
 	ItemID       int64  `gorm:"column:item_id" json:"item_id"`
@@ -370,6 +401,7 @@ func (MutationItem) TableName() string { return "mutation_items" }
 
 // Disposal adalah satu usulan penghapusan aset beserta BA-nya.
 type Disposal struct {
+	CompanyID       int64  `gorm:"column:company_id" json:"-"`
 	ID              int64  `gorm:"column:id;primaryKey" json:"id"`
 	DisposalNo      string `gorm:"column:disposal_no" json:"no_usulan"`
 	ItemID          int64  `gorm:"column:item_id" json:"item_id"`
@@ -393,6 +425,7 @@ func (Disposal) TableName() string { return "disposals" }
 
 // MaintenanceTicket adalah satu tiket perawatan/servis sebuah aset.
 type MaintenanceTicket struct {
+	CompanyID       int64  `gorm:"column:company_id" json:"-"`
 	ID              int64  `gorm:"column:id;primaryKey" json:"id"`
 	TicketNo        string `gorm:"column:ticket_no" json:"no_tiket"`
 	ItemID          int64  `gorm:"column:item_id" json:"item_id"`

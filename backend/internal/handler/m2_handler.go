@@ -62,9 +62,9 @@ func (h *Handler) ListEvidence(c *gin.Context) {
 		err error
 	)
 	if kode := q.Get("kode_aset"); kode != "" {
-		out, err = h.EvidenceRepo.ListByAsset(kode)
+		out, err = h.EvidenceRepo.ListByAsset(middleware.User(c).CompanyID, kode)
 	} else {
-		out, err = h.EvidenceRepo.ListByRef(q.Get("ref_tipe"), q.Get("ref_id"))
+		out, err = h.EvidenceRepo.ListByRef(middleware.User(c).CompanyID, q.Get("ref_tipe"), q.Get("ref_id"))
 	}
 	if err != nil {
 		util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca bukti")
@@ -80,7 +80,7 @@ func (h *Handler) DownloadEvidence(c *gin.Context) {
 		util.Fail(c.Writer, http.StatusBadRequest, "id tidak valid")
 		return
 	}
-	ev, err := h.EvidenceRepo.FindByID(id)
+	ev, err := h.EvidenceRepo.FindByID(middleware.User(c).CompanyID, id)
 	if err != nil || ev == nil {
 		util.Fail(c.Writer, http.StatusNotFound, "bukti tidak ditemukan")
 		return
@@ -116,7 +116,7 @@ func (h *Handler) CreateReceipt(c *gin.Context) {
 
 // ListReceipts: GET /api/v1/goods-receipts
 func (h *Handler) ListReceipts(c *gin.Context) {
-	list, err := h.Cycle.GRs.List()
+	list, err := h.Cycle.GRs.List(middleware.User(c).CompanyID)
 	if err != nil {
 		util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca penerimaan")
 		return
@@ -148,7 +148,7 @@ func (h *Handler) RegisterReceipt(c *gin.Context) {
 
 // ListStocks: GET /api/v1/stocks — stok habis pakai per gudang.
 func (h *Handler) ListStocks(c *gin.Context) {
-	stocks, err := h.ItemsRepo.ListStocks()
+	stocks, err := h.ItemsRepo.ListStocks(middleware.User(c).CompanyID)
 	if err != nil {
 		util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca stok")
 		return
@@ -161,7 +161,7 @@ func (h *Handler) ListStocks(c *gin.Context) {
 // PendingLabels: GET /api/v1/labels/pending
 func (h *Handler) PendingLabels(c *gin.Context) {
 	cl := middleware.User(c)
-	items, err := h.Cycle.PendingLabels(middleware.ScopeUnitID(cl))
+	items, err := h.Cycle.PendingLabels(cl.CompanyID, middleware.ScopeUnitID(cl))
 	if err != nil {
 		util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca antrean label")
 		return
@@ -177,7 +177,7 @@ func (h *Handler) LabelData(c *gin.Context) {
 		util.Fail(c.Writer, http.StatusBadRequest, "id tidak valid")
 		return
 	}
-	it, err := h.Items.Get(id, nil)
+	it, err := h.Items.Get(middleware.User(c).CompanyID, id, nil)
 	if err != nil || it == nil {
 		util.Fail(c.Writer, http.StatusNotFound, "barang tidak ditemukan")
 		return
@@ -246,7 +246,7 @@ func (h *Handler) CreateBast(c *gin.Context) {
 
 // ListBasts: GET /api/v1/basts
 func (h *Handler) ListBasts(c *gin.Context) {
-	list, err := h.Cycle.Basts.List()
+	list, err := h.Cycle.Basts.List(middleware.User(c).CompanyID)
 	if err != nil {
 		util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca BAST")
 		return
@@ -262,12 +262,12 @@ func (h *Handler) PrintBast(c *gin.Context) {
 		util.Fail(c.Writer, http.StatusBadRequest, "id tidak valid")
 		return
 	}
-	b, err := h.Cycle.Basts.FindByID(id)
+	b, err := h.Cycle.Basts.FindByID(middleware.User(c).CompanyID, id)
 	if err != nil || b == nil {
 		util.Fail(c.Writer, http.StatusNotFound, "BAST tidak ditemukan")
 		return
 	}
-	it, _ := h.ItemsRepo.FindByID(b.ItemID)
+	it, _ := h.ItemsRepo.FindByID(middleware.User(c).CompanyID, b.ItemID)
 	namaBarang := ""
 	if it != nil {
 		namaBarang = it.Name
@@ -285,7 +285,7 @@ td{border:1px solid #999;padding:8px}.ttd{display:flex;justify-content:space-bet
 terlampir sebagai bukti digital pada sistem InvenTrack (watermark: %s).</p>
 <div class="ttd"><div>Yang Menyerahkan,<br><br><br>( %s )</div>
 <div>Yang Menerima,<br><br><br>( %s )</div></div></body></html>`,
-		html.EscapeString(b.BastNo), h.kopHTML(),
+		html.EscapeString(b.BastNo), h.kopHTML(middleware.User(c).CompanyID),
 		html.EscapeString(b.BastNo),
 		html.EscapeString(b.ItemCode), html.EscapeString(namaBarang),
 		html.EscapeString(b.Kind), html.EscapeString(b.FromParty),
@@ -314,7 +314,7 @@ func (h *Handler) CreateLoan(c *gin.Context) {
 
 // ListLoans: GET /api/v1/loans
 func (h *Handler) ListLoans(c *gin.Context) {
-	list, err := h.Cycle.Loans.List()
+	list, err := h.Cycle.Loans.List(middleware.User(c).CompanyID)
 	if err != nil {
 		util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca peminjaman")
 		return
@@ -329,7 +329,7 @@ func (h *Handler) GetLoan(c *gin.Context) {
 		util.Fail(c.Writer, http.StatusBadRequest, "id tidak valid")
 		return
 	}
-	d, err := h.Cycle.DetailLoan(id)
+	d, err := h.Cycle.DetailLoan(middleware.User(c).CompanyID, id)
 	if err != nil || d == nil {
 		util.Fail(c.Writer, http.StatusNotFound, "peminjaman tidak ditemukan")
 		return

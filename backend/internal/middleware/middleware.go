@@ -63,9 +63,14 @@ func AuthChecked(jwtSecret string, lookup UserLookup) gin.HandlerFunc {
 			claims.Role = u.Role
 			claims.ExtraRole = u.ExtraRole
 			claims.UnitID = u.UnitID
+			// SaaS Fase 1: konteks tenant disegarkan dari database —
+			// company_id & is_master pada klaim SELALU mengikuti
+			// baris pengguna, bukan sekadar isi token saat login.
+			claims.CompanyID = u.CompanyIDValue()
+			claims.IsMaster = u.IsMaster
 			// RBAC dinamis: izin efektif & cakupan disegarkan dari
 			// database pada SETIAP request — perubahan matriks oleh
-			// Super Admin berlaku seketika, tanpa login ulang.
+			// Owner berlaku seketika, tanpa login ulang.
 			claims.Permissions = u.Permissions
 			claims.Scope = u.RoleScope
 		}
@@ -143,6 +148,97 @@ func RequireAnyPermission(keys ...string) gin.HandlerFunc {
 		}
 		util.Fail(c.Writer, http.StatusForbidden, "peran Anda tidak memiliki izin untuk aksi ini")
 		c.Abort()
+	}
+}
+
+// ---------- Penjaga SaaS (Fase 1) ----------
+
+// TenantOnly menolak akun Master dari endpoint data perusahaan:
+// Master mengelola PLATFORM (paket, token, monitoring), bukan isi
+// inventaris tenant mana pun. Pesannya eksplisit sesuai rancangan.
+func TenantOnly() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		u := User(c)
+		if u != nil && u.IsMaster {
+			util.Fail(c.Writer, http.StatusForbidden,
+				"Akun Master tidak mengakses data perusahaan — gunakan panel Master untuk mengelola platform")
+			c.Abort()
+			return
+		}
+		c.Next()
+	}
+}
+
+// RequireMaster membatasi grup /api/v1/master/* hanya untuk akun
+// Master platform.
+func RequireMaster() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		u := User(c)
+		if u == nil || !u.IsMaster {
+			util.Fail(c.Writer, http.StatusForbidden,
+				"area ini khusus akun Master platform")
+			c.Abort()
+			return
+		}
+		c.Next()
+	}
+}
+
+// PemeriksaLangganan mengembalikan status langganan efektif
+// (trial|aktif|kedaluwarsa|suspend) satu perusahaan.
+type PemeriksaLangganan func(companyID int64) (string, error)
+
+// jalurBebasKunci adalah awalan jalur (relatif /api/v1) yang tetap
+// boleh diakses perusahaan yang terkunci: profil (untuk layar
+// kunci), langganan (untuk memperpanjang), tiket pengaduan, dan
+// konfigurasi platform publik. Awalan fase berikut diizinkan dari
+// sekarang sesuai rancangan.
+var jalurBebasKunci = []string{"/auth/me", "/billing/", "/tiket/", "/platform/"}
+
+// SubscriptionGuard mengunci API tenant bila langganan perusahaan
+// kedaluwarsa atau perusahaan disuspend Master: respons 402 dengan
+// kode mesin (LANGGANAN_BERAKHIR / PERUSAHAAN_DISUSP) agar frontend
+// dapat menampilkan layar kunci yang tepat. Akun Master tidak
+// pernah dikunci guard ini (ia tidak punya langganan). Checker nil
+// → guard nonaktif (pemakaian tes lama).
+func SubscriptionGuard(check PemeriksaLangganan) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		u := User(c)
+		if check == nil || u == nil || u.IsMaster || u.CompanyID == 0 {
+			c.Next()
+			return
+		}
+		j := c.Request.URL.Path
+		for _, p := range jalurBebasKunci {
+			if j == "/api/v1"+p || strings.HasPrefix(j, "/api/v1"+p) {
+				c.Next()
+				return
+			}
+		}
+		status, err := check(u.CompanyID)
+		if err != nil {
+			// Gagal memeriksa langganan tidak boleh mengunci
+			// pengguna secara diam-diam — loloskan; kesalahan
+			// tercatat lewat jalur normal lain.
+			c.Next()
+			return
+		}
+		switch status {
+		case "kedaluwarsa":
+			c.JSON(http.StatusPaymentRequired, gin.H{
+				"error": "Langganan perusahaan Anda telah berakhir — perpanjang langganan untuk melanjutkan menggunakan InvenTrack",
+				"code":  "LANGGANAN_BERAKHIR",
+			})
+			c.Abort()
+		case "suspend":
+			c.JSON(http.StatusPaymentRequired, gin.H{
+				"error": "Perusahaan Anda sedang ditangguhkan oleh pengelola platform — hubungi dukungan lewat menu Tiket atau perpanjang langganan",
+				"code":  "PERUSAHAAN_DISUSP",
+			})
+			c.Abort()
+		default:
+			c.Next()
+		}
 	}
 }
 

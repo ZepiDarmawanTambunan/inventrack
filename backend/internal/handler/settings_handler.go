@@ -2,10 +2,11 @@ package handler
 
 // Handler PENGATURAN DINAMIS (Paket Dinamis).
 //
-// GET  /api/v1/settings — dibaca peran pengelola (Super Admin, Admin
+// GET  /api/v1/settings — dibaca peran pengelola (Owner, Admin
 // Inventaris, Pimpinan; penjagaan di router). Mengembalikan nilai
-// efektif semua kunci registri + nilai bawaannya.
-// PUT  /api/v1/settings — HANYA Super Admin (penjagaan di router).
+// efektif semua kunci registri + nilai bawaannya MILIK TENANT
+// pemanggil (pengaturan kini per perusahaan — SaaS Fase 1).
+// PUT  /api/v1/settings — HANYA Owner (penjagaan di router).
 // Body: objek datar {"kunci": "nilai", ...}. Nilai tak sah → 422
 // dari validasi SettingsService; perubahan tercatat di log aktivitas.
 
@@ -24,7 +25,7 @@ import (
 
 // GetSettings: GET /api/v1/settings
 func (h *Handler) GetSettings(c *gin.Context) {
-	list, err := h.Settings.Semua()
+	list, err := h.Settings.Untuk(middleware.User(c).CompanyID).Semua()
 	if err != nil {
 		util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca pengaturan")
 		return
@@ -43,12 +44,13 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 		util.Fail(c.Writer, http.StatusUnprocessableEntity, "tidak ada pengaturan yang dikirim")
 		return
 	}
-	berubah, err := h.Settings.Ubah(middleware.User(c), in)
+	cl := middleware.User(c)
+	berubah, err := h.Settings.Untuk(cl.CompanyID).Ubah(cl, in)
 	if err != nil {
 		writeServiceError(c, err)
 		return
 	}
-	list, err := h.Settings.Semua()
+	list, err := h.Settings.Untuk(cl.CompanyID).Semua()
 	if err != nil {
 		util.Fail(c.Writer, http.StatusInternalServerError, "pengaturan tersimpan tetapi gagal dimuat ulang")
 		return
@@ -62,10 +64,10 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 // pengaturan (org.*): nama besar, baris kop_teks, lalu alamat · telepon
 // · email (hanya bagian yang terisi). Bila service pengaturan tidak
 // tersedia, kembali ke nama bawaan — kop tidak pernah kosong.
-func (h *Handler) kopHTML() string {
+func (h *Handler) kopHTML(companyID int64) string {
 	p := service.ProfilOrganisasi{Nama: "PT Nusantara Karya"}
 	if h.Settings != nil {
-		p = h.Settings.ProfilOrganisasi()
+		p = h.Settings.Untuk(companyID).ProfilOrganisasi()
 	}
 	if p.Nama == "" {
 		p.Nama = "PT Nusantara Karya"

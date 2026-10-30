@@ -50,6 +50,12 @@ func main() {
 	if ver, dirty, err := database.SchemaVersion(sqlDB); err == nil {
 		slog.Info("skema database", "versi", ver, "dirty", dirty, "driver", cfg.DBDriver)
 	}
+	// SaaS Fase 1: fondasi platform (perusahaan 1, akun Master,
+	// paket bawaan, langganan manual tenant 1) — SELALU, idempoten.
+	if err := database.SeedPlatform(sqlDB); err != nil {
+		slog.Error("seed platform", "error", err)
+		os.Exit(1)
+	}
 	if *seedFlag || cfg.SeedEnabled {
 		if err := database.Seed(sqlDB); err != nil {
 			slog.Error("seed", "error", err)
@@ -61,11 +67,19 @@ func main() {
 	// Rakit lapisan: repository (GORM) → service → handler (Gin).
 	roleRepo := &repository.RoleRepo{DB: gdb}
 	userRepo := &repository.UserRepo{DB: gdb, Roles: roleRepo}
-	// RBAC dinamis: lengkapi peran bawaan yang belum ada di tabel
-	// roles (database lama dari sebelum migrasi 000006) tanpa menimpa
-	// pembagian yang sudah diubah Super Admin.
-	if err := roleRepo.EnsureDefaults(); err != nil {
-		slog.Error("gagal memastikan peran bawaan", "error", err)
+	saasRepo := &repository.SaasRepo{DB: gdb}
+	// RBAC dinamis per-tenant: lengkapi peran bawaan yang belum ada
+	// di tabel roles TIAP perusahaan tanpa menimpa pembagian yang
+	// sudah diubah Owner perusahaan itu.
+	if companies, err := saasRepo.ListCompanies(); err == nil {
+		for _, comp := range companies {
+			if err := roleRepo.EnsureDefaultsFor(comp.ID); err != nil {
+				slog.Error("gagal memastikan peran bawaan tenant", "error", err, "company_id", comp.ID)
+				os.Exit(1)
+			}
+		}
+	} else {
+		slog.Error("gagal membaca daftar perusahaan", "error", err)
 		os.Exit(1)
 	}
 	itemRepo := &repository.ItemRepo{DB: gdb}
@@ -104,7 +118,9 @@ func main() {
 		Repo: notifRepo, Items: itemRepo, Loans: loanRepo, Opname: opnameRepo,
 		Logs: logRepo, Sender: service.OutboxPengirim{}, Settings: settingsSvc,
 		GaransiFunc: m3Svc.PengingatGaransi,
-		TiketFunc:   func() ([]models.MaintenanceTicket, error) { return m3Svc.DaftarTiket("") },
+		TiketFunc: func(companyID int64) ([]models.MaintenanceTicket, error) {
+			return m3Svc.DaftarTiket(companyID, "")
+		},
 	}
 	engine.Notif = notifSvc
 	m4Svc := &service.M4Service{
@@ -117,8 +133,16 @@ func main() {
 		Master: masterRepo, Items: itemRepo, Users: userRepo,
 		Vendors: vendorRepo, Logs: logRepo, Roles: roleRepo,
 	}
+	// SaaS Fase 1: layanan platform (pendaftaran, langganan, paket,
+	// ringkasan Master) — dipakai handler SaaS, pengaya profil auth,
+	// dan SubscriptionGuard di router.
+	saasSvc := &service.SaasService{
+		Repo: saasRepo, Users: userRepo, Logs: logRepo,
+		JWTSecret: cfg.JWTSecret, JWTTTL: cfg.JWTTTLHours,
+	}
 	h := &handler.Handler{
-		Auth:         &service.AuthService{Users: userRepo, Logs: logRepo, JWTSecret: cfg.JWTSecret, JWTTTL: cfg.JWTTTLHours},
+		Auth:         &service.AuthService{Users: userRepo, Logs: logRepo, JWTSecret: cfg.JWTSecret, JWTTTL: cfg.JWTTTLHours, Saas: saasSvc},
+		Saas:         saasSvc,
 		Items:        itemSvc,
 		DashboardSvc: &service.DashboardService{Items: itemRepo},
 		Logs:         logRepo,

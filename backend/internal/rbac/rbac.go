@@ -14,7 +14,7 @@
 //
 // Yang TIDAK didinamiskan (invarian, ditegakkan di service tanpa
 // memandang matriks): pemisahan tugas per identitas, anti-terkunci
-// Super Admin (CoreSuperAdmin di bawah), dan cakupan unit sebagai
+// Super Admin (CoreOwner di bawah), dan cakupan unit sebagai
 // wilayah terpisah dari izin.
 package rbac
 
@@ -30,12 +30,13 @@ type Permission struct {
 	Group string `json:"kelompok"`
 }
 
-// MenuKeys adalah 19 kunci menu dalam urutan tampil sidebar.
+// MenuKeys adalah kunci menu dalam urutan tampil sidebar
+// (19 menu aplikasi + langganan & tiket pengaduan sejak SaaS Fase 1).
 var MenuKeys = []string{
 	"dashboard", "inventaris", "denah", "gudang", "label", "scan",
 	"bast", "peminjaman", "persetujuan", "migrasi", "penghapusan",
 	"perawatan", "opname", "laporan", "dokumen", "notifikasi",
-	"master", "organisasi", "pengaturan",
+	"master", "organisasi", "pengaturan", "langganan", "tiket",
 }
 
 // MenuPerm mengembalikan kunci izin penampil menu ("menu.<kunci>").
@@ -63,6 +64,8 @@ var Catalog = []Permission{
 	{MenuPerm("master"), "Lihat Data Master", "Menu"},
 	{MenuPerm("organisasi"), "Lihat Organisasi & Unit", "Menu"},
 	{MenuPerm("pengaturan"), "Lihat Pengaturan", "Menu"},
+	{MenuPerm("langganan"), "Lihat Langganan & Paket", "Menu"},
+	{MenuPerm("tiket"), "Lihat Tiket Pengaduan", "Menu"},
 	// Inventaris & siklus aset.
 	{"items.create", "Tambah Barang", "Inventaris"},
 	{"items.update", "Ubah / Koreksi Barang", "Inventaris"},
@@ -99,6 +102,11 @@ var Catalog = []Permission{
 	{"roles.manage", "Kelola Peran & Hak Akses", "Sistem"},
 	{"settings.view", "Baca Pengaturan Sistem", "Sistem"},
 	{"settings.update", "Ubah Pengaturan Sistem", "Sistem"},
+	// SaaS (Fase 1): langganan & tiket pengaduan — pada matriks
+	// bawaan hanya Owner yang memegangnya.
+	{"billing.kelola", "Kelola Langganan & Pembayaran (checkout, riwayat)", "Langganan"},
+	{"tiket.buat", "Buat Tiket Pengaduan ke Master", "Tiket Pengaduan"},
+	{"tiket.balas", "Balas Tiket Pengaduan", "Tiket Pengaduan"},
 }
 
 // catalogSet untuk validasi cepat.
@@ -113,14 +121,17 @@ var catalogSet = func() map[string]bool {
 // Known memeriksa kunci termasuk katalog.
 func Known(key string) bool { return catalogSet[key] }
 
-// CoreSuperAdmin adalah izin inti peran Super Admin yang TIDAK BOLEH
-// dicabut (anti-terkunci): tanpa ketiganya tidak ada lagi yang bisa
-// memulihkan akses sistem. Ditegakkan di RoleService, bukan matriks.
-var CoreSuperAdmin = []string{"roles.manage", "users.manage", "settings.update"}
+// CoreOwner adalah izin inti peran Owner (peran puncak tenant) yang
+// TIDAK BOLEH dicabut (anti-terkunci): tanpa ketiganya tidak ada lagi
+// yang bisa memulihkan akses perusahaan. Ditegakkan di RoleService,
+// bukan matriks.
+var CoreOwner = []string{"roles.manage", "users.manage", "settings.update"}
 
-// Peran bawaan (nama = nilai users.role yang sudah berjalan sejak M1).
+// Peran bawaan tenant (nama = nilai users.role). Sejak SaaS Fase 1
+// peran puncak bernama "Owner" (dulu "Super Admin" — baris yang sama
+// diganti nama oleh migrasi 000007).
 const (
-	SuperAdmin      = "Super Admin"
+	Owner           = "Owner"
 	AdminInventaris = "Admin Inventaris"
 	Pimpinan        = "Pimpinan / Kepala Unit"
 	AdminUnit       = "Admin Unit"
@@ -128,13 +139,13 @@ const (
 	Pegawai         = "Pegawai"
 )
 
-// BuiltinRoles adalah enam peran bawaan berurutan tampil.
-var BuiltinRoles = []string{SuperAdmin, AdminInventaris, Pimpinan, AdminUnit, Auditor, Pegawai}
+// BuiltinRoles adalah enam peran bawaan tenant berurutan tampil.
+var BuiltinRoles = []string{Owner, AdminInventaris, Pimpinan, AdminUnit, Auditor, Pegawai}
 
 // BuiltinScope adalah cakupan data bawaan per peran bawaan:
 // "unit_sendiri" berarti data terfilter ke unit pengguna sendiri.
 var BuiltinScope = map[string]string{
-	SuperAdmin: "semua_unit", AdminInventaris: "semua_unit",
+	Owner: "semua_unit", AdminInventaris: "semua_unit",
 	Pimpinan: "semua_unit", AdminUnit: "unit_sendiri",
 	Auditor: "semua_unit", Pegawai: "unit_sendiri",
 }
@@ -163,8 +174,6 @@ func menus(keys ...string) []string {
 	return out
 }
 
-func semuaMenu() []string { return menus(MenuKeys...) }
-
 func gabung(daftar ...[]string) []string {
 	set := map[string]bool{}
 	var out []string
@@ -182,18 +191,22 @@ func gabung(daftar ...[]string) []string {
 
 // DefaultMatrix adalah pembagian izin bawaan per peran bawaan — meniru
 // PERSIS penegakan hardcoded M1–M5 + matriks tampilan hasil audit M6:
-//   - Super Admin: seluruh katalog.
-//   - Admin Inventaris: semua menu; tulis transaksi + master + pengaturan
-//     notifikasi; TANPA persetujuan, users/roles, settings.update.
+//   - Owner: seluruh katalog (termasuk izin SaaS langganan & tiket —
+//     Owner satu-satunya pemegang users/roles/settings.update dan
+//     billing.kelola pada matriks bawaan).
+//   - Admin Inventaris: semua menu aplikasi; tulis transaksi + master +
+//     pengaturan notifikasi; TANPA persetujuan, users/roles,
+//     settings.update, dan izin SaaS (langganan/tiket adalah urusan
+//     Owner — menu.langganan & menu.tiket tidak diberikan).
 //   - Pimpinan: menu pembaca + pemutus (tanpa master & pengaturan);
-//     approvals.decide saja (jenjang akhir = decide_final, khusus SA).
+//     approvals.decide saja (jenjang akhir = decide_final, khusus Owner).
 //   - Admin Unit: menu operasional unit (tanpa master & pengaturan).
 //   - Auditor: menu baca luas; aksi HANYA memimpin opname + bukti
 //     opname + log (read-only di semua transaksi).
 //   - Pegawai: menu paling sempit (dashboard, inventaris, denah, scan,
 //     peminjaman, notifikasi); aksi ajukan pinjam + lapor rusak.
 var DefaultMatrix = map[string][]string{
-	SuperAdmin: gabung(func() []string {
+	Owner: gabung(func() []string {
 		all := make([]string, len(Catalog))
 		for i, p := range Catalog {
 			all[i] = p.Key
@@ -201,7 +214,12 @@ var DefaultMatrix = map[string][]string{
 		return all
 	}()),
 	AdminInventaris: gabung(
-		semuaMenu(),
+		// Semua menu APLIKASI (19) — menu SaaS (langganan, tiket)
+		// sengaja tidak termasuk: itu wilayah Owner.
+		menus("dashboard", "inventaris", "denah", "gudang", "label", "scan",
+			"bast", "peminjaman", "persetujuan", "migrasi", "penghapusan",
+			"perawatan", "opname", "laporan", "dokumen", "notifikasi",
+			"master", "organisasi", "pengaturan"),
 		pencatat(),
 		[]string{"logs.view", "notifications.manage", "master.manage", "settings.view"},
 	),

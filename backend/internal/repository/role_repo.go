@@ -4,6 +4,10 @@ package repository
 // migrasi 000006). Pembagian izin hidup di sini; katalog & nilai
 // bawaannya di paket rbac. Semua query GORM — satu-satunya lapisan
 // yang berbicara ke database.
+//
+// SaaS Fase 1: peran adalah milik TENANT — setiap query disaring
+// company_id pemiliknya. Dua perusahaan boleh memiliki peran bernama
+// sama ("Owner", dsb.) dengan pembagian izin yang sama sekali berbeda.
 
 import (
 	"errors"
@@ -16,22 +20,23 @@ import (
 
 type RoleRepo struct{ DB *gorm.DB }
 
-// ListRoles mengembalikan semua peran berurutan tampil, masing-masing
-// lengkap dengan izin & jumlah pengguna yang memakainya.
-func (r *RoleRepo) ListRoles() ([]models.Role, error) {
+// ListRoles mengembalikan semua peran MILIK satu tenant berurutan
+// tampil, masing-masing lengkap dengan izin & jumlah pengguna
+// tenant itu yang memakainya.
+func (r *RoleRepo) ListRoles(companyID int64) ([]models.Role, error) {
 	var roles []models.Role
-	if err := r.DB.Order("sort_order, id").Find(&roles).Error; err != nil {
+	if err := r.DB.Where("company_id = ?", companyID).Order("sort_order, id").Find(&roles).Error; err != nil {
 		return nil, err
 	}
 	for i := range roles {
-		perms, err := r.PermissionsOf(roles[i].Name)
+		perms, err := r.PermissionsOf(companyID, roles[i].Name)
 		if err != nil {
 			return nil, err
 		}
 		roles[i].Permissions = perms
 		var n int64
 		if err := r.DB.Table("users").
-			Where("role = ? OR extra_role = ?", roles[i].Name, roles[i].Name).
+			Where("company_id = ? AND (role = ? OR extra_role = ?)", companyID, roles[i].Name, roles[i].Name).
 			Count(&n).Error; err != nil {
 			return nil, err
 		}
@@ -40,17 +45,17 @@ func (r *RoleRepo) ListRoles() ([]models.Role, error) {
 	return roles, nil
 }
 
-// FindByName mencari satu peran (nil bila tidak ada).
-func (r *RoleRepo) FindByName(name string) (*models.Role, error) {
+// FindByName mencari satu peran milik tenant (nil bila tidak ada).
+func (r *RoleRepo) FindByName(companyID int64, name string) (*models.Role, error) {
 	var role models.Role
-	err := r.DB.Where("name = ?", name).Take(&role).Error
+	err := r.DB.Where("company_id = ? AND name = ?", companyID, name).Take(&role).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	perms, err := r.PermissionsOf(name)
+	perms, err := r.PermissionsOf(companyID, name)
 	if err != nil {
 		return nil, err
 	}
@@ -58,22 +63,22 @@ func (r *RoleRepo) FindByName(name string) (*models.Role, error) {
 	return &role, nil
 }
 
-// Exists memeriksa nama peran terdaftar.
-func (r *RoleRepo) Exists(name string) (bool, error) {
+// Exists memeriksa nama peran terdaftar pada tenant tertentu.
+func (r *RoleRepo) Exists(companyID int64, name string) (bool, error) {
 	var n int64
-	err := r.DB.Table("roles").Where("name = ?", name).Count(&n).Error
+	err := r.DB.Table("roles").Where("company_id = ? AND name = ?", companyID, name).Count(&n).Error
 	return n > 0, err
 }
 
-// PermissionsOf mengembalikan izin satu peran dari database;
-// peran yang belum terdaftar jatuh ke matriks bawaan kode
+// PermissionsOf mengembalikan izin satu peran milik tenant dari
+// database; peran yang belum terdaftar jatuh ke matriks bawaan kode
 // (jalan pintas aman untuk database lama & peran bawaan).
-func (r *RoleRepo) PermissionsOf(name string) ([]string, error) {
+func (r *RoleRepo) PermissionsOf(companyID int64, name string) ([]string, error) {
 	var keys []string
 	err := r.DB.Table("role_permissions").
 		Select("role_permissions.permission_key").
 		Joins("JOIN roles ON roles.id = role_permissions.role_id").
-		Where("roles.name = ?", name).
+		Where("roles.company_id = ? AND roles.name = ?", companyID, name).
 		Order("role_permissions.permission_key").
 		Pluck("role_permissions.permission_key", &keys).Error
 	if err != nil {
@@ -91,15 +96,16 @@ func (r *RoleRepo) PermissionsOf(name string) ([]string, error) {
 }
 
 // PermissionsFor menggabungkan izin beberapa nama peran (utama +
-// tambahan). Hasil tidak pernah nil: slice kosong berarti tanpa izin.
-func (r *RoleRepo) PermissionsFor(names ...string) ([]string, error) {
+// tambahan) dalam satu tenant. Hasil tidak pernah nil: slice kosong
+// berarti tanpa izin.
+func (r *RoleRepo) PermissionsFor(companyID int64, names ...string) ([]string, error) {
 	set := map[string]bool{}
 	out := []string{}
 	for _, n := range names {
 		if n == "" {
 			continue
 		}
-		perms, err := r.PermissionsOf(n)
+		perms, err := r.PermissionsOf(companyID, n)
 		if err != nil {
 			return nil, err
 		}
@@ -113,11 +119,13 @@ func (r *RoleRepo) PermissionsFor(names ...string) ([]string, error) {
 	return out, nil
 }
 
-// ScopeOf mengembalikan cakupan data satu peran dari database,
-// jatuh ke cakupan bawaan kode bila barisnya belum ada.
-func (r *RoleRepo) ScopeOf(name string) (string, error) {
+// ScopeOf mengembalikan cakupan data satu peran milik tenant dari
+// database, jatuh ke cakupan bawaan kode bila barisnya belum ada.
+func (r *RoleRepo) ScopeOf(companyID int64, name string) (string, error) {
 	var scope string
-	err := r.DB.Table("roles").Where("name = ?", name).Pluck("scope", &scope).Error
+	err := r.DB.Table("roles").
+		Where("company_id = ? AND name = ?", companyID, name).
+		Pluck("scope", &scope).Error
 	if err != nil {
 		return "", err
 	}
@@ -131,6 +139,7 @@ func (r *RoleRepo) ScopeOf(name string) (string, error) {
 }
 
 // Create menambah peran baru beserta izin awalnya (satu transaksi).
+// role.CompanyID harus sudah diisi pemanggil.
 func (r *RoleRepo) Create(role *models.Role, perms []string) (int64, error) {
 	err := r.DB.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(role).Error; err != nil {
@@ -141,16 +150,17 @@ func (r *RoleRepo) Create(role *models.Role, perms []string) (int64, error) {
 	return role.ID, err
 }
 
-// UpdateMeta mengubah label & cakupan peran.
-func (r *RoleRepo) UpdateMeta(name, label, scope string) error {
-	return r.DB.Table("roles").Where("name = ?", name).
+// UpdateMeta mengubah label & cakupan peran milik tenant.
+func (r *RoleRepo) UpdateMeta(companyID int64, name, label, scope string) error {
+	return r.DB.Table("roles").
+		Where("company_id = ? AND name = ?", companyID, name).
 		Updates(map[string]any{"label": label, "scope": scope}).Error
 }
 
-// ReplacePermissions mengganti seluruh izin satu peran (transaksi:
-// hapus lama, sisipkan baru) — dipakai editor matriks.
-func (r *RoleRepo) ReplacePermissions(name string, perms []string) error {
-	role, err := r.FindByName(name)
+// ReplacePermissions mengganti seluruh izin satu peran milik tenant
+// (transaksi: hapus lama, sisipkan baru) — dipakai editor matriks.
+func (r *RoleRepo) ReplacePermissions(companyID int64, name string, perms []string) error {
+	role, err := r.FindByName(companyID, name)
 	if err != nil {
 		return err
 	}
@@ -176,8 +186,8 @@ func insertPerms(tx *gorm.DB, roleID int64, perms []string) error {
 
 // Delete menghapus peran + izinnya (pengaman "sedang dipakai"
 // ditegakkan di service sebelum memanggil ini).
-func (r *RoleRepo) Delete(name string) error {
-	role, err := r.FindByName(name)
+func (r *RoleRepo) Delete(companyID int64, name string) error {
+	role, err := r.FindByName(companyID, name)
 	if err != nil {
 		return err
 	}
@@ -192,20 +202,22 @@ func (r *RoleRepo) Delete(name string) error {
 	})
 }
 
-// CountUsersOfRole menghitung pengguna yang memakai peran ini
+// CountUsersOfRole menghitung pengguna TENANT yang memakai peran ini
 // sebagai peran utama ATAU peran tambahan.
-func (r *RoleRepo) CountUsersOfRole(name string) (int, error) {
+func (r *RoleRepo) CountUsersOfRole(companyID int64, name string) (int, error) {
 	var n int64
-	err := r.DB.Table("users").Where("role = ? OR extra_role = ?", name, name).Count(&n).Error
+	err := r.DB.Table("users").
+		Where("company_id = ? AND (role = ? OR extra_role = ?)", companyID, name, name).
+		Count(&n).Error
 	return int(n), err
 }
 
-// EnsureDefaults mengisi peran bawaan yang BELUM ada di database
-// (backfill untuk database lama pra-000006) tanpa menimpa pembagian
-// yang sudah diubah Super Admin. Idempoten.
-func (r *RoleRepo) EnsureDefaults() error {
+// EnsureDefaultsFor mengisi peran bawaan yang BELUM dimiliki satu
+// tenant (backfill untuk tenant lama & fondasi SeedTenantDefaults)
+// tanpa menimpa pembagian yang sudah diubah Owner. Idempoten.
+func (r *RoleRepo) EnsureDefaultsFor(companyID int64) error {
 	for i, name := range rbac.BuiltinRoles {
-		exists, err := r.Exists(name)
+		exists, err := r.Exists(companyID, name)
 		if err != nil {
 			return err
 		}
@@ -213,8 +225,9 @@ func (r *RoleRepo) EnsureDefaults() error {
 			continue
 		}
 		role := &models.Role{
-			Name: name, Label: name, Scope: rbac.BuiltinScope[name],
-			IsSystem: true, SortOrder: i + 1,
+			CompanyID: companyID,
+			Name:      name, Label: name, Scope: rbac.BuiltinScope[name],
+			IsSystem: true, SortOrder: (i + 1) * 10,
 		}
 		if _, err := r.Create(role, rbac.DefaultsFor(name)); err != nil {
 			return err

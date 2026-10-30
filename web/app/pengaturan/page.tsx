@@ -1,7 +1,7 @@
 // Pengaturan (Paket Dinamis) — ambang & jenjang persetujuan, profil
 // organisasi untuk kop dokumen, template isi notifikasi, dan ambang
 // pengingat garansi. Nilai efektif dibaca semua peran pengelola
-// (Super Admin, Admin Inventaris, Pimpinan); mengubahnya HANYA Super
+// (Owner, Admin Inventaris, Pimpinan); mengubahnya HANYA Super
 // Admin — ditegakkan server (PUT /settings), halaman ini hanya
 // mencerminkan aturan itu: peran lain melihat nilai dalam keadaan
 // terkunci, dan peran di luar daftar baca menerima penjelasan 403.
@@ -181,8 +181,8 @@ export default function PengaturanPage() {
         <div className="card">
           <h3 style={{ marginTop: 0 }}>Pengaturan tidak tersedia untuk peran Anda</h3>
           <p className="hint" style={{ fontSize: 13.5 }}>
-            Halaman ini dapat dibaca oleh Super Admin, Admin Inventaris, dan Pimpinan / Kepala Unit, dan hanya dapat
-            diubah oleh <b>Super Admin</b>. Peran Anda ({user?.peran}) tidak termasuk — hubungi Super Admin bila ada
+            Halaman ini dapat dibaca oleh Owner, Admin Inventaris, dan Pimpinan / Kepala Unit, dan hanya dapat
+            diubah oleh <b>Owner</b>. Peran Anda ({user?.peran}) tidak termasuk — hubungi Owner bila ada
             nilai yang perlu diubah.
           </p>
         </div>

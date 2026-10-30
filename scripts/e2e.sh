@@ -104,7 +104,7 @@ reset_db() {
 
 echo "Reset database uji ke seed murni…"
 reset_db
-check_eq "skema database uji di versi terakhir (6)" "6" "$(schema_version)"
+check_eq "skema database uji di versi terakhir (7)" "7" "$(schema_version)"
 
 PORT="$TEST_PORT" JWT_SECRET="$JWT_SECRET_E2E" UPLOAD_DIR="$UPLOADS" \
   CORS_ORIGIN="http://localhost:3000" SEED=false \
@@ -302,16 +302,16 @@ req GET "/basts/$BAST_ID/print" "$BAGAS"
 check_contains "halaman cetak BAST memuat nomornya" "$BODY" "$BAST_NO"
 
 # =============================================================================
-section "S7 — Manajemen pengguna & Super Admin kedua (M4)"
+section "S7 — Manajemen pengguna & Owner kedua (M4)"
 # =============================================================================
 req POST /users "$BAGAS" '{"nama":"X","email":"x@inventrack.local","kata_sandi":"inventrack123","peran":"Pegawai"}'
-check_eq "membuat pengguna oleh non-Super-Admin → 403" "403" "$CODE"
-req POST /users "$SA" '{"nama":"Super Admin Kedua","email":"sa2@inventrack.local","kata_sandi":"inventrack123","peran":"Super Admin"}'
-check_eq "Super Admin membuat Super Admin kedua → 201" "201" "$CODE"
+check_eq "membuat pengguna oleh non-Owner → 403" "403" "$CODE"
+req POST /users "$SA" '{"nama":"Owner Kedua","email":"sa2@inventrack.local","kata_sandi":"inventrack123","peran":"Owner"}'
+check_eq "Owner membuat Owner kedua → 201" "201" "$CODE"
 check_eq "PERBAIKAN (c): POST /users memakai 201" "201" "$CODE"
 SA2="$(login sa2@inventrack.local)"
 req GET /users "$SA2"
-check_eq "Super Admin kedua bisa login & membaca pengguna" "200" "$CODE"
+check_eq "Owner kedua bisa login & membaca pengguna" "200" "$CODE"
 req POST /users "$SA" '{"nama":"Pegawai Sementara","email":"sementara@inventrack.local","kata_sandi":"inventrack123","peran":"Pegawai","unit_id":5}'
 TEMP_UID="$(jqget '.data.id')"
 req PUT "/users/$TEMP_UID" "$SA" '{"nama":"Pegawai Sementara","peran":"Pegawai","unit_id":5,"aktif":false}'
@@ -379,8 +379,8 @@ section "S10 — Penghapusan dua jenjang + pemisahan tugas (M3)"
 req GET /dashboard "$BAGAS"
 DASH_SEBELUM="$(jqget '.data.total_aset')"
 upload "$SA" items INV-ELK-0018 foto_kondisi_terakhir INV-ELK-0018 "$TMP/foto.jpg" >/dev/null
-req POST /disposals "$SA" '{"item_id":18,"alasan":"Usang","keterangan":"usulan milik Super Admin sendiri"}'
-check_eq "Super Admin mengusulkan penghapusan → 201" "201" "$CODE"
+req POST /disposals "$SA" '{"item_id":18,"alasan":"Usang","keterangan":"usulan milik Owner sendiri"}'
+check_eq "Owner mengusulkan penghapusan → 201" "201" "$CODE"
 DSP_SA_APR="$(jqget '.data.pengajuan_id')"
 req POST "/approvals/$DSP_SA_APR/decide" "$SA" '{"setuju":true,"catatan":"setuju"}'
 check_eq "PEMISAHAN TUGAS: pengusul memutuskan usulannya sendiri → 403" "403" "$CODE"
@@ -398,8 +398,8 @@ check_eq "barang belum berubah sebelum jenjang akhir" "Disimpan" "$(jqget '.data
 req POST "/approvals/$DSP_APR/decide" "$SA2" '{"setuju":true,"catatan":"final"}'
 check_eq "jenjang akhir tanpa foto pemusnahan (Rusak Berat) → 422" "422" "$CODE"
 upload "$BAGAS" disposals "$DSP_NO" foto_pemusnahan INV-FUR-0012 "$TMP/foto.jpg" >/dev/null
-req POST "/approvals/$DSP_APR/decide" "$SA2" '{"setuju":true,"catatan":"final — difinalkan Super Admin kedua"}'
-check_eq "jenjang akhir oleh Super Admin KEDUA → Disetujui" "Disetujui" "$(jqget '.data.status')"
+req POST "/approvals/$DSP_APR/decide" "$SA2" '{"setuju":true,"catatan":"final — difinalkan Owner kedua"}'
+check_eq "jenjang akhir oleh Owner KEDUA → Disetujui" "Disetujui" "$(jqget '.data.status')"
 req GET "/disposals" "$BAGAS"
 DSP_BA="$(printf '%s' "$BODY" | jq -r --argjson id "$DSP_ID" '.data[] | select(.id==$id) | .no_ba_penghapusan // ""')"
 case "$DSP_BA" in BAH-*) ok "Berita Acara Penghapusan terbit ($DSP_BA)";; *) fail "Berita Acara Penghapusan terbit — aktual [$DSP_BA]";; esac
@@ -663,14 +663,14 @@ section "S18 — Pengaturan dinamis (Paket Dinamis)"
 # ini membuktikan nilai yang diubah benar-benar menggerakkan sistem, dan
 # di akhir semua pengaturan dikembalikan ke bawaan.
 req GET /settings "$SA"
-check_eq "GET /settings oleh Super Admin → 200" "200" "$CODE"
+check_eq "GET /settings oleh Owner → 200" "200" "$CODE"
 check_eq "ambang bawaan dari registri sebelum ada baris DB" "25000000" "$(jqget '.data[] | select(.kunci=="approval.threshold_nilai_tinggi") | .nilai')"
 req GET /settings "$RIZKY"
 check_eq "GET /settings oleh Pegawai (di luar peran baca) → 403" "403" "$CODE"
 req GET /settings "$DEWI"
 check_eq "GET /settings oleh Pimpinan (peran baca) → 200" "200" "$CODE"
 req PUT /settings "$BAGAS" '{"approval.jenjang_peminjaman":"2"}'
-check_eq "PUT /settings oleh Admin Inventaris → 403 (hanya Super Admin)" "403" "$CODE"
+check_eq "PUT /settings oleh Admin Inventaris → 403 (hanya Owner)" "403" "$CODE"
 req PUT /settings "$SA" '{"approval.jenjang_peminjaman":"9"}'
 check_eq "jenjang di luar rentang 1–3 → 422" "422" "$CODE"
 req PUT /settings "$SA" '{"approval.threshold_nilai_tinggi":"-5"}'
@@ -797,9 +797,10 @@ check_contains "S19 aksi Admin Inventaris memuat master.manage" "$(me_aksi "$BAG
 check_not_contains "S19 aksi Admin Inventaris tanpa settings.update" "$(me_aksi "$BAGAS")" "settings.update"
 check_not_contains "S19 aksi Admin Inventaris tanpa roles.manage" "$(me_aksi "$BAGAS")" "roles.manage"
 
-check_eq "S19 menu Super Admin lengkap 19" "19" "$(req GET /auth/me "$SA"; jqget '.data.hak_akses.menu | length')"
-check_contains "S19 aksi Super Admin memuat roles.manage" "$(me_aksi "$SA")" "roles.manage"
-check_contains "S19 aksi Super Admin memuat settings.update" "$(me_aksi "$SA")" "settings.update"
+check_eq "S19 menu Owner lengkap 21 (19 lama + langganan + tiket)" "21" "$(req GET /auth/me "$SA"; jqget '.data.hak_akses.menu | length')"
+check_contains "S19 aksi Owner memuat roles.manage" "$(me_aksi "$SA")" "roles.manage"
+check_contains "S19 aksi Owner memuat settings.update" "$(me_aksi "$SA")" "settings.update"
+check_contains "S19 aksi Owner memuat billing.kelola" "$(me_aksi "$SA")" "billing.kelola"
 
 # Peran tambahan = gabungan: Sari + Pimpinan → izin memutus muncul.
 req GET /users "$SA"
@@ -816,7 +817,7 @@ check_not_contains "S19 /me Sari kembali tanpa approvals.decide" "$(me_aksi "$SA
 section "S20 — RBAC dinamis: matriks diubah dari API, berlaku seketika"
 # =============================================================================
 req GET /roles "$SA"
-check_eq "S20 GET /roles untuk Super Admin → 200" "200" "$CODE"
+check_eq "S20 GET /roles untuk Owner → 200" "200" "$CODE"
 check_eq "S20 enam peran bawaan terdaftar" "6" "$(jqget '.data.peran | length')"
 check_contains "S20 katalog izin memuat items.create" "$BODY" "items.create"
 AU_MATRIKS="$(jqget '.data.peran[] | select(.nama=="Admin Unit") | .izin')"
@@ -874,11 +875,11 @@ check_eq "S20 hapus peran setelah tak terpakai → 200" "200" "$CODE"
 
 # (e) Pengaman anti-terkunci & peran sistem.
 req GET /roles "$SA"
-SA_TANPA_INTI="$(jqget '.data.peran[] | select(.nama=="Super Admin") | .izin' | jq -c '[.[] | select(. != "roles.manage")]')"
-req PUT "/roles/Super%20Admin/permissions" "$SA" "{\"izin\":$SA_TANPA_INTI}"
-check_eq "S20 cabut izin inti Super Admin → 422 anti-terkunci" "422" "$CODE"
-req PUT "/roles/Super%20Admin" "$SA" '{"label":"Super Admin","cakupan":"unit_sendiri"}'
-check_eq "S20 ubah cakupan Super Admin → 422 terkunci" "422" "$CODE"
+SA_TANPA_INTI="$(jqget '.data.peran[] | select(.nama=="Owner") | .izin' | jq -c '[.[] | select(. != "roles.manage")]')"
+req PUT "/roles/Owner/permissions" "$SA" "{\"izin\":$SA_TANPA_INTI}"
+check_eq "S20 cabut izin inti Owner → 422 anti-terkunci" "422" "$CODE"
+req PUT "/roles/Owner" "$SA" '{"label":"Owner","cakupan":"unit_sendiri"}'
+check_eq "S20 ubah cakupan Owner → 422 terkunci" "422" "$CODE"
 req DELETE "/roles/Auditor" "$SA"
 check_eq "S20 hapus peran sistem → 422 berpengaman" "422" "$CODE"
 
@@ -1020,7 +1021,7 @@ section "S22 — Probe API menyeluruh: konsistensi 404, validasi rujukan & anti-
 # jalur AKSI pada sumber daya yang tidak ada dulu menjawab 422 (atau
 # sukses palsu 200 pada master) sementara GET menjawab 404; beberapa
 # rujukan yatim & duplikat lolos; keputusan tanpa field setuju tercatat
-# sebagai penolakan; Super Admin aktif terakhir bisa dinonaktifkan.
+# sebagai penolakan; Owner aktif terakhir bisa dinonaktifkan.
 
 # --- Sumber daya tidak ada pada jalur aksi → 404 konsisten ---
 req POST /loans/999999/checkout "$BAGAS" '{}'
@@ -1145,18 +1146,139 @@ check_eq "S22 unggah ref_tipe tak dikenal → 422" "422" "$CODE"
 CT22="$(curl -s -o /dev/null -w '%{http_code}' -X POST "$API/auth/login" -H 'Content-Type: text/plain' -d '{"email":"bagas@inventrack.local","kata_sandi":"inventrack123"}')"
 check_eq "S22 login berlabel text/plain → 415" "415" "$CT22"
 
-# --- Anti-terkunci: Super Admin aktif terakhir tidak bisa dinonaktifkan/diturunkan ---
+# --- Anti-terkunci: Owner aktif terakhir tidak bisa dinonaktifkan/diturunkan ---
 req GET /users "$SA"
 SA_ID="$(printf '%s' "$BODY" | jq -r '.data[] | select(.email=="superadmin@inventrack.local") | .id')"
 SA2_ID="$(printf '%s' "$BODY" | jq -r '.data[] | select(.email=="sa2@inventrack.local") | .id')"
-req PUT "/users/$SA2_ID" "$SA" '{"nama":"Super Admin Kedua","peran":"Super Admin","aktif":false}'
-check_eq "S22 nonaktifkan SA kedua (masih ada SA utama) → 200" "200" "$CODE"
-req PUT "/users/$SA_ID" "$SA" '{"nama":"Administrator Sistem","peran":"Super Admin","aktif":false}'
-check_eq "S22 nonaktifkan SA aktif terakhir → 422 anti-terkunci" "422" "$CODE"
+req PUT "/users/$SA2_ID" "$SA" '{"nama":"Owner Kedua","peran":"Owner","aktif":false}'
+check_eq "S22 nonaktifkan Owner kedua (masih ada Owner utama) → 200" "200" "$CODE"
+req PUT "/users/$SA_ID" "$SA" '{"nama":"Administrator Sistem","peran":"Owner","aktif":false}'
+check_eq "S22 nonaktifkan Owner aktif terakhir → 422 anti-terkunci" "422" "$CODE"
 req PUT "/users/$SA_ID" "$SA" '{"nama":"Administrator Sistem","peran":"Pegawai","aktif":true}'
-check_eq "S22 turunkan peran SA aktif terakhir → 422 anti-terkunci" "422" "$CODE"
+check_eq "S22 turunkan peran Owner aktif terakhir → 422 anti-terkunci" "422" "$CODE"
 req GET /users "$SA"
-check_eq "S22 SA utama tetap aktif & bekerja" "200" "$CODE"
+check_eq "S22 Owner utama tetap aktif & bekerja" "200" "$CODE"
+
+
+# =============================================================================
+section "S23 — SaaS Fase 1: pendaftaran, isolasi tenant, Master & kunci langganan"
+# =============================================================================
+# Perusahaan B mendaftar sendiri: company + peran bawaan + Owner +
+# langganan TRIAL 30 hari lahir dalam satu transaksi, token dibalas
+# (auto-login). Semua data B harus terisolasi dari tenant 1 (A).
+req POST /auth/register "" '{"nama_perusahaan":"PT Uji Beta","nama":"Bella Uji","email":"ownerb@uji.local","kata_sandi":"inventrack123"}'
+check_eq "S23 register perusahaan B → 201" "201" "$CODE"
+OB="$(jqget '.data.token // empty')"
+if [ -n "$OB" ]; then ok "S23 register membalas token (auto-login)"; else fail "S23 register membalas token (auto-login)"; fi
+check_eq "S23 profil register memuat perusahaan B" "PT Uji Beta" "$(jqget '.data.user.perusahaan.nama')"
+check_eq "S23 langganan awal B = trial" "trial" "$(jqget '.data.user.langganan.status_efektif')"
+check_eq "S23 sisa trial B = 30 hari" "30" "$(jqget '.data.user.langganan.sisa_hari')"
+
+req GET /auth/me "$OB"
+check_eq "S23 /auth/me B jenis_akun tenant" "tenant" "$(jqget '.data.jenis_akun')"
+check_eq "S23 /auth/me B perusahaan PT Uji Beta" "PT Uji Beta" "$(jqget '.data.perusahaan.nama')"
+req GET /items "$OB"
+check_eq "S23 daftar barang B masih kosong (isolasi)" "0" "$(jqget '.data | length')"
+
+# B menyiapkan master minimal miliknya lalu membuat barangnya sendiri.
+req POST /master/units "$OB" '{"nama":"Unit Uji B"}'
+check_eq "S23 Owner B membuat unit → 201" "201" "$CODE"
+UNIT_B="$(jqget '.data.id')"
+req POST /master/categories "$OB" '{"nama":"Kategori Uji B","prefiks_kode":"UJB","umur_ekonomis_tahun":4}'
+check_eq "S23 Owner B membuat kategori → 201" "201" "$CODE"
+req POST /master/warehouses "$OB" "{\"kode\":\"gudang-b\",\"nama\":\"Gudang Uji B\",\"alamat\":\"Area Uji B\",\"unit_id\":$UNIT_B}"
+check_eq "S23 Owner B membuat gudang → 201" "201" "$CODE"
+ITEM_B="{\"nama\":\"Barang Milik B\",\"kategori\":\"Kategori Uji B\",\"merk\":\"Uji\",\"lokasi_kode\":\"gudang-b\",\"penanggung_jawab\":\"Bella Uji\",\"kondisi\":\"Baik\",\"nilai_perolehan\":500000,\"tahun_perolehan\":2026,\"sumber_perolehan\":\"Pembelian 2026\",\"nomor_seri\":\"SN-B-001\",\"keadaan_seri\":\"ya\",\"foto_keseluruhan\":true,\"foto_nameplate\":true,\"status_faktur\":\"ada\"}"
+req POST /items "$OB" "$ITEM_B"
+check_eq "S23 Owner B membuat barang di perusahaannya → 201" "201" "$CODE"
+ITEM_B_ID="$(jqget '.data.id')"
+ITEM_B_KODE="$(jqget '.data.kode')"
+req GET /items "$OB"
+check_eq "S23 daftar barang B kini berisi tepat barangnya" "1" "$(jqget '.data | length')"
+
+# Isolasi dua arah: A tidak melihat barang B, B tidak melihat barang A.
+req GET "/items/$ITEM_B_ID" "$SA"
+check_eq "S23 token A mengambil barang B → 404" "404" "$CODE"
+req GET "/items/1" "$OB"
+check_eq "S23 token B mengambil barang A (id 1) → 404" "404" "$CODE"
+req GET "/scan?kode=INV-ELK-0001" "$OB"
+check_eq "S23 token B memindai kode aset A → 404" "404" "$CODE"
+
+# Pengguna & peran B hanya berisi milik B.
+req GET /users "$OB"
+check_eq "S23 daftar pengguna B hanya berisi Owner B" "1" "$(jqget '.data | length')"
+check_eq "S23 pengguna B adalah ownerb@uji.local" "ownerb@uji.local" "$(jqget '.data[0].email')"
+req GET /roles "$OB"
+check_eq "S23 peran bawaan B = 6 peran" "6" "$(jqget '.data.peran | length')"
+check_contains "S23 peran B memuat Owner" "$BODY" "\"nama\":\"Owner\""
+
+# Pengaturan per-tenant: org.nama B berubah, A tidak ikut berubah.
+req GET /settings "$OB"
+check_eq "S23 org.nama awal B = nama perusahaannya" "PT Uji Beta" "$(jqget '.data[] | select(.kunci=="org.nama") | .nilai')"
+req PUT /settings "$OB" '{"org.nama":"PT Uji Beta Sejahtera"}'
+check_eq "S23 Owner B mengubah org.nama → 200" "200" "$CODE"
+req GET /settings "$SA"
+check_eq "S23 org.nama A tetap PT Nusantara Karya" "PT Nusantara Karya" "$(jqget '.data[] | select(.kunci=="org.nama") | .nilai')"
+
+# Akun Master: ditolak dari data tenant, diterima di area Master.
+MASTER_T="$(login master@inventrack.local)"
+if [ -n "$MASTER_T" ]; then ok "S23 akun Master bisa login"; else fail "S23 akun Master bisa login"; fi
+req GET /auth/me "$MASTER_T"
+check_eq "S23 /auth/me Master jenis_akun master" "master" "$(jqget '.data.jenis_akun')"
+req GET /items "$MASTER_T"
+check_eq "S23 token Master ke endpoint tenant → 403" "403" "$CODE"
+check_contains "S23 pesan 403 Master jelas" "$BODY" "Akun Master tidak mengakses data perusahaan"
+req GET /master/ringkasan "$MASTER_T"
+check_eq "S23 Master membaca ringkasan platform → 200" "200" "$CODE"
+check_eq "S23 ringkasan memuat 2 perusahaan" "2" "$(jqget '.data.total_perusahaan')"
+check_eq "S23 ringkasan memuat 1 perusahaan trial (B)" "1" "$(jqget '.data.trial')"
+req GET /master/ringkasan "$SA"
+check_eq "S23 token tenant ke /master/ringkasan → 403" "403" "$CODE"
+
+# Email unik global.
+req POST /auth/register "" '{"nama_perusahaan":"PT Peniru","nama":"Peniru","email":"ownerb@uji.local","kata_sandi":"inventrack123"}'
+check_eq "S23 register email yang sama dua kali → 409" "409" "$CODE"
+
+# Paket langganan terbaca tenant (dasar halaman /langganan).
+req GET /billing/paket "$SA"
+check_eq "S23 GET /billing/paket → 200 dengan 3 paket bawaan" "3" "$(jqget '.data | length')"
+check_contains "S23 paket memuat Paket 1 Tahun" "$BODY" "Paket 1 Tahun"
+
+# Kunci langganan: masa berakhir B digeser ke masa lalu lewat SQL uji —
+# API tenant B menjawab 402 berkode, tetapi /auth/me & /billing/paket
+# (allowlist) tetap 200. Tenant A tidak ikut terkunci.
+MYSQL_BIN="$(command -v mysql || echo "$HOME/mysql/bin/mysql")"
+"$MYSQL_BIN" -h127.0.0.1 -uinventrack -pinventrack inventrack_test -N -e \
+  "UPDATE subscriptions SET berakhir = DATE_FORMAT(DATE_SUB(NOW(), INTERVAL 1 DAY), '%Y-%m-%d %H:%i:%s') WHERE company_id = (SELECT id FROM companies WHERE nama = 'PT Uji Beta')" 2>/dev/null
+req GET /items "$OB"
+check_eq "S23 langganan berakhir: GET /items B → 402" "402" "$CODE"
+check_contains "S23 respons 402 berkode LANGGANAN_BERAKHIR" "$BODY" "LANGGANAN_BERAKHIR"
+req GET /auth/me "$OB"
+check_eq "S23 terkunci: /auth/me B tetap 200" "200" "$CODE"
+check_eq "S23 terkunci: status efektif B = kedaluwarsa" "kedaluwarsa" "$(jqget '.data.langganan.status_efektif')"
+req GET /billing/paket "$OB"
+check_eq "S23 terkunci: /billing/paket B tetap 200" "200" "$CODE"
+req GET /items "$SA"
+check_eq "S23 tenant A tidak ikut terkunci → 200" "200" "$CODE"
+
+# Pembersihan S23: data perusahaan B dihapus lagi lewat SQL agar
+# reset di akhir skrip (migrasi TURUN 000007) tidak tersangkut
+# indeks unik global lama — down migrasi memang didokumentasikan
+# gagal bila data multi-tenant duplikat masih ada.
+CID_B="$("$MYSQL_BIN" -h127.0.0.1 -uinventrack -pinventrack inventrack_test -N -e \
+  "SELECT id FROM companies WHERE nama = 'PT Uji Beta'" 2>/dev/null)"
+if [ -n "$CID_B" ]; then
+  "$MYSQL_BIN" -h127.0.0.1 -uinventrack -pinventrack inventrack_test -e \
+    "DELETE rp FROM role_permissions rp JOIN roles r ON r.id = rp.role_id WHERE r.company_id = $CID_B" 2>/dev/null
+  TABEL_B="$("$MYSQL_BIN" -h127.0.0.1 -uinventrack -pinventrack inventrack_test -N -e \
+    "SELECT table_name FROM information_schema.columns WHERE table_schema = 'inventrack_test' AND column_name = 'company_id' AND table_name NOT IN ('users','subscriptions','companies')" 2>/dev/null)"
+  for t in $TABEL_B; do
+    "$MYSQL_BIN" -h127.0.0.1 -uinventrack -pinventrack inventrack_test -e \
+      "DELETE FROM $t WHERE company_id = $CID_B" 2>/dev/null
+  done
+  "$MYSQL_BIN" -h127.0.0.1 -uinventrack -pinventrack inventrack_test -e \
+    "DELETE FROM users WHERE company_id = $CID_B; DELETE FROM subscriptions WHERE company_id = $CID_B; DELETE FROM companies WHERE id = $CID_B" 2>/dev/null
+fi
 
 # =============================================================================
 echo

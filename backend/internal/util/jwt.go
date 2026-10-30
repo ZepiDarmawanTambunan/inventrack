@@ -20,6 +20,11 @@ type Claims struct {
 	Name   string `json:"name"`
 	Email  string `json:"email"`
 	Role   string `json:"role"`
+	// SaaS Fase 1: konteks tenant ikut ditandatangani agar setiap
+	// request tahu perusahaan pemilik akun tanpa query tambahan.
+	// CompanyID 0 + IsMaster true = akun Master platform.
+	CompanyID int64 `json:"company_id,omitempty"`
+	IsMaster  bool  `json:"is_master,omitempty"`
 	// ExtraRole adalah peran gabungan kedua (M4, unit kecil) — boleh
 	// dipakai untuk otorisasi peran, TIDAK pernah untuk melewati
 	// pemisahan tugas (yang memeriksa identitas, bukan peran).
