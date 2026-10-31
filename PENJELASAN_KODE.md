@@ -3216,3 +3216,123 @@ di akar dan menguncinya di regresi S32.
 - Temuan kosmetik subjudul "PT Nusantara Karya" di halaman
   Organisasi TIDAK diubah di bab ini (di luar ruang lingkup
   perintah).
+
+## 27. Nomor Dokumen Unik per Perusahaan — Migrasi 000011 (2026-10-31)
+
+Simulasi browser 2 Owner (lanjutan §26) membuktikan satu bug
+TINGGI tersisa dari migrasi multi-tenant: perusahaan KEDUA gagal
+500 saat membuat dokumen transaksi pertamanya —
+
+```
+POST /loans     → Duplicate entry 'PJ-2026-001'  for key 'loans.loan_no'
+POST /mutations → Duplicate entry 'MIG-2026-001' for key 'mutations.mutation_no'
+POST /opname    → Duplicate entry 'OPN-2026-001' for key 'opname_sessions.opname_no'
+```
+
+### 27.1 Akar masalah
+
+Generator nomor dokumen (`nextNo` di `internal/repository`)
+menghitung urutan **ter-scope `company_id`** — setiap perusahaan
+memulai dari 001, dan itu perilaku yang benar untuk nomor yang
+terlihat tenant. Tetapi indeks unik pada kolom nomornya masih
+**global** dari migrasi 000002–000004 (UNIQUE satu kolom).
+Migrasi 000007 (SaaS Fase 1) sudah mengubah indeks kode data
+master menjadi komposit `(company_id, kode)` untuk
+items/categories/stocks/roles/rooms/warehouses/settings, namun
+delapan indeks nomor dokumen transaksi tertinggal:
+
+| Tabel | Kolom | Indeks sebelum | Indeks sesudah (000011) |
+|---|---|---|---|
+| goods_receipts | gr_no | `gr_no` (global) | `uq_goods_receipts_company_gr_no` (company_id, gr_no) |
+| basts | bast_no | `bast_no` (global) | `uq_basts_company_bast_no` (company_id, bast_no) |
+| loans | loan_no | `loan_no` (global) | `uq_loans_company_loan_no` (company_id, loan_no) |
+| approvals | approval_no | `approval_no` (global) | `uq_approvals_company_approval_no` (company_id, approval_no) |
+| mutations | mutation_no | `mutation_no` (global) | `uq_mutations_company_mutation_no` (company_id, mutation_no) |
+| disposals | disposal_no | `disposal_no` (global) | `uq_disposals_company_disposal_no` (company_id, disposal_no) |
+| maintenance_tickets | ticket_no | `ticket_no` (global) | `uq_mtickets_company_ticket_no` (company_id, ticket_no) |
+| opname_sessions | opname_no | `opname_no` (global) | `uq_opname_company_opname_no` (company_id, opname_no) |
+
+Catatan audit:
+
+- **goods_receipts ikut diubah.** Pada simulasi, penerimaan
+  perusahaan B tidak bertabrakan — tetapi audit generator
+  membuktikan itu hanya soal urutan pembuatan: `NextGRNo`
+  memakai `nextNo` yang sama dan ter-scope perusahaan, jadi
+  semantik gr_no memang per perusahaan (bukan global-by-design)
+  dan indeksnya disamakan.
+- **Balapan nomor tidak mundur.** Mekanisme `buatBernomor`
+  (coba ulang maks 5× saat insert menabrak 1062, temuan ronde
+  2026-10-27) tetap utuh — kini tabrakan hanya mungkin di dalam
+  perusahaan yang sama, dan di situlah coba-ulang bekerja.
+- **Tidak ada pencarian dokumen berdasarkan nomor tanpa scope
+  perusahaan.** Seluruh query repo memakai `company_id` (detail
+  per id, daftar per tenant, scan QR per kode aset + company),
+  jadi nomor yang sama lintas perusahaan tidak menimbulkan
+  ambiguitas.
+- **Model GORM tidak disentuh.** Skema InvenTrack murni migrasi
+  SQL (AutoMigrate tidak dipakai, tidak ada tag `uniqueIndex`
+  pada field nomor), jadi tidak ada tag yang perlu diselaraskan.
+- Kolom nomor pendamping yang memang tidak unik sejak awal
+  (loans.bast_no, mutations.bast_no/BAM, disposals.ba_no/BAH,
+  opname_sessions.ba_no/BAO) tidak berubah.
+
+### 27.2 Migrasi & kunci regresi
+
+- `000011_nomor_dokumen_komposit.up.sql` melepas kedelapan
+  indeks global dan membuat indeks komposit dengan pola nama
+  yang sama seperti 000007 (`uq_<tabel>_company_<kolom>`);
+  `.down.sql` mengembalikan indeks global dengan catatan yang
+  sama seperti turun 000007 (akan gagal bila data multi-tenant
+  bernomor sama sudah ada — ditujukan untuk DB uji/segar).
+  Naik/turun terverifikasi bersih di DB uji, dan data lama
+  tidak berubah (DDL indeks saja).
+- **Seksi e2e baru S33 (47 pemeriksaan):** keadaan indeks
+  menurut information_schema (8 komposit hadir, 0 global
+  tersisa); perusahaan baru B membuat GR, pinjaman (+pengajuan
+  APR dan BAST dari checkout), mutasi, opname, tiket perawatan,
+  dan usulan penghapusan — nomor B **sama persis** dengan nomor
+  pertama perusahaan A di run yang sama (GR/PJ/APR/MIG/OPN/SRV/
+  DSP …-001 dan BAST …-0001 koeksisten); akses silang dokumen
+  tetap 404; sisipan SQL duplikat `(company_id, opname_no)`
+  di dalam perusahaan yang sama tetap ditolak indeks
+  (Duplicate entry).
+- **Regresi penuh dari bersih: 817/817** (770 basis + 47 S33);
+  `go vet` & build bersih. Pemeriksaan skrip "versi skema
+  terakhir" diperbarui 10 → 11.
+
+### 27.3 Bukti browser (stack terisolasi, harness simulasi 2 Owner)
+
+Harness simulasi §26 dijalankan ulang di atas build hasil
+perbaikan: perusahaan A 23/23 + 12 pemeriksaan transaksi,
+perusahaan B 23/23 + 12 pemeriksaan transaksi — langkah B yang
+kemarin 500 kini tuntas lewat UI: pinjaman diajukan → disetujui
+→ checkout dengan **BAST-2026-0001** (nomor yang sama dengan
+BAST perusahaan A) → pengembalian; mutasi dieksekusi; opname
+difinalisasi. Silang-cek API sesudahnya: A dan B sama-sama
+memegang PJ-2026-001, MIG-2026-001, OPN-2026-001 secara
+bersamaan; log API uji mencatat **0 respons 500**; page error
+nihil (satu-satunya catatan konsol adalah 404 yang memang
+disengaja pada uji scan lintas perusahaan). Fase silang isolasi
+lulus pada seluruh pemeriksaan substantif (akses paksa API 404
+dua arah, sapuan UI bersih, tiket terisolasi, Master melihat
+kedua perusahaan). Tiga catatan harness yang bukan bug
+aplikasi: token API Master pada skrip silang memakai sandi
+simulasi (bukan sandi seed Master) sehingga pemeriksaannya
+gagal otentikasi, dan regex pesan scan skrip tidak cocok dengan
+redaksi aplikasi "kode aset tidak dikenal" — perilaku UI-nya
+dibuktikan langsung: kode lawan memang ditolak dengan pesan
+itu dan barang lawan tidak tampil. Tab pratinjau cetak headless
+masih membuat harness CDP timeout sesudah pemeriksaan dokumen
+(bukan error aplikasi; langkah scan & langganan dibuktikan
+dengan skrip fokus terpisah: kode sendiri ditemukan, halaman
+langganan memuat status trial & paket).
+
+### 27.4 Keadaan rilis
+
+Migrasi diterapkan ke database utama lewat boot API normal:
+skema naik ke versi 11, kedelapan indeks terverifikasi komposit
+di `inventrack_db`, data seed utuh. Tidak ada perubahan perilaku
+yang terlihat pengguna selain bug yang hilang — nomor dokumen
+setiap perusahaan tetap mulai dari 001 seperti sebelumnya.
+Temuan kosmetik subjudul "PT Nusantara Karya" (§26) tetap
+tidak diubah (di luar ruang lingkup perintah).

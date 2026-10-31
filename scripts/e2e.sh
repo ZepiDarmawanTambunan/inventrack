@@ -128,7 +128,7 @@ reset_db() {
 
 echo "Reset database uji ke seed murni…"
 reset_db
-check_eq "skema database uji di versi terakhir (10)" "10" "$(schema_version)"
+check_eq "skema database uji di versi terakhir (11)" "11" "$(schema_version)"
 
 PORT="$TEST_PORT" JWT_SECRET="$JWT_SECRET_E2E" UPLOAD_DIR="$UPLOADS" \
   CORS_ORIGIN="http://localhost:3000" SEED=false \
@@ -2434,6 +2434,168 @@ check_eq "S32 unit_id string pada pengguna tetap ditolak → 400" "400" "$CODE"
 
 # Pembersihan S32: perusahaan uji dibersihkan seluruhnya.
 bersih_perusahaan "PT Uji S32 Setup"
+
+# =============================================================================
+section "S33 — Nomor dokumen unik PER PERUSAHAAN (migrasi 000011)"
+# =============================================================================
+# Bug simulasi browser 2 Owner (30 Okt 2026): generator nomor ter-scope
+# company_id (setiap perusahaan mulai dari 001), tetapi indeks unik
+# nomor dokumen masih global — perusahaan kedua gagal 500 saat membuat
+# pinjaman/mutasi/opname pertamanya (Duplicate entry 'PJ-2026-001').
+# Seksi ini mengunci perbaikan migrasi 000011 (indeks komposit
+# (company_id, nomor) untuk 8 tabel dokumen): perusahaan baru B membuat
+# dokumen bernomor yang SAMA persis dengan perusahaan A di run yang
+# sama — semuanya harus berhasil, dan duplikat di dalam perusahaan
+# yang sama tetap ditolak indeks.
+YR33="$(date +%Y)"
+MYSQL_BIN33="$MYSQL_BIN"
+
+# --- Keadaan indeks menurut information_schema ---
+IDX33="$("$MYSQL_BIN33" -h127.0.0.1 -uinventrack -pinventrack inventrack_test -N -e \
+  "SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics WHERE table_schema = 'inventrack_test' AND non_unique = 0 AND index_name IN ('uq_goods_receipts_company_gr_no','uq_basts_company_bast_no','uq_loans_company_loan_no','uq_approvals_company_approval_no','uq_mutations_company_mutation_no','uq_disposals_company_disposal_no','uq_mtickets_company_ticket_no','uq_opname_company_opname_no')" 2>/dev/null)"
+check_eq "S33 indeks komposit (company_id, nomor) hadir untuk 8 tabel dokumen" "8" "$IDX33"
+GLOB33="$("$MYSQL_BIN33" -h127.0.0.1 -uinventrack -pinventrack inventrack_test -N -e \
+  "SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema = 'inventrack_test' AND non_unique = 0 AND index_name IN ('gr_no','bast_no','loan_no','approval_no','mutation_no','disposal_no','ticket_no','opname_no') AND table_name IN ('goods_receipts','basts','loans','approvals','mutations','disposals','maintenance_tickets','opname_sessions')" 2>/dev/null)"
+check_eq "S33 tidak ada lagi indeks unik global pada kolom nomor dokumen" "0" "$GLOB33"
+
+# --- Perusahaan B baru: fondasi master + pengguna ---
+req POST /auth/register "" '{"nama_perusahaan":"PT Uji S33 Dokumen","nama":"Dodi Dokumen","email":"owner33@uji.local","kata_sandi":"inventrack123"}'
+check_eq "S33 daftar perusahaan B → 201" "201" "$CODE"
+O33="$(jqget '.data.token // empty')"
+[ -n "$O33" ] && ok "S33 token Owner B diterbitkan" || fail "S33 token Owner B diterbitkan"
+req POST /master/units "$O33" '{"nama":"Unit S33"}'
+check_eq "S33 B membuat unit → 201" "201" "$CODE"
+UNIT33="$(jqget '.data.id')"
+req POST /master/categories "$O33" '{"nama":"Kategori S33","prefiks_kode":"S33","umur_ekonomis_tahun":4}'
+check_eq "S33 B membuat kategori → 201" "201" "$CODE"
+req POST /master/warehouses "$O33" "{\"kode\":\"gudang-s33\",\"nama\":\"Gudang S33\",\"alamat\":\"Area S33\",\"unit_id\":$UNIT33}"
+check_eq "S33 B membuat gudang → 201" "201" "$CODE"
+req POST /master/buildings "$O33" '{"nama":"Gedung S33","alamat":"Jl. S33"}'
+GED33="$(jqget '.data.id')"
+req POST /master/floors "$O33" "{\"gedung_id\":$GED33,\"nama\":\"Lantai 1 S33\"}"
+LAN33="$(jqget '.data.id')"
+req POST /master/rooms "$O33" "{\"lantai_id\":$LAN33,\"kode\":\"r-s33\",\"nama\":\"Ruang S33\",\"unit_id\":$UNIT33,\"penanggung_jawab\":\"Dodi Dokumen\"}"
+check_eq "S33 B membuat ruangan tujuan mutasi → 201" "201" "$CODE"
+req POST /master/vendors "$O33" '{"nama":"Vendor S33","kontak":"vendor33@uji.local"}'
+check_eq "S33 B membuat vendor → 201" "201" "$CODE"
+VEN33="$(jqget '.data.id')"
+req POST /users "$O33" '{"nama":"Pegawai S33","email":"pegawai33@uji.local","kata_sandi":"inventrack123","peran":"Pegawai"}'
+check_eq "S33 B membuat akun Pegawai → 201" "201" "$CODE"
+req POST /users "$O33" '{"nama":"Pimpinan S33","email":"pimpinan33@uji.local","kata_sandi":"inventrack123","peran":"Pimpinan / Kepala Unit"}'
+check_eq "S33 B membuat akun Pimpinan → 201" "201" "$CODE"
+PG33="$(login pegawai33@uji.local)"
+PM33="$(login pimpinan33@uji.local)"
+[ -n "$PG33" ] && [ -n "$PM33" ] && ok "S33 akun turunan B bisa login" || fail "S33 akun turunan B bisa login"
+
+# --- Dua barang B, dilabeli siap ---
+IT33_1=""; IT33_2=""
+for n in 1 2; do
+  req POST /items "$O33" "{\"nama\":\"Barang S33 $n\",\"kategori\":\"Kategori S33\",\"merk\":\"Uji\",\"lokasi_kode\":\"gudang-s33\",\"penanggung_jawab\":\"Dodi Dokumen\",\"kondisi\":\"Baik\",\"nilai_perolehan\":500000,\"tahun_perolehan\":2026,\"sumber_perolehan\":\"Pembelian 2026\",\"nomor_seri\":\"SN-S33-00$n\",\"keadaan_seri\":\"ya\",\"foto_keseluruhan\":true,\"foto_nameplate\":true,\"status_faktur\":\"ada\"}"
+  check_eq "S33 B membuat barang $n → 201" "201" "$CODE"
+  if [ "$n" = 1 ]; then IT33_1="$(jqget '.data.id')"; KODE33_1="$(jqget '.data.kode')"; else IT33_2="$(jqget '.data.id')"; KODE33_2="$(jqget '.data.kode')"; fi
+done
+check_eq "S33 kode barang pertama B = INV-S33-0001" "INV-S33-0001" "$KODE33_1"
+upload "$O33" items "$KODE33_1" foto_label "$KODE33_1" "$TMP/foto.jpg" >/dev/null
+req POST "/items/$IT33_1/label/verify" "$O33" '{}'
+check_eq "S33 barang 1 B Siap Digunakan" "Siap Digunakan" "$(jqget '.data.status')"
+upload "$O33" items "$KODE33_2" foto_label "$KODE33_2" "$TMP/foto.jpg" >/dev/null
+req POST "/items/$IT33_2/label/verify" "$O33" '{}'
+check_eq "S33 barang 2 B Siap Digunakan" "Siap Digunakan" "$(jqget '.data.status')"
+
+# --- GR B: nomor sama dengan GR pertama A ---
+req POST /master/stocks "$O33" '{"kode":"HP-S33-001","nama":"Kertas S33","satuan":"rim","minimum":1,"gudang_kode":"gudang-s33"}'
+check_eq "S33 B membuat stok habis pakai → 201" "201" "$CODE"
+upload "$O33" goods_receipts PO-S33-001 foto_penerimaan "" "$TMP/foto.jpg" >/dev/null
+upload "$O33" goods_receipts PO-S33-001 surat_jalan "" "$TMP/dok.pdf" >/dev/null
+req POST /goods-receipts "$O33" '{"no_po":"PO-S33-001","pengirim":"PT Uji","nama_barang":"Kertas S33","kategori":"Kategori S33","jenis":"habis_pakai","kode_stok":"HP-S33-001","gudang_kode":"gudang-s33","jumlah_dipesan":5,"jumlah_diterima":5,"jumlah_ditolak":0,"catatan":"uji S33"}'
+check_eq "S33 B membuat penerimaan pertama → 201 (bukan 500 tabrakan nomor)" "201" "$CODE"
+GR33_NO="$(jqget '.data.no_gr')"
+check_eq "S33 nomor GR B = GR-$YR33-001" "GR-$YR33-001" "$GR33_NO"
+req GET /goods-receipts "$SA"
+check_contains "S33 nomor GR yang sama juga hidup di perusahaan A (koeksistensi)" "$BODY" "\"no_gr\":\"$GR33_NO\""
+
+# --- Pinjaman B: PJ + APR + BAST bernomor sama dengan A ---
+req POST /loans "$PG33" "{\"item_id\":$IT33_1,\"peminjam\":\"Pegawai S33\",\"unit_peminjam\":\"Unit S33\",\"tanggal_kembali\":\"2027-01-01\",\"keperluan\":\"uji S33\"}"
+check_eq "S33 B membuat pinjaman pertama → 201 (bukan 500 tabrakan nomor)" "201" "$CODE"
+LN33="$(jqget '.data.id')"
+LN33_NO="$(jqget '.data.no_peminjaman')"
+check_eq "S33 nomor pinjaman B = PJ-$YR33-001" "PJ-$YR33-001" "$LN33_NO"
+APR33="$(jqget '.data.pengajuan_id')"
+req GET "/approvals/$APR33" "$O33"
+check_eq "S33 nomor pengajuan B = APR-$YR33-001" "APR-$YR33-001" "$(jqget '.data.no_pengajuan')"
+req GET "/loans/$LOAN_ID" "$SA"
+check_eq "S33 nomor pinjaman A sama persis dengan B (koeksistensi PJ)" "$LN33_NO" "$(jqget '.data.peminjaman.no_peminjaman')"
+req GET "/loans/$LN33" "$SA"
+check_eq "S33 token A membuka pinjaman B → 404" "404" "$CODE"
+req GET "/loans/$LOAN_ID" "$O33"
+check_eq "S33 token B membuka pinjaman A → 404" "404" "$CODE"
+req POST "/loans/$LN33/approve" "$PM33" '{"setuju":true,"catatan":"ok S33"}'
+check_eq "S33 Pimpinan B menyetujui pinjaman B → Disetujui" "Disetujui" "$(jqget '.data.status')"
+upload "$O33" items "$KODE33_1" foto_keluar "$KODE33_1" "$TMP/foto.jpg" >/dev/null
+req POST "/loans/$LN33/checkout" "$O33" '{}'
+check_eq "S33 checkout pinjaman B → 200 Dipinjam" "Dipinjam" "$(jqget '.data.status')"
+BAST33_NO="$(jqget '.data.no_bast')"
+check_eq "S33 nomor BAST B sama dengan BAST pertama A ($BAST_NO)" "$BAST_NO" "$BAST33_NO"
+upload "$O33" items "$KODE33_1" foto_masuk "$KODE33_1" "$TMP/foto.jpg" >/dev/null
+req POST "/loans/$LN33/return" "$O33" '{}'
+check_eq "S33 pengembalian pinjaman B → 200 Kembali" "Kembali" "$(jqget '.data.status')"
+
+# --- Mutasi B: MIG bernomor sama dengan A ---
+req POST /mutations "$O33" "{\"judul\":\"Mutasi S33\",\"lokasi_tujuan_kode\":\"r-s33\",\"jadwal\":\"2026-11-02\",\"item_ids\":[$IT33_2],\"catatan\":\"uji S33\"}"
+check_eq "S33 B membuat mutasi pertama → 201 (bukan 500 tabrakan nomor)" "201" "$CODE"
+MUT33="$(jqget '.data.id')"
+MUT33_NO="$(jqget '.data.no_mutasi')"
+check_eq "S33 nomor mutasi B sama dengan mutasi pertama A ($MUT_NO)" "$MUT_NO" "$MUT33_NO"
+MUT33_APR="$(jqget '.data.pengajuan_id')"
+req POST "/approvals/$MUT33_APR/decide" "$PM33" '{"setuju":true,"catatan":"ok S33"}'
+check_eq "S33 mutasi B disetujui Pimpinan B → Disetujui" "Disetujui" "$(jqget '.data.status')"
+upload "$O33" mutations "$MUT33_NO" foto_verifikasi_mutasi "$KODE33_2" "$TMP/foto.jpg" >/dev/null
+req POST "/mutations/$MUT33/execute" "$O33" '{}'
+check_eq "S33 eksekusi mutasi B → 200" "200" "$CODE"
+req GET "/items/$IT33_2" "$O33"
+check_eq "S33 barang B berpindah ke r-s33" "r-s33" "$(jqget '.data.lokasi_kode')"
+
+# --- Opname B: OPN bernomor sama dengan A ---
+req POST /opname "$O33" '{"judul":"Opname S33","cakupan_tipe":"lokasi","cakupan_lokasi_kode":"gudang-s33","tanggal":"2026-11-03"}'
+check_eq "S33 B membuat opname pertama → 201 (bukan 500 tabrakan nomor)" "201" "$CODE"
+OPN33="$(jqget '.data.id')"
+OPN33_NO="$(jqget '.data.no_opname')"
+check_eq "S33 nomor opname B sama dengan opname pertama A ($OPN_NO)" "$OPN_NO" "$OPN33_NO"
+for iid in $(printf '%s' "$BODY" | jq -r '.data.daftar_periksa[] | (.item_id // .id)'); do
+  req POST "/opname/$OPN33/mark" "$O33" "{\"item_id\":$iid,\"hasil\":\"Ditemukan\"}" >/dev/null
+done
+req POST "/opname/$OPN33/finalize" "$O33" '{}'
+check_eq "S33 finalisasi opname B → 200" "200" "$CODE"
+case "$(jqget '.data.no_ba_opname')" in BAO-*) ok "S33 Berita Acara Opname B terbit";; *) fail "S33 Berita Acara Opname B terbit";; esac
+req GET "/opname/$OPN33" "$SA"
+check_eq "S33 token A membuka opname B → 404" "404" "$CODE"
+
+# --- Tiket perawatan B: SRV bernomor sama dengan A ---
+req POST /master/vendors "$O33" '{"nama":"Vendor S33 Kedua","kontak":"vendor33b@uji.local"}' >/dev/null
+upload "$O33" items "$KODE33_1" foto_sebelum "$KODE33_1" "$TMP/foto.jpg" >/dev/null
+req POST /maintenance "$O33" "{\"item_id\":$IT33_1,\"jenis\":\"servis_berkala\",\"vendor_id\":$VEN33,\"deskripsi\":\"servis uji S33\",\"jadwal\":\"2026-11-04\"}"
+check_eq "S33 B membuka tiket perawatan pertama → 201 (bukan 500 tabrakan nomor)" "201" "$CODE"
+TKT33_NO="$(jqget '.data.no_tiket')"
+check_eq "S33 nomor tiket perawatan B sama dengan tiket pertama A ($TKT_NO)" "$TKT_NO" "$TKT33_NO"
+
+# --- Usulan penghapusan B: DSP bernomor sama dengan A (nomor terbit saat usulan dibuat) ---
+upload "$O33" items "$KODE33_2" foto_kondisi_terakhir "$KODE33_2" "$TMP/foto.jpg" >/dev/null
+req POST /disposals "$O33" "{\"item_id\":$IT33_2,\"alasan\":\"Usang\",\"keterangan\":\"uji S33\"}"
+check_eq "S33 B mengusulkan penghapusan pertama → 201 (bukan 500 tabrakan nomor)" "201" "$CODE"
+DSP33_NO="$(jqget '.data.no_usulan')"
+check_eq "S33 nomor usulan B = DSP-$YR33-001" "DSP-$YR33-001" "$DSP33_NO"
+req GET /disposals "$SA"
+check_contains "S33 nomor usulan yang sama juga hidup di perusahaan A (koeksistensi)" "$BODY" "\"no_usulan\":\"$DSP33_NO\""
+
+# --- Duplikat nomor DI DALAM perusahaan yang sama tetap ditolak indeks ---
+COLS33="$("$MYSQL_BIN33" -h127.0.0.1 -uinventrack -pinventrack inventrack_test -N -e \
+  "SELECT GROUP_CONCAT(column_name ORDER BY ordinal_position) FROM information_schema.columns WHERE table_schema = 'inventrack_test' AND table_name = 'opname_sessions' AND column_name <> 'id' AND extra NOT LIKE '%GENERATED%'" 2>/dev/null)"
+ERR33="$("$MYSQL_BIN33" -h127.0.0.1 -uinventrack -pinventrack inventrack_test -e \
+  "INSERT INTO opname_sessions ($COLS33) SELECT $COLS33 FROM opname_sessions WHERE id = $OPN33" 2>&1)"
+check_contains "S33 sisipan SQL duplikat (company_id, opname_no) yang sama ditolak indeks" "$ERR33" "Duplicate entry"
+
+# Pembersihan S33: perusahaan uji dibersihkan seluruhnya.
+bersih_perusahaan "PT Uji S33 Dokumen"
 
 # =============================================================================
 echo
