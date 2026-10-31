@@ -3459,3 +3459,49 @@ wajah platform (Master), bukan wajah tenant.
   tetap pada nilainya sendiri, perusahaan polos berubah mengikuti
   global. Data & berkas uji dibersihkan; database utama kembali
   ke seed bersih.
+
+## 29. Restyle "Playful Bubble Flow" (2026-10-31)
+
+Permintaan Zepi: rasa visual KESELURUHAN aplikasi (tenant, panel
+Master, halaman auth) diubah menjadi *playful bubble flow* — tetap
+profesional & terbaca. Restyle ini dikerjakan TERPUSAT di
+`web/app/globals.css` dan variabel branding; tidak ada halaman yang
+dirombak satu-satu, dan tidak ada teks/label/struktur yang berubah
+(uji browser yang mengandalkan teks tombol & label tetap berlaku).
+
+### 29.1 Bahasa bentuk
+
+- **Sudut sangat membulat**: kartu memakai `--radius: 24px`, modal
+  28px, tombol & item navigasi berbentuk *pill* (999px), input 14px.
+- **Bayangan lembut berwarna**: `--shadow-card` & `--shadow-pop`
+  dihitung dari warna primer/sekunder branding pada alpha rendah
+  (`color-mix`), jadi bayangan ikut berubah mengikuti branding
+  perusahaan yang sedang masuk.
+- **Gelembung/flow organik**: dua gradasi radial berwarna branding
+  di sudut latar body (menempel/fixed), dan gelembung besar khusus
+  di halaman masuk/daftar (`.login-wrap::before/::after`).
+  Lencana merek menjadi gradasi primer → sekunder.
+- **Interaksi mengambang**: tombol naik 1px saat hover dengan
+  bayangan yang membesar, transisi warna pada item navigasi &
+  baris tabel, dan *focus ring* tebal lembut berwarna primer pada
+  semua input.
+- **Turunan warna otomatis**: `--primary-soft` & `--secondary-soft`
+  kini `color-mix` dari variabel branding — aksen lembut selalu
+  selaras dengan warna yang diatur perusahaan/Master, tanpa
+  konstanta oranye yang menempel seperti sebelumnya.
+
+### 29.2 Yang sengaja TIDAK diubah
+
+- **Dokumen resmi tetap formal.** BAST, berita acara, dan laporan
+  dirender server sebagai HTML mandiri (kop dari pengaturan org) —
+  stylesheet ini tidak menyentuhnya. Untuk cetakan dari halaman web
+  sendiri (label), blok `@media print` mematikan bayangan,
+  gelembung, dan gradasi latar.
+- **Kepadatan tabel data** dipertahankan: ukuran huruf, padding
+  sel, dan indikator geser tabel tidak berubah; satu-satunya
+  tambahan adalah latar hover tipis pada baris.
+- **Kontras teks** dijaga: teks tetap gelap (`--ink`) di atas
+  permukaan putih; warna branding hanya menjadi latar tombol/teks
+  aksen seperti sebelumnya.
+- Struktur, teks tombol, label formulir, dan aria tidak berubah —
+  perubahan murni presentasi di lapisan CSS bersama.
