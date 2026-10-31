@@ -51,6 +51,34 @@ terdokumentasi: pemisahan tugas per identitas, anti-terkunci Super
 Admin, dan cakupan unit yang tidak dapat dilampaui izin. Uraian
 lengkap + tabel screening: PENJELASAN_KODE.md bab 17.
 
+**Branding per Perusahaan & Gaya UI Playful Bubble Flow
+(2026-10-31)**: setiap perusahaan dapat mengatur identitas
+tampilannya sendiri — judul aplikasi, warna primer & sekunder,
+logo, dan favicon — dari Pengaturan → Branding Aplikasi (izin
+`settings`); hasilnya berlaku untuk semua akun perusahaan itu.
+Resolusi branding tiga lapis per elemen: nilai perusahaan →
+branding global yang diatur Master di `/platform/pengaturan` →
+bawaan kode (judul "InvenTrack", primer `#ea580c`, sekunder
+`#7c3aed`, tanpa logo/favicon). Global Master hanya menjadi
+fallback dan TIDAK menimpa perusahaan yang sudah mengatur
+nilainya; mengosongkan nilai perusahaan ("Kembalikan ke Bawaan
+Platform") membuatnya kembali mewarisi lapis di bawahnya.
+Halaman pra-login (login/daftar) memakai branding global karena
+perusahaan belum diketahui. Berkas logo/favicon disimpan di
+`uploads/branding/` dengan pemeriksaan isi (magic bytes);
+endpoint: `GET|PUT /pengaturan/branding`,
+`POST|DELETE /pengaturan/branding/logo|favicon`,
+`GET /branding/logo|favicon` (ber-token), dan untuk Master lewat
+`PUT /master/pengaturan` + `POST|DELETE
+/master/pengaturan/branding/logo|favicon`. Branding efektif ikut
+dimuat di `GET /auth/me` & `GET /platform/public-config`.
+Seluruh UI memakai gaya **Playful Bubble Flow** (sudut sangat
+membulat, tombol pill, bayangan lembut berwarna dari variabel
+branding, gelembung gradasi, hover mengambang) yang terpusat di
+`web/app/globals.css`; dokumen resmi & hasil cetak sengaja
+dikecualikan dan tetap formal. Uraian lengkap: PENJELASAN_KODE.md
+bab 28 (branding) & 29 (restyle).
+
 Penjelasan arsitektur & kode: baca **PENJELASAN_KODE.md** di folder ini.
 Panduan menjalankan untuk pengguna/pemilik: baca **PANDUAN.md**.
 
@@ -63,7 +91,7 @@ inventrack/
 │   └── migrations/  # berkas migrasi .sql berversi (satu-satunya sumber skema)
 ├── web/         # Next.js + zustand, port 3000
 ├── scripts/
-│   └── e2e.sh   # regresi gabungan M1–M5 + Paket Dinamis + RBAC + Ronde Review + Probe API (343 cek)
+│   └── e2e.sh   # regresi gabungan M1–M5 + Paket Dinamis + RBAC + Review + SaaS + Branding (870 cek)
 ├── docker-compose.yml
 ├── Makefile     # make migrate | seed | run-api | run-web | test
 ├── PANDUAN.md       # panduan menjalankan (lokal, Docker, HP, backup, migrasi baru)
@@ -113,11 +141,13 @@ browser dipasok dari `API_PUBLIC_URL` (`.env`) sebagai argumen build
 `NEXT_PUBLIC_API_URL`; kode web menormalkan akhiran `/api/v1`, jadi
 bentuk origin polos pun diterima. Langkah lengkap & catatan VPS/HP:
 **PANDUAN.md §3–§4**. Status: paket ini SUDAH dijalankan & dibuktikan
-ulang dari kode terkini (skema v6) lewat Podman di VM pengembangan
-(daemon Docker murni tidak tersedia di sana) — volume kosong →
-migrasi+seed → health, login, dashboard kanonik, matriks peran, web
-200, dan seed idempoten pada `up` kedua (PENJELASAN_KODE.md §21;
-riwayat putaran sebelumnya §15–§16).
+ulang lewat Podman di VM pengembangan (daemon Docker murni tidak
+tersedia di sana) pada skema v6 — volume kosong → migrasi+seed →
+health, login, dashboard kanonik, matriks peran, web 200, dan seed
+idempoten pada `up` kedua (PENJELASAN_KODE.md §21; riwayat putaran
+sebelumnya §15–§16). Skema sejak itu maju ke v11; migrasi baru
+diterapkan otomatis saat API start sehingga pola boot-nya tidak
+berubah.
 
 ## Akun Contoh (Seed)
 
@@ -170,12 +200,13 @@ curl http://localhost:8080/api/v1/health
 curl -X POST http://localhost:8080/api/v1/auth/login \
   -d '{"email":"bagas@inventrack.local","kata_sandi":"inventrack123"}'
 cd backend && go test ./...   # termasuk tes nilai buku kanonik
-go run ./cmd/migrate version  # versi skema saat ini (terakhir: 10)
+go run ./cmd/migrate version  # versi skema saat ini (terakhir: 11)
 
 # Regresi gabungan penuh M1–M5 + Paket Dinamis + RBAC Dinamis
-# + SaaS multi-tenant/billing/Google/tiket
-# (database uji inventrack_test, dikembalikan ke seed murni
-# sesudahnya — 629 pemeriksaan):
+# + SaaS multi-tenant/billing/Google/tiket + branding per
+# perusahaan (database uji inventrack_test, dikembalikan ke
+# seed murni sesudahnya — 870 pemeriksaan; audit penutup
+# 2026-10-31: 870/870 lulus + uji konsol browser 0 error):
 bash scripts/e2e.sh
 ```
 

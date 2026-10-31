@@ -3505,3 +3505,49 @@ dirombak satu-satu, dan tidak ada teks/label/struktur yang berubah
   aksen seperti sebelumnya.
 - Struktur, teks tombol, label formulir, dan aria tidak berubah —
   perubahan murni presentasi di lapisan CSS bersama.
+
+## 30. Audit Penutup Branding & Restyle (2026-10-31)
+
+Pemeriksaan menyeluruh sesudah bab 28–29 masuk, atas perintah
+Zepi ("pastikan setelah perubahan gak ada bug atau error"):
+
+- **Regresi** `scripts/e2e.sh` dari bersih: **870/870 lulus,
+  0 gagal** (exit 0), dijalankan dua kali — sebelum & sesudah
+  perbaikan kecil di bawah — dengan hasil sama.
+- **Statis**: `go build`, `go vet`, `go test ./...`,
+  `tsc --noEmit`, `next build` semua bersih. Satu temuan:
+  `gofmt -l` menandai `internal/service/saas_service.go` —
+  perataan kolom struct `AuthService` bergeser satu spasi sejak
+  field `Branding` ditambahkan di bab 28. Diperbaiki dengan
+  `gofmt -w` (murni spasi, tanpa perubahan perilaku) dan
+  dikunci oleh lari regresi ulang di atas.
+- **Log runtime** stack utama sejak start: 0 respons 5xx,
+  0 panic/fatal. Dua catatan bukan-error: peringatan `SLOW SQL`
+  GORM (≥200 ms) pada `UPDATE platform_settings` saat uji
+  branding (ambang catat GORM, bukan kegagalan), dan `web.log`
+  hanya berisi satu percobaan start ganda yang gagal
+  (`EADDRINUSE` port 3000) — artefak operasional saat menyalakan
+  ulang stack, proses web yang hidup melayani normal.
+- **Sapuan endpoint** di stack utama (token Owner & Master):
+  seluruh endpoint baca utama kedua sisi membalas 200. Yang
+  membalas 404 hanya yang memang dirancang begitu:
+  `/branding/logo` & `/branding/favicon` (belum ada berkas —
+  bawaan kode tanpa logo/favicon) dan `/scan` untuk kode yang
+  tidak ada (kode contoh yang benar membalas 200).
+- **Konsol browser** (Chromium lokal + puppeteer-core, hanya
+  baca): /dashboard, /inventaris, /pengaturan (kartu Branding
+  termuat), /langganan, /tiket sebagai Owner; /platform &
+  /platform/pengaturan (kartu Branding Global termuat) sebagai
+  Master — **0 error konsol & 0 respons ≥400 di semua halaman**.
+  Catatan kejujuran proses: lari pertama audit ini memakai
+  jalur `/barang` yang tidak ada (menu Data Inventaris berada
+  di `/inventaris`) sehingga memanen satu "error" 404 dari
+  halaman not-found — bukan temuan aplikasi; jalur yang benar
+  bersih 0 error.
+- **README_DEV.md diperbarui**: paragraf fitur branding +
+  Playful Bubble Flow & endpoint-nya, angka regresi 343/629 →
+  870, versi skema 10 → 11, dan catatan pembuktian Compose
+  diluruskan sebagai pembuktian pada skema v6 (skema kini v11,
+  migrasi otomatis saat API start).
+- Keadaan akhir: DB utama seed bersih (branding perusahaan &
+  global kosong/bawaan), stack production berjalan build final.

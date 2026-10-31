@@ -54,7 +54,7 @@ type SaasService struct {
 	Tiket *repository.TicketRepo
 	// Branding (2026-10-31, opsional): resolusi branding efektif
 	// untuk disematkan ke profil /auth/me & login. Boleh kosong.
-	Branding *BrandingService
+	Branding  *BrandingService
 	JWTSecret string
 	JWTTTL    int
 }
