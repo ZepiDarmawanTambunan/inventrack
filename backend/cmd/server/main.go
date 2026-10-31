@@ -169,6 +169,14 @@ func main() {
 		Cfg: cfg, Atur: platformSvc, Users: userRepo,
 		Saas: saasSvc, Logs: logRepo,
 	}
+	// Branding per perusahaan + global (2026-10-31): resolusi tiga
+	// lapis (settings tenant → platform_settings → bawaan kode);
+	// disematkan ke profil lewat SaasService.PerkayaUser.
+	brandingSvc := &service.BrandingService{
+		Settings: settingRepo, Platform: platformSvc,
+		Logs: logRepo, UploadDir: cfg.UploadDir,
+	}
+	saasSvc.Branding = brandingSvc
 	h := &handler.Handler{
 		Auth:         &service.AuthService{Users: userRepo, Logs: logRepo, JWTSecret: cfg.JWTSecret, JWTTTL: cfg.JWTTTLHours, Saas: saasSvc},
 		Saas:         saasSvc,
@@ -177,6 +185,7 @@ func main() {
 		Admin:        adminSvc,
 		Google:       googleSvc,
 		Tiket:        tiketSvc,
+		Branding:     brandingSvc,
 		Items:        itemSvc,
 		DashboardSvc: &service.DashboardService{Items: itemRepo},
 		Logs:         logRepo,

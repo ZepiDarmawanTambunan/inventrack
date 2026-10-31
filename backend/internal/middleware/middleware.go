@@ -311,14 +311,18 @@ func BatasUkuranBody(maks int64) gin.HandlerFunc {
 // probe API menyeluruh): ShouldBindJSON Gin mengabaikan Content-Type
 // sehingga body JSON berlabel text/plain pun dulu diproses normal —
 // klien yang salah konfigurasi tidak pernah tahu. POST/PUT/PATCH
-// ber-body di luar /evidence (satu-satunya jalur multipart) kini
-// wajib berlabel application/json; selain itu 415 berpesan jelas.
+// ber-body kini wajib berlabel application/json; selain itu 415
+// berpesan jelas. Pengecualian: unggahan multipart/form-data
+// (jalur /evidence dan unggahan branding) — tipe kontennya memang
+// bukan JSON dan handlernya memvalidasi berkas sendiri.
 func WajibJSON() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		m := c.Request.Method
 		if (m == http.MethodPost || m == http.MethodPut || m == http.MethodPatch) &&
-			c.Request.ContentLength != 0 && c.Request.URL.Path != "/api/v1/evidence" {
-			if ct := c.GetHeader("Content-Type"); !strings.Contains(ct, "application/json") {
+			c.Request.ContentLength != 0 {
+			ct := c.GetHeader("Content-Type")
+			if !strings.Contains(ct, "application/json") &&
+				!strings.HasPrefix(ct, "multipart/form-data") {
 				util.Fail(c.Writer, http.StatusUnsupportedMediaType,
 					"tipe konten harus application/json")
 				c.Abort()

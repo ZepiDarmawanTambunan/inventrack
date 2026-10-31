@@ -53,6 +53,8 @@ type Handler struct {
 	// SaaS Fase 4 — Login dengan Google & tiket pengaduan.
 	Google *service.GoogleService
 	Tiket  *service.TicketService
+	// Branding per perusahaan + global (2026-10-31).
+	Branding *service.BrandingService
 }
 
 // Health: pemeriksaan sederhana bahwa server hidup.

@@ -36,6 +36,12 @@ export default function PlatformPengaturanPage() {
   const [gagal, setGagal] = useState<string | null>(null);
   const [pesan, setPesan] = useState<string | null>(null);
   const [sibuk, setSibuk] = useState(false);
+  // Branding Global (2026-10-31): nilai mentah lapisan Master —
+  // "" berarti belum diatur (bawaan kode yang berlaku).
+  const [bJudul, setBJudul] = useState("");
+  const [bPrimer, setBPrimer] = useState("");
+  const [bSekunder, setBSekunder] = useState("");
+  const [sibukBranding, setSibukBranding] = useState(false);
   const [asal, setAsal] = useState("");
   // Keamanan — ganti kata sandi Master (PUT /master/sandi).
   const [sandiLama, setSandiLama] = useState("");
@@ -58,6 +64,9 @@ export default function PlatformPengaturanPage() {
         setMode(v.midtrans_mode || "sandbox");
         setGoogleId(v.google_client_id || "");
         setGoogleAktif(v.google_aktif !== false);
+        setBJudul(v.branding_judul || "");
+        setBPrimer(v.branding_warna_primer || "");
+        setBSekunder(v.branding_warna_sekunder || "");
         setGagal(null);
       })
       .catch((e) =>
@@ -77,6 +86,11 @@ export default function PlatformPengaturanPage() {
     const body: PengaturanPlatformInput = {
       midtrans_mode: mode,
       google_aktif: googleAktif,
+      // Branding global teks selalu dikirim apa adanya dari
+      // formulir: "" = buang (kembali ke bawaan kode).
+      branding_judul: bJudul,
+      branding_warna_primer: bPrimer,
+      branding_warna_sekunder: bSekunder,
     };
     if (serverKey) body.midtrans_server_key = serverKey;
     if (clientKey) body.midtrans_client_key = clientKey;
@@ -93,6 +107,9 @@ export default function PlatformPengaturanPage() {
       setMode(v.midtrans_mode || "sandbox");
       setGoogleId(v.google_client_id || "");
       setGoogleAktif(v.google_aktif !== false);
+      setBJudul(v.branding_judul || "");
+      setBPrimer(v.branding_warna_primer || "");
+      setBSekunder(v.branding_warna_sekunder || "");
       setServerKey("");
       setClientKey("");
       setGoogleSecret("");
@@ -142,6 +159,44 @@ export default function PlatformPengaturanPage() {
       );
     } finally {
       setSibukSandi(false);
+    }
+  }
+
+  // Unggah/hapus berkas branding global — langsung berlaku saat
+  // diunggah (tidak menunggu tombol Simpan Pengaturan).
+  async function berkasBranding(
+    jenis: "logo" | "favicon",
+    aksi: "unggah" | "hapus",
+    file?: File
+  ) {
+    if (!token) return;
+    setSibukBranding(true);
+    setPesan(null);
+    setGagal(null);
+    try {
+      let v: PengaturanPlatform;
+      if (aksi === "unggah") {
+        if (!file) return;
+        v =
+          jenis === "logo"
+            ? await apiMaster.unggahLogoGlobal(token, file)
+            : await apiMaster.unggahFaviconGlobal(token, file);
+      } else {
+        v =
+          jenis === "logo"
+            ? await apiMaster.hapusLogoGlobal(token)
+            : await apiMaster.hapusFaviconGlobal(token);
+      }
+      setCfg(v);
+      setPesan(
+        aksi === "unggah"
+          ? `Berkas ${jenis} global terpasang.`
+          : `Berkas ${jenis} global dibuang.`
+      );
+    } catch (e) {
+      setGagal(e instanceof Error ? e.message : "Gagal memproses berkas branding");
+    } finally {
+      setSibukBranding(false);
     }
   }
 
@@ -316,6 +371,155 @@ export default function PlatformPengaturanPage() {
             Daftarkan URL persis ini sebagai <i>Authorized redirect URI</i> di
             Google Cloud Console agar Login dengan Google (Fase 4) dapat
             bekerja.
+          </p>
+        </div>
+      </div>
+
+      <div className="card" style={{ marginBottom: 16 }}>
+        <h2 style={{ fontSize: 16, marginTop: 0 }}>Branding Global</h2>
+        <p className="hint" style={{ marginTop: 0 }}>
+          Judul, warna, logo & favicon bawaan platform. Nilai global{" "}
+          <b>hanya berlaku untuk perusahaan yang belum mengatur branding
+          sendiri</b> — perusahaan yang sudah punya nilai sendiri TIDAK
+          tertimpa. Kolom dikosongkan = kembali ke bawaan InvenTrack.
+          Halaman masuk & daftar juga memakai branding global ini.
+        </p>
+        <div
+          style={{
+            display: "flex",
+            gap: 8,
+            alignItems: "center",
+            border: "1px solid var(--line)",
+            borderRadius: 16,
+            padding: "10px 14px",
+            marginBottom: 12,
+          }}
+        >
+          <span
+            style={{
+              background: bPrimer || "#ea580c",
+              color: "#fff",
+              fontWeight: 600,
+              fontSize: 13,
+              padding: "7px 14px",
+              borderRadius: 999,
+            }}
+          >
+            {bJudul || "InvenTrack"}
+          </span>
+          <span
+            style={{
+              background: bSekunder || "#7c3aed",
+              color: "#fff",
+              fontWeight: 600,
+              fontSize: 13,
+              padding: "7px 14px",
+              borderRadius: 999,
+            }}
+          >
+            Aksen Sekunder
+          </span>
+          <span className="hint">Pratinjau warna & judul efektif global</span>
+        </div>
+        <div className="field">
+          <label htmlFor="bj">Judul Aplikasi Global</label>
+          <input
+            id="bj"
+            type="text"
+            maxLength={60}
+            placeholder="InvenTrack"
+            value={bJudul}
+            onChange={(e) => setBJudul(e.target.value)}
+          />
+        </div>
+        <div className="field">
+          <label>Warna Primer Global</label>
+          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+            <input
+              type="color"
+              value={bPrimer || "#ea580c"}
+              style={{ width: 54, height: 38, padding: 2, flex: "none" }}
+              onChange={(e) => setBPrimer(e.target.value)}
+            />
+            <input
+              type="text"
+              placeholder="#ea580c"
+              value={bPrimer}
+              onChange={(e) => setBPrimer(e.target.value)}
+            />
+          </div>
+        </div>
+        <div className="field">
+          <label>Warna Sekunder Global</label>
+          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+            <input
+              type="color"
+              value={bSekunder || "#7c3aed"}
+              style={{ width: 54, height: 38, padding: 2, flex: "none" }}
+              onChange={(e) => setBSekunder(e.target.value)}
+            />
+            <input
+              type="text"
+              placeholder="#7c3aed"
+              value={bSekunder}
+              onChange={(e) => setBSekunder(e.target.value)}
+            />
+          </div>
+        </div>
+        <div className="field">
+          <label>Logo & Favicon Global</label>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+            <label className="btn ghost small" style={{ cursor: "pointer" }}>
+              Unggah Logo
+              <input
+                type="file"
+                accept=".png,.jpg,.jpeg,.webp,.svg"
+                style={{ display: "none" }}
+                onChange={(e) => {
+                  void berkasBranding("logo", "unggah", e.target.files?.[0]);
+                  e.target.value = "";
+                }}
+              />
+            </label>
+            {cfg?.branding_logo_ada && (
+              <button
+                type="button"
+                className="btn ghost small"
+                disabled={sibukBranding}
+                onClick={() => void berkasBranding("logo", "hapus")}
+              >
+                Hapus Logo Global
+              </button>
+            )}
+            <label className="btn ghost small" style={{ cursor: "pointer" }}>
+              Unggah Favicon
+              <input
+                type="file"
+                accept=".png,.ico"
+                style={{ display: "none" }}
+                onChange={(e) => {
+                  void berkasBranding("favicon", "unggah", e.target.files?.[0]);
+                  e.target.value = "";
+                }}
+              />
+            </label>
+            {cfg?.branding_favicon_ada && (
+              <button
+                type="button"
+                className="btn ghost small"
+                disabled={sibukBranding}
+                onClick={() => void berkasBranding("favicon", "hapus")}
+              >
+                Hapus Favicon Global
+              </button>
+            )}
+          </div>
+          <p className="hint" style={{ margin: "6px 0 0" }}>
+            Logo PNG/JPG/WebP/SVG maks 1 MB; favicon PNG/ICO maks 256 KB.
+            Unggahan langsung berlaku (tanpa tombol Simpan).{" "}
+            {cfg?.branding_logo_ada
+              ? "Logo global sedang terpasang."
+              : "Belum ada logo global."}
           </p>
         </div>
       </div>

@@ -3336,3 +3336,126 @@ yang terlihat pengguna selain bug yang hilang — nomor dokumen
 setiap perusahaan tetap mulai dari 001 seperti sebelumnya.
 Temuan kosmetik subjudul "PT Nusantara Karya" (§26) tetap
 tidak diubah (di luar ruang lingkup perintah).
+
+## 28. Branding per Perusahaan & Branding Global Master (2026-10-31)
+
+Permintaan Zepi: setiap perusahaan dapat mengubah warna primer &
+sekunder UI, favicon, logo, dan judul/title websitenya — tampil
+untuk siapa pun yang masuk memakai akun perusahaan itu (bukan
+hanya Owner). Master dapat mengatur branding GLOBAL platform yang
+berlaku sebagai fallback: perusahaan yang sudah punya nilai sendiri
+TIDAK tertimpa.
+
+### 28.1 Model resolusi tiga lapis
+
+Satu sumber resolusi di backend: `BrandingService.Efektif`
+(`internal/service/branding_service.go`). Per elemen (judul, warna
+primer, warna sekunder, logo, favicon), nilai efektif dipilih dari
+lapis tertinggi yang mengaturnya:
+
+1. **Perusahaan** — tabel `settings` milik tenant (kunci
+   `branding.judul`, `branding.warna_primer`,
+   `branding.warna_sekunder`, `branding.logo_path`,
+   `branding.favicon_path`), pola penyimpanan yang sama dengan
+   Pengaturan Dinamis (bab 16) sehingga tidak ada tabel baru.
+2. **Global Master** — `platform_settings` (kunci `branding_judul`,
+   `branding_warna_primer`, `branding_warna_sekunder`,
+   `branding_logo_path`, `branding_favicon_path`), mengikuti pola
+   Fase 2: disimpan terenkripsi di DB seperti nilai platform lain,
+   walau isinya sendiri bukan rahasia (ditampilkan utuh di panel
+   Master, `/auth/me`, dan public-config).
+3. **Bawaan kode** — judul "InvenTrack", primer `#ea580c` (oranye
+   --primary yang memang sudah menjadi identitas aplikasi),
+   sekunder `#7c3aed`, tanpa logo/favicon khusus.
+
+Mengosongkan nilai perusahaan (atau global) berarti membuang
+barisnya — resolusi otomatis turun ke lapis berikutnya. Itulah
+mekanisme tombol "Kembalikan ke Bawaan Platform" di formulir Owner
+dan pengosongan kolom di panel Master.
+
+### 28.2 Endpoint & berkas
+
+- Tenant: `GET /pengaturan/branding` (izin `settings.view`) membalas
+  `{efektif, perusahaan, global}` agar formulir tahu elemen mana
+  yang sedang diwarisi; `PUT /pengaturan/branding` (izin
+  `settings.update`) dengan semantik per field: tidak dikirim =
+  tidak diubah, `""` = buang nilai perusahaan, nilai = validasi
+  (judul 1–60 karakter; warna wajib hex `#RRGGBB`, dinormalkan
+  huruf kecil) lalu simpan. Perubahan tercatat di log aktivitas
+  (`BRANDING_UPDATE` / `BRANDING_UPLOAD`).
+- Berkas mengikuti pola EvidenceService: disimpan di
+  `uploads/branding/` di luar database (nama tetap per pemilik:
+  `company-<id>-logo.<ext>`, `global-logo.<ext>`, dst.), database
+  hanya menyimpan path relatif. Logo: PNG/JPG/WebP/SVG maks 1 MB;
+  favicon: PNG/ICO maks 256 KB. Isi berkas diperiksa dari *magic
+  bytes*-nya terhadap format yang diklaim ekstensi (teks berganti
+  nama ditolak 422). Unggah/hapus perusahaan:
+  `POST|DELETE /pengaturan/branding/logo|favicon` (`settings.update`);
+  global: `POST|DELETE /master/pengaturan/branding/logo|favicon`
+  (RequireMaster); nilai teks global lewat `PUT /master/pengaturan`
+  yang diperluas (semantik branding sengaja berbeda dari kredensial:
+  `""` = buang, karena panel perlu cara mengosongkan global).
+- Penyajian: `GET /branding/logo|favicon` (ber-token, tenant dari
+  konteks — berkas efektif perusahaan → global, 404 anggun bila
+  tidak ada) dan `GET /platform/branding/logo|favicon` (publik,
+  global saja). Semua berkas branding disajikan dengan
+  `Content-Security-Policy: script-src 'none'; sandbox` agar logo
+  SVG unggahan tidak menjadi vektor skrip di origin API.
+- Middleware `WajibJSON` diperhalus: pengecualian 415 tidak lagi
+  menunjuk path `/evidence` secara khusus, melainkan membebaskan
+  `multipart/form-data` secara umum — unggahan branding adalah
+  jalur multipart kedua, dan maksud middleware ini menangkap JSON
+  salah label, bukan multipart.
+
+### 28.3 Paparan ke frontend
+
+- `/auth/me` & login kini memuat `branding` efektif (ditempel
+  `SaasService.PerkayaUser` lewat `SaasService.Branding`): tenant
+  menerima branding perusahaannya, Master menerima branding global.
+- `GET /platform/public-config` memuat `branding` lapisan global
+  saja (lihat keputusan di 28.4).
+- `lib/branding.ts` menerapkan: variabel CSS `--primary` &
+  `--secondary` di akar dokumen, `document.title`, dan favicon
+  (diambil sebagai blob ber-token → object URL). AppShell &
+  MasterShell menampilkan logo efektif di sidebar (diambil sebagai
+  blob) atau lencana inisial judul; judul efektif menjadi nama
+  merek sidebar, nama perusahaan tetap tampil sebagai konteks.
+- Formulir: kartu **Branding Aplikasi** di Pengaturan tenant
+  (`components/BrandingCard.tsx`) — pratinjau langsung dari draf
+  (logo, judul, contoh tombol primer & aksen sekunder), pemilih
+  warna + teks hex, unggah/hapus logo & favicon, keterangan
+  warisan per elemen; kartu **Branding Global** di Pengaturan
+  Platform Master dengan catatan tegas bahwa global tidak menimpa
+  perusahaan.
+
+### 28.4 Keputusan: halaman pra-login memakai branding global
+
+Halaman masuk & daftar menerapkan branding dari public-config —
+hanya lapisan global. Perusahaan pengguna belum diketahui sebelum
+ia masuk, jadi tidak ada cara sah menampilkan branding perusahaan
+di sana; sesudah login, `/auth/me` mengambil alih dengan branding
+perusahaannya. Keputusan ini juga berarti halaman login adalah
+wajah platform (Master), bukan wajah tenant.
+
+### 28.5 Verifikasi
+
+- Seksi e2e **S34 (53 pemeriksaan)**: bawaan kode; Owner A mengatur
+  judul+warna → `/auth/me` A berubah, B tidak; **akun turunan A
+  melihat branding yang sama** (bukan hanya Owner); validasi hex &
+  judul → 422; Pegawai tanpa `settings.update`/`settings.view` →
+  403; Master mengatur global → B mewarisi, **A tidak tertimpa**
+  (judul & warna dibuktikan terpisah); A mengosongkan nilainya →
+  A ikut global; unggah logo & favicon PNG → tersaji `image/png`
+  dari jalur tenant, warisan global tersaji di jalur tenant B dan
+  jalur publik, hapus → 404; berkas bukan gambar → 422; token
+  tenant ke endpoint branding Master → 403. Regresi gabungan
+  **870/870** (817 warisan + 53 baru).
+- Uji browser Chromium lokal (16/16 langkah, 0 error konsol):
+  Owner mengatur judul "UjiBrowser Co" + primer `#db2777` lewat UI
+  dan mengunggah logo → sesudah muat ulang, `--primary` terhitung
+  `#db2777`, gaya tombol primer `rgb(219, 39, 119)`, judul tab &
+  merek sidebar "UjiBrowser Co", logo tampil di sidebar; Master
+  mengatur global "Global Berbeda" + `#dc2626` → perusahaan uji
+  tetap pada nilainya sendiri, perusahaan polos berubah mengikuti
+  global. Data & berkas uji dibersihkan; database utama kembali
+  ke seed bersih.

@@ -85,6 +85,9 @@ type User struct {
 	JenisAkun  string             `gorm:"-" json:"jenis_akun,omitempty"`
 	Perusahaan *PerusahaanRingkas `gorm:"-" json:"perusahaan,omitempty"`
 	Langganan  *LanggananRingkas  `gorm:"-" json:"langganan,omitempty"`
+	// Branding efektif konteks akun ini (BrandingService): tenant →
+	// branding perusahaannya, Master → branding global platform.
+	Branding *BrandingEfektif `gorm:"-" json:"branding,omitempty"`
 }
 
 // TableName memetakan User ke tabel users.

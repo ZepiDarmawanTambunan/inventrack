@@ -37,6 +37,13 @@ func (r *SettingRepo) Find(companyID int64, key string) (*models.Setting, error)
 	return &s, nil
 }
 
+// Delete membuang satu baris pengaturan milik tenant (kunci yang
+// tidak ada diabaikan) — dipakai branding untuk "kembalikan ke
+// warisan": tanpa baris, nilai efektif turun ke lapis berikutnya.
+func (r *SettingRepo) Delete(companyID int64, key string) error {
+	return r.DB.Delete(&models.Setting{}, "company_id = ? AND setting_key = ?", companyID, key).Error
+}
+
 // Upsert menyimpan nilai satu kunci milik tenant (insert atau update
 // pada konflik (company_id, setting_key)), sekaligus mencatat tipe,
 // keterangan, dan pengubahnya.

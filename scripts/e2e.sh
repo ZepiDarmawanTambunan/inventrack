@@ -2598,6 +2598,147 @@ check_contains "S33 sisipan SQL duplikat (company_id, opname_no) yang sama ditol
 bersih_perusahaan "PT Uji S33 Dokumen"
 
 # =============================================================================
+section "S34 — Branding per perusahaan + global Master (judul, warna, logo, favicon)"
+# =============================================================================
+# Yang dikunci di sini: resolusi tiga lapis branding (perusahaan →
+# global Master → bawaan kode) yang dibuktikan lewat /auth/me &
+# public-config; global TIDAK menimpa nilai perusahaan; mengosongkan
+# nilai perusahaan mengembalikan warisan; validasi hex/judul 422;
+# akun tanpa settings.update 403; unggah logo/favicon + penyajian
+# berkas efektif + penolakan berkas bukan gambar; token tenant ke
+# endpoint branding Master 403.
+MASTER_T="$(login master@inventrack.local)"
+req POST /auth/register "" '{"nama_perusahaan":"PT Uji Branding A","nama":"Andini Branding","email":"ownera34@uji.local","kata_sandi":"inventrack123"}'
+check_eq "S34 register perusahaan A → 201" "201" "$CODE"
+OA34="$(jqget '.data.token // empty')"
+req POST /auth/register "" '{"nama_perusahaan":"PT Uji Branding B","nama":"Bimo Branding","email":"ownerb34@uji.local","kata_sandi":"inventrack123"}'
+check_eq "S34 register perusahaan B → 201" "201" "$CODE"
+OB34="$(jqget '.data.token // empty')"
+
+# Bawaan kode sebelum siapa pun mengatur apa pun.
+req GET /auth/me "$OA34"
+check_eq "S34 bawaan judul A = InvenTrack" "InvenTrack" "$(jqget '.data.branding.judul')"
+check_eq "S34 bawaan warna primer A = #ea580c" "#ea580c" "$(jqget '.data.branding.warna_primer')"
+check_eq "S34 bawaan warna sekunder A = #7c3aed" "#7c3aed" "$(jqget '.data.branding.warna_sekunder')"
+check_eq "S34 bawaan logo A belum ada" "false" "$(jqget '.data.branding.logo_ada')"
+
+# (1) Owner A mengatur judul + warna perusahaannya.
+req PUT /pengaturan/branding "$OA34" '{"judul":"Branding Uji A","warna_primer":"#7C3AED","warna_sekunder":"#059669"}'
+check_eq "S34 PUT branding A → 200" "200" "$CODE"
+check_eq "S34 warna primer ternormalisasi huruf kecil" "#7c3aed" "$(jqget '.data.efektif.warna_primer')"
+req GET /auth/me "$OA34"
+check_eq "S34 /auth/me A memuat judul sendiri" "Branding Uji A" "$(jqget '.data.branding.judul')"
+check_eq "S34 /auth/me A memuat warna sekunder sendiri" "#059669" "$(jqget '.data.branding.warna_sekunder')"
+req GET /auth/me "$OB34"
+check_eq "S34 /auth/me B tidak ikut berubah (judul)" "InvenTrack" "$(jqget '.data.branding.judul')"
+check_eq "S34 /auth/me B tidak ikut berubah (warna)" "#ea580c" "$(jqget '.data.branding.warna_primer')"
+
+# Branding menempel ke PERUSAHAAN: akun turunan A melihat yang sama.
+req POST /users "$OA34" '{"nama":"Staf Branding","email":"staf34@uji.local","kata_sandi":"inventrack123","peran":"Pegawai"}'
+check_eq "S34 Owner A membuat akun turunan → 201" "201" "$CODE"
+STAF34="$(login staf34@uji.local)"
+req GET /auth/me "$STAF34"
+check_eq "S34 akun turunan A melihat branding perusahaan" "Branding Uji A" "$(jqget '.data.branding.judul')"
+
+# (4) Validasi: warna bukan hex → 422; judul > 60 karakter → 422;
+# akun tanpa izin settings.update (Pegawai) → 403.
+req PUT /pengaturan/branding "$OA34" '{"warna_primer":"ungu"}'
+check_eq "S34 warna bukan hex → 422" "422" "$CODE"
+req PUT /pengaturan/branding "$OA34" '{"warna_sekunder":"#12345"}'
+check_eq "S34 warna hex pendek → 422" "422" "$CODE"
+J61="$(printf 'J%.0s' $(seq 1 61))"
+req PUT /pengaturan/branding "$OA34" "{\"judul\":\"$J61\"}"
+check_eq "S34 judul 61 karakter → 422" "422" "$CODE"
+req PUT /pengaturan/branding "$STAF34" '{"judul":"Dibajak Staf"}'
+check_eq "S34 Pegawai tanpa settings.update PUT branding → 403" "403" "$CODE"
+req GET /pengaturan/branding "$STAF34"
+check_eq "S34 Pegawai tanpa settings.view GET branding → 403" "403" "$CODE"
+req GET /auth/me "$OA34"
+check_eq "S34 nilai A utuh sesudah percobaan tak sah" "Branding Uji A" "$(jqget '.data.branding.judul')"
+
+# (2) Master mengatur branding GLOBAL → B mewarisi; A TIDAK tertimpa.
+req PUT /master/pengaturan "$MASTER_T" '{"branding_judul":"Global Uji","branding_warna_primer":"#DC2626","branding_warna_sekunder":"#0ea5e9"}'
+check_eq "S34 Master PUT branding global → 200" "200" "$CODE"
+check_eq "S34 GET Master memuat branding global" "Global Uji" "$(jqget '.data.branding_judul')"
+req GET /auth/me "$OB34"
+check_eq "S34 B mewarisi judul global" "Global Uji" "$(jqget '.data.branding.judul')"
+check_eq "S34 B mewarisi warna primer global (ternormalisasi)" "#dc2626" "$(jqget '.data.branding.warna_primer')"
+req GET /auth/me "$OA34"
+check_eq "S34 A TIDAK tertimpa global (judul)" "Branding Uji A" "$(jqget '.data.branding.judul')"
+check_eq "S34 A TIDAK tertimpa global (warna)" "#7c3aed" "$(jqget '.data.branding.warna_primer')"
+req GET /platform/public-config ""
+check_eq "S34 public-config memuat branding global" "Global Uji" "$(jqget '.data.branding.judul')"
+check_eq "S34 public-config warna global" "#dc2626" "$(jqget '.data.branding.warna_primer')"
+
+# (3) A mengosongkan nilainya → ikut mewarisi global.
+req PUT /pengaturan/branding "$OA34" '{"judul":"","warna_primer":"","warna_sekunder":""}'
+check_eq "S34 PUT kosongkan branding A → 200" "200" "$CODE"
+req GET /auth/me "$OA34"
+check_eq "S34 A kini mewarisi judul global" "Global Uji" "$(jqget '.data.branding.judul')"
+check_eq "S34 A kini mewarisi warna global" "#dc2626" "$(jqget '.data.branding.warna_primer')"
+req GET /pengaturan/branding "$OA34"
+check_eq "S34 mentah perusahaan A kosong sesudah dikosongkan" "" "$(jqget '.data.perusahaan.judul')"
+check_eq "S34 mentah global tetap Global Uji" "Global Uji" "$(jqget '.data.global.judul')"
+
+# (5) Berkas: unggah logo & favicon perusahaan, sajian efektif,
+# warisan global, dan penolakan berkas bukan gambar.
+printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==' | base64 -d > "$TMP/logo34.png"
+printf 'ini bukan gambar' > "$TMP/bukan34.png"
+upb() { # token path berkas
+  local out
+  out="$(curl -s -w '\n%{http_code}' -X POST "$API$2" -H "Authorization: Bearer $1" -F "berkas=@$3")"
+  CODE="$(printf '%s' "$out" | tail -n 1)"
+  BODY="$(printf '%s' "$out" | sed '$d')"
+}
+upb "$OA34" /pengaturan/branding/logo "$TMP/logo34.png"
+check_eq "S34 unggah logo PNG A → 200" "200" "$CODE"
+check_eq "S34 logo_ada A menyala" "true" "$(jqget '.data.perusahaan.logo_ada')"
+CT34="$(curl -s -o /dev/null -w '%{content_type}' -H "Authorization: Bearer $OA34" "$API/branding/logo")"
+check_eq "S34 GET /branding/logo A → image/png" "image/png" "$CT34"
+upb "$OA34" /pengaturan/branding/favicon "$TMP/logo34.png"
+check_eq "S34 unggah favicon PNG A → 200" "200" "$CODE"
+CT34="$(curl -s -o /dev/null -w '%{content_type}' -H "Authorization: Bearer $OA34" "$API/branding/favicon")"
+check_eq "S34 GET /branding/favicon A → image/png" "image/png" "$CT34"
+upb "$OA34" /pengaturan/branding/logo "$TMP/bukan34.png"
+check_eq "S34 unggah berkas bukan gambar → 422" "422" "$CODE"
+upb "$STAF34" /pengaturan/branding/logo "$TMP/logo34.png"
+check_eq "S34 Pegawai unggah logo → 403" "403" "$CODE"
+req DELETE /pengaturan/branding/logo "$OA34"
+check_eq "S34 hapus logo A → 200" "200" "$CODE"
+CT34="$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $OA34" "$API/branding/logo")"
+check_eq "S34 GET logo A sesudah hapus (belum ada global) → 404" "404" "$CT34"
+# Logo global Master: B (dan A) mewarisinya; jalur publik pun menyajikan.
+upb "$MASTER_T" /master/pengaturan/branding/logo "$TMP/logo34.png"
+check_eq "S34 Master unggah logo global → 200" "200" "$CODE"
+check_eq "S34 view Master memuat branding_logo_ada" "true" "$(jqget '.data.branding_logo_ada')"
+CT34="$(curl -s -o /dev/null -w '%{content_type}' -H "Authorization: Bearer $OB34" "$API/branding/logo")"
+check_eq "S34 B menyajikan logo warisan global" "image/png" "$CT34"
+CT34="$(curl -s -o /dev/null -w '%{content_type}' "$API/platform/branding/logo")"
+check_eq "S34 jalur publik menyajikan logo global" "image/png" "$CT34"
+req DELETE /master/pengaturan/branding/logo "$MASTER_T"
+check_eq "S34 Master hapus logo global → 200" "200" "$CODE"
+CT34="$(curl -s -o /dev/null -w '%{http_code}' "$API/platform/branding/logo")"
+check_eq "S34 jalur publik sesudah hapus → 404" "404" "$CT34"
+# Favicon A masih ada; hapus → 404.
+req DELETE /pengaturan/branding/favicon "$OA34"
+check_eq "S34 hapus favicon A → 200" "200" "$CODE"
+CT34="$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $OA34" "$API/branding/favicon")"
+check_eq "S34 GET favicon A sesudah hapus → 404" "404" "$CT34"
+
+# (6) Token tenant ke endpoint branding Master → 403.
+req PUT /master/pengaturan "$OA34" '{"branding_judul":"Dibajak"}'
+check_eq "S34 tenant PUT branding global → 403" "403" "$CODE"
+upb "$OA34" /master/pengaturan/branding/logo "$TMP/logo34.png"
+check_eq "S34 tenant unggah logo global → 403" "403" "$CODE"
+
+# Pembersihan S34: global dikosongkan, perusahaan uji dihapus.
+req PUT /master/pengaturan "$MASTER_T" '{"branding_judul":"","branding_warna_primer":"","branding_warna_sekunder":""}' >/dev/null
+req GET /platform/public-config ""
+check_eq "S34 public-config kembali bawaan sesudah pembersihan" "InvenTrack" "$(jqget '.data.branding.judul')"
+bersih_perusahaan "PT Uji Branding A"
+bersih_perusahaan "PT Uji Branding B"
+
+# =============================================================================
 echo
 echo "==================================================================="
 TOTAL=$((PASS+FAIL))

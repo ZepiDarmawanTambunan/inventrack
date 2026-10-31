@@ -64,6 +64,12 @@ func New(cfg config.Config, h *handler.Handler) *gin.Engine {
 	// desain (server key/secret TIDAK pernah ikut). Boleh publik
 	// juga berarti bebas dari SubscriptionGuard.
 	e.GET("/api/v1/platform/public-config", h.PublicConfig)
+	// Berkas branding GLOBAL publik (2026-10-31): logo & favicon
+	// untuk halaman pra-login (masuk/daftar) — perusahaan pengguna
+	// belum diketahui sebelum login, jadi yang disajikan hanya
+	// lapisan global Master. 404 anggun bila belum diatur.
+	e.GET("/api/v1/platform/branding/logo", h.PublicBrandingLogo)
+	e.GET("/api/v1/platform/branding/favicon", h.PublicBrandingFavicon)
 
 	// Pemeriksa langganan untuk SubscriptionGuard — nil bila layanan
 	// SaaS tidak terpasang (guard nonaktif; pemakaian tes lama).
@@ -103,6 +109,12 @@ func New(cfg config.Config, h *handler.Handler) *gin.Engine {
 		// & Google — GET selalu ter-masking, PUT parsial.
 		masterGrp.GET("/pengaturan", h.MasterGetPengaturan)
 		masterGrp.PUT("/pengaturan", h.MasterPutPengaturan)
+		// Branding global Master: unggah/hapus logo & favicon
+		// global (nilai teksnya lewat GET/PUT /pengaturan di atas).
+		masterGrp.POST("/pengaturan/branding/logo", h.MasterUploadBrandingLogo)
+		masterGrp.DELETE("/pengaturan/branding/logo", h.MasterDeleteBrandingLogo)
+		masterGrp.POST("/pengaturan/branding/favicon", h.MasterUploadBrandingFavicon)
+		masterGrp.DELETE("/pengaturan/branding/favicon", h.MasterDeleteBrandingFavicon)
 		// Ganti kata sandi Master (lanjutan SaaS — menutup celah
 		// §22.11): verifikasi sandi saat ini di service; sesi tetap
 		// hidup sesudahnya.
@@ -161,6 +173,12 @@ func New(cfg config.Config, h *handler.Handler) *gin.Engine {
 			tenant.GET("/items", middleware.RequirePermission(rbac.MenuPerm("inventaris")), h.ListItems)
 			tenant.GET("/items/:id", middleware.RequirePermission(rbac.MenuPerm("inventaris")), h.GetItem)
 			tenant.GET("/logs", middleware.RequirePermission("logs.view"), h.ListLogs)
+			// Berkas branding efektif perusahaan pemanggil
+			// (perusahaan → global) — cukup login, seperti
+			// referensi lintas modul: semua akun perusahaan
+			// melihat branding perusahaannya.
+			tenant.GET("/branding/logo", h.GetBrandingLogo)
+			tenant.GET("/branding/favicon", h.GetBrandingFavicon)
 			// Referensi formulir lintas modul — cukup login.
 			tenant.GET("/locations", h.ListLocations)
 			tenant.GET("/categories", h.ListCategories)
@@ -290,6 +308,15 @@ func New(cfg config.Config, h *handler.Handler) *gin.Engine {
 
 			tenant.GET("/settings", middleware.RequirePermission("settings.view"), h.GetSettings)
 			tenant.PUT("/settings", middleware.RequirePermission("settings.update"), h.UpdateSettings)
+
+			// Branding perusahaan: baca = settings.view, ubah &
+			// unggah/hapus berkas = settings.update (bawaan: Owner).
+			tenant.GET("/pengaturan/branding", middleware.RequirePermission("settings.view"), h.GetBrandingPengaturan)
+			tenant.PUT("/pengaturan/branding", middleware.RequirePermission("settings.update"), h.PutBrandingPengaturan)
+			tenant.POST("/pengaturan/branding/logo", middleware.RequirePermission("settings.update"), h.UploadBrandingLogo)
+			tenant.DELETE("/pengaturan/branding/logo", middleware.RequirePermission("settings.update"), h.DeleteBrandingLogo)
+			tenant.POST("/pengaturan/branding/favicon", middleware.RequirePermission("settings.update"), h.UploadBrandingFavicon)
+			tenant.DELETE("/pengaturan/branding/favicon", middleware.RequirePermission("settings.update"), h.DeleteBrandingFavicon)
 		}
 	}
 

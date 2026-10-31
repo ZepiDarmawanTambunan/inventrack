@@ -38,6 +38,36 @@ export interface KonfigurasiPublik {
   google_terkonfigurasi: boolean;
   google_client_id: string;
   google_aktif?: boolean;
+  /** Branding efektif konteks pra-login: lapisan global Master
+   *  (perusahaan belum diketahui sebelum masuk). */
+  branding?: BrandingInfo;
+}
+
+/** Branding UI efektif (resolusi perusahaan → global → bawaan kode). */
+export interface BrandingInfo {
+  judul: string;
+  warna_primer: string;
+  warna_sekunder: string;
+  logo_ada: boolean;
+  favicon_ada: boolean;
+  logo_url?: string;
+  favicon_url?: string;
+}
+
+/** Nilai branding mentah satu lapis (perusahaan / global). */
+export interface NilaiBranding {
+  judul: string;
+  warna_primer: string;
+  warna_sekunder: string;
+  logo_ada: boolean;
+  favicon_ada: boolean;
+}
+
+/** Respons GET /pengaturan/branding. */
+export interface BrandingView {
+  efektif: BrandingInfo;
+  perusahaan: NilaiBranding;
+  global: NilaiBranding;
 }
 
 /** Status billing perusahaan sendiri (GET /billing/status). */
@@ -177,6 +207,12 @@ export interface PengaturanPlatform {
   /** Fase 4: redirect_uri efektif dari konfigurasi server —
    *  daftarkan persis di Google Cloud Console. */
   google_redirect_uri?: string;
+  /** Branding global (nilai mentah lapisan Master; "" = belum diatur). */
+  branding_judul?: string;
+  branding_warna_primer?: string;
+  branding_warna_sekunder?: string;
+  branding_logo_ada?: boolean;
+  branding_favicon_ada?: boolean;
 }
 
 /** Body PUT /master/pengaturan (parsial; kosong = tidak berubah). */
@@ -187,6 +223,11 @@ export interface PengaturanPlatformInput {
   google_client_id?: string;
   google_client_secret?: string;
   google_aktif?: boolean;
+  /** Branding global teks: tidak dikirim = tidak berubah;
+   *  "" = dibuang (kembali ke bawaan kode); nilai = divalidasi server. */
+  branding_judul?: string;
+  branding_warna_primer?: string;
+  branding_warna_sekunder?: string;
   hapus_midtrans_server_key?: boolean;
   hapus_midtrans_client_key?: boolean;
   hapus_google_client_id?: boolean;
@@ -260,6 +301,9 @@ export interface User {
   perusahaan?: { id: number; nama: string };
   /** SaaS: status langganan efektif perusahaan (tidak ada untuk Master). */
   langganan?: LanggananInfo;
+  /** Branding efektif: tenant → branding perusahaannya (berlaku
+   *  untuk semua akun perusahaan), Master → branding global. */
+  branding?: BrandingInfo;
 }
 
 /** Peran & matriks izinnya (RBAC dinamis, dikelola Owner). */
@@ -638,6 +682,17 @@ export const apiMaster = {
     }
     return body.data as { pesan: string };
   },
+
+  // Branding global: unggah/hapus logo & favicon global (teksnya
+  // lewat simpanPengaturan dengan field branding_*).
+  unggahLogoGlobal: (token: string, file: File) =>
+    unggahBerkas<PengaturanPlatform>(token, "/master/pengaturan/branding/logo", file),
+  unggahFaviconGlobal: (token: string, file: File) =>
+    unggahBerkas<PengaturanPlatform>(token, "/master/pengaturan/branding/favicon", file),
+  hapusLogoGlobal: (token: string) =>
+    request<PengaturanPlatform>("/master/pengaturan/branding/logo", token, { method: "DELETE" }),
+  hapusFaviconGlobal: (token: string) =>
+    request<PengaturanPlatform>("/master/pengaturan/branding/favicon", token, { method: "DELETE" }),
 
   daftarPerusahaan: (token: string, p: { q?: string; status?: string; halaman?: number }) => {
     const u = new URLSearchParams();
@@ -1208,6 +1263,59 @@ export const apiSettings = {
   list: (token: string) => request<SettingItem[]>("/settings", token),
   update: (token: string, payload: Record<string, string>) =>
     request<UpdateSettingsResult>("/settings", token, { method: "PUT", body: JSON.stringify(payload) }),
+};
+
+/** Unggah satu berkas multipart (field "berkas") ke endpoint API. */
+async function unggahBerkas<T>(token: string, path: string, file: File): Promise<T> {
+  const fd = new FormData();
+  fd.append("berkas", file);
+  const res = await fetch(`${API_URL}/api/v1${path}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+    body: fd,
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    if (res.status === 401) sesiBerakhir(token);
+    throw new Error(body.error || `Unggahan gagal (${res.status})`);
+  }
+  return body.data as T;
+}
+
+/** Ambil berkas (logo/favicon branding) sebagai object URL blob —
+ *  endpoint tenant ber-token sehingga <img src> polos tidak bisa. */
+export async function ambilBlobURL(token: string | null, path: string): Promise<string | null> {
+  try {
+    const url = path.startsWith("/api/v1") ? `${API_URL}${path}` : `${API_URL}/api/v1${path}`;
+    const res = await fetch(url, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) return null;
+    return URL.createObjectURL(await res.blob());
+  } catch {
+    return null;
+  }
+}
+
+/** Branding perusahaan (Pengaturan → Branding). */
+export const apiBranding = {
+  lihat: (token: string) => request<BrandingView>("/pengaturan/branding", token),
+  simpan: (
+    token: string,
+    b: { judul?: string; warna_primer?: string; warna_sekunder?: string }
+  ) =>
+    request<BrandingView>("/pengaturan/branding", token, {
+      method: "PUT",
+      body: JSON.stringify(b),
+    }),
+  unggahLogo: (token: string, file: File) =>
+    unggahBerkas<BrandingView>(token, "/pengaturan/branding/logo", file),
+  unggahFavicon: (token: string, file: File) =>
+    unggahBerkas<BrandingView>(token, "/pengaturan/branding/favicon", file),
+  hapusLogo: (token: string) =>
+    request<BrandingView>("/pengaturan/branding/logo", token, { method: "DELETE" }),
+  hapusFavicon: (token: string) =>
+    request<BrandingView>("/pengaturan/branding/favicon", token, { method: "DELETE" }),
 };
 
 // Format Rupiah untuk tampilan: "Rp 18.500.000" (dengan spasi).

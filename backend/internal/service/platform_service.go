@@ -16,6 +16,7 @@ package service
 import (
 	"strings"
 
+	"inventrack/backend/internal/models"
 	"inventrack/backend/internal/repository"
 	"inventrack/backend/internal/util"
 )
@@ -33,6 +34,18 @@ const (
 	// (nonaktif). Baris yang BELUM ada berarti AKTIF (perilaku
 	// sebelum saklar ini ada tidak berubah).
 	KunciGoogleAktif = "google_aktif"
+	// Branding GLOBAL platform (2026-10-31): lapis tengah resolusi
+	// branding — berlaku hanya untuk elemen yang belum diatur
+	// perusahaan sendiri. Isinya BUKAN rahasia (ditampilkan utuh
+	// di panel Master & public-config); disimpan mengikuti pola
+	// platform_settings yang sama demi kesederhanaan (terenkripsi
+	// di DB seperti nilai platform lainnya). Path logo/favicon
+	// adalah path relatif di folder uploads.
+	KunciBrandingJudul         = "branding_judul"
+	KunciBrandingWarnaPrimer   = "branding_warna_primer"
+	KunciBrandingWarnaSekunder = "branding_warna_sekunder"
+	KunciBrandingLogoPath      = "branding_logo_path"
+	KunciBrandingFaviconPath   = "branding_favicon_path"
 )
 
 // ModeMidtrans yang sah.
@@ -63,6 +76,13 @@ type NilaiPlatform struct {
 	// seperti sebelum saklar dikenalkan); false hanya bila
 	// Master secara eksplisit menonaktifkannya.
 	GoogleAktif bool
+	// Branding global (lapis tengah resolusi branding): nilai
+	// mentah yang diatur Master; "" = belum diatur.
+	BrandingJudul         string
+	BrandingWarnaPrimer   string
+	BrandingWarnaSekunder string
+	BrandingLogoPath      string
+	BrandingFaviconPath   string
 }
 
 // MidtransTerkonfigurasi: checkout hanya mungkin bila server key
@@ -112,6 +132,12 @@ func (s *PlatformSettingsService) Ambil() (*NilaiPlatform, error) {
 		// Saklar Google: hanya nilai eksplisit "0" yang mematikan;
 		// baris belum ada / nilai lain = aktif (bawaan lama).
 		GoogleAktif: baca(KunciGoogleAktif) != "0",
+		// Branding global: nilai polos (bukan rahasia).
+		BrandingJudul:         baca(KunciBrandingJudul),
+		BrandingWarnaPrimer:   baca(KunciBrandingWarnaPrimer),
+		BrandingWarnaSekunder: baca(KunciBrandingWarnaSekunder),
+		BrandingLogoPath:      baca(KunciBrandingLogoPath),
+		BrandingFaviconPath:   baca(KunciBrandingFaviconPath),
 	}
 	if n.MidtransMode != ModeProduction {
 		n.MidtransMode = ModeSandbox
@@ -156,6 +182,14 @@ type PengaturanMasterView struct {
 	// redirect_uri yang dipakai alur OAuth & harus didaftarkan
 	// di Google Cloud Console.
 	GoogleRedirectURI string `json:"google_redirect_uri,omitempty"`
+	// Branding global: nilai mentah lapisan Master ("" = belum
+	// diatur) — BUKAN rahasia, ditampilkan utuh untuk formulir
+	// Branding Global di panel.
+	BrandingJudul         string `json:"branding_judul"`
+	BrandingWarnaPrimer   string `json:"branding_warna_primer"`
+	BrandingWarnaSekunder string `json:"branding_warna_sekunder"`
+	BrandingLogoAda       bool   `json:"branding_logo_ada"`
+	BrandingFaviconAda    bool   `json:"branding_favicon_ada"`
 }
 
 // UntukMaster menyusun tampilan pengaturan yang aman untuk Master.
@@ -165,12 +199,17 @@ func (s *PlatformSettingsService) UntukMaster() (*PengaturanMasterView, error) {
 		return nil, err
 	}
 	return &PengaturanMasterView{
-		MidtransMode:       n.MidtransMode,
-		MidtransServerKey:  statusDari(n.MidtransServerKey),
-		MidtransClientKey:  statusDari(n.MidtransClientKey),
-		GoogleClientID:     n.GoogleClientID,
-		GoogleClientSecret: statusDari(n.GoogleClientSecret),
-		GoogleAktif:        n.GoogleAktif,
+		MidtransMode:          n.MidtransMode,
+		MidtransServerKey:     statusDari(n.MidtransServerKey),
+		MidtransClientKey:     statusDari(n.MidtransClientKey),
+		GoogleClientID:        n.GoogleClientID,
+		GoogleClientSecret:    statusDari(n.GoogleClientSecret),
+		GoogleAktif:           n.GoogleAktif,
+		BrandingJudul:         n.BrandingJudul,
+		BrandingWarnaPrimer:   n.BrandingWarnaPrimer,
+		BrandingWarnaSekunder: n.BrandingWarnaSekunder,
+		BrandingLogoAda:       n.BrandingLogoPath != "",
+		BrandingFaviconAda:    n.BrandingFaviconPath != "",
 	}, nil
 }
 
@@ -189,6 +228,11 @@ type KonfigurasiPublik struct {
 	GoogleTerkonfigurasi bool   `json:"google_terkonfigurasi"`
 	GoogleAktif          bool   `json:"google_aktif"`
 	GoogleClientID       string `json:"google_client_id"`
+	// Branding untuk keadaan BELUM login (halaman masuk/daftar):
+	// hanya lapisan GLOBAL yang masuk akal di sini — perusahaan
+	// pengguna belum diketahui sebelum ia masuk. Sesudah login,
+	// /auth/me membawa branding efektif perusahaannya sendiri.
+	Branding *models.BrandingEfektif `json:"branding"`
 }
 
 // UntukPublik menyusun konfigurasi publik dari pengaturan platform.
@@ -197,6 +241,13 @@ func (s *PlatformSettingsService) UntukPublik() (*KonfigurasiPublik, error) {
 	if err != nil {
 		return nil, err
 	}
+	glo := NilaiBranding{
+		Judul: n.BrandingJudul, WarnaPrimer: n.BrandingWarnaPrimer,
+		WarnaSekunder: n.BrandingWarnaSekunder,
+		LogoAda:       n.BrandingLogoPath != "",
+		FaviconAda:    n.BrandingFaviconPath != "",
+	}
+	branding := resolusi(NilaiBranding{}, glo, true)
 	return &KonfigurasiPublik{
 		MidtransTerkonfigurasi: n.MidtransTerkonfigurasi(),
 		MidtransClientKey:      n.MidtransClientKey,
@@ -204,6 +255,7 @@ func (s *PlatformSettingsService) UntukPublik() (*KonfigurasiPublik, error) {
 		GoogleTerkonfigurasi:   n.GoogleBolehDipakai(),
 		GoogleAktif:            n.GoogleAktif,
 		GoogleClientID:         n.GoogleClientID,
+		Branding:               &branding,
 	}, nil
 }
 
@@ -224,11 +276,18 @@ type PengaturanInput struct {
 	// GoogleAktif: saklar Login Google — nil = tidak diubah;
 	// true/false disimpan sebagai baris google_aktif ("1"/"0").
 	// Mematikan saklar TIDAK menghapus Client ID/Secret.
-	GoogleAktif             *bool `json:"google_aktif"`
-	HapusMidtransServerKey  bool  `json:"hapus_midtrans_server_key"`
-	HapusMidtransClientKey  bool  `json:"hapus_midtrans_client_key"`
-	HapusGoogleClientID     bool  `json:"hapus_google_client_id"`
-	HapusGoogleClientSecret bool  `json:"hapus_google_client_secret"`
+	GoogleAktif *bool `json:"google_aktif"`
+	// Branding global (teks): semantiknya SENGAJA berbeda dari
+	// kredensial — nil = tidak diubah; "" = DIBUANG (global kembali
+	// ke bawaan kode); nilai = divalidasi (judul 1–60, warna hex)
+	// lalu disimpan. Panel memang perlu cara mengosongkan global.
+	BrandingJudul           *string `json:"branding_judul"`
+	BrandingWarnaPrimer     *string `json:"branding_warna_primer"`
+	BrandingWarnaSekunder   *string `json:"branding_warna_sekunder"`
+	HapusMidtransServerKey  bool    `json:"hapus_midtrans_server_key"`
+	HapusMidtransClientKey  bool    `json:"hapus_midtrans_client_key"`
+	HapusGoogleClientID     bool    `json:"hapus_google_client_id"`
+	HapusGoogleClientSecret bool    `json:"hapus_google_client_secret"`
 }
 
 // Simpan menerapkan pembaruan parsial lalu mengembalikan tampilan
@@ -284,5 +343,54 @@ func (s *PlatformSettingsService) Simpan(in PengaturanInput) (*PengaturanMasterV
 			return nil, err
 		}
 	}
+	// Branding global (teks): nil = biarkan; "" = buang baris
+	// (kembali ke bawaan kode); nilai = validasi + simpan.
+	tulisBranding := func(kunci string, nilai *string, validasi func(string) (string, error)) error {
+		if nilai == nil {
+			return nil
+		}
+		v := strings.TrimSpace(*nilai)
+		if v == "" {
+			return s.Repo.HapusPlatformSetting(kunci)
+		}
+		norm, err := validasi(v)
+		if err != nil {
+			return err
+		}
+		sandi, err := util.EnkripsiPlatform(s.Kunci, norm)
+		if err != nil {
+			return err
+		}
+		return s.Repo.SimpanPlatformSetting(kunci, sandi)
+	}
+	if err := tulisBranding(KunciBrandingJudul, in.BrandingJudul, ValidasiJudulBranding); err != nil {
+		return nil, err
+	}
+	if err := tulisBranding(KunciBrandingWarnaPrimer, in.BrandingWarnaPrimer,
+		func(v string) (string, error) { return ValidasiWarnaBranding("warna primer global", v) }); err != nil {
+		return nil, err
+	}
+	if err := tulisBranding(KunciBrandingWarnaSekunder, in.BrandingWarnaSekunder,
+		func(v string) (string, error) { return ValidasiWarnaBranding("warna sekunder global", v) }); err != nil {
+		return nil, err
+	}
 	return s.UntukMaster()
+}
+
+// SimpanBrandingBerkas mencatat (path != "") atau membuang
+// (path == "") path logo/favicon global — dipanggil
+// BrandingService saat Master mengunggah/menghapus berkas global.
+func (s *PlatformSettingsService) SimpanBrandingBerkas(jenis, path string) error {
+	kunci := KunciBrandingLogoPath
+	if jenis == "favicon" {
+		kunci = KunciBrandingFaviconPath
+	}
+	if path == "" {
+		return s.Repo.HapusPlatformSetting(kunci)
+	}
+	sandi, err := util.EnkripsiPlatform(s.Kunci, path)
+	if err != nil {
+		return err
+	}
+	return s.Repo.SimpanPlatformSetting(kunci, sandi)
 }

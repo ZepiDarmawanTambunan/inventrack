@@ -105,6 +105,23 @@ type LanggananRingkas struct {
 	SisaHari      int    `json:"sisa_hari"`
 }
 
+// BrandingEfektif adalah branding UI yang berlaku efektif untuk
+// konteks pemanggil — hasil resolusi tiga lapis (perusahaan →
+// global Master → bawaan kode) oleh BrandingService. Disematkan
+// pada /auth/me (semua akun perusahaan melihat branding
+// perusahaannya; Master melihat branding global) dan pada
+// public-config (konteks pra-login: lapisan global saja).
+// LogoURL/FaviconURL hanya terisi bila berkas efektif ada.
+type BrandingEfektif struct {
+	Judul         string `json:"judul"`
+	WarnaPrimer   string `json:"warna_primer"`
+	WarnaSekunder string `json:"warna_sekunder"`
+	LogoAda       bool   `json:"logo_ada"`
+	FaviconAda    bool   `json:"favicon_ada"`
+	LogoURL       string `json:"logo_url,omitempty"`
+	FaviconURL    string `json:"favicon_url,omitempty"`
+}
+
 // CompanyIDValue mengembalikan company_id pengguna sebagai nilai
 // (0 untuk akun Master / tanpa perusahaan).
 func (u *User) CompanyIDValue() int64 {

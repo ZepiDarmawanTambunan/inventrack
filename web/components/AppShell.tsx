@@ -12,6 +12,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { useAuthStore } from "@/store/auth";
+import { inisialMerek, useBrandingEfek } from "@/lib/branding";
 
 // `kunci` harus sama persis dengan kunci menu katalog izin server
 // (rbac.MenuKeys di backend) dan segmen pertama path halamannya.
@@ -71,6 +72,11 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const router = useRouter();
   const { user, token, logout, refreshMe, sesiSiap } = useAuthStore();
   const [flash, setFlash] = useState<string | null>(null);
+  // Branding perusahaan dari /auth/me — diterapkan ke seluruh
+  // aplikasi (warna CSS, judul tab, favicon) dan logo sidebar.
+  // Berlaku untuk SEMUA akun perusahaan, bukan hanya Owner.
+  const branding = user?.branding;
+  const logoURL = useBrandingEfek(branding, token);
 
   const menuHak = user?.hak_akses?.menu;
   // Fallback aman: hak belum dimuat → hanya Dashboard yang ditampilkan
@@ -159,11 +165,16 @@ export default function AppShell({ children }: { children: ReactNode }) {
     <div className="shell">
       <aside className="sidebar">
         <div className="brand">
-          <span className="brand-badge">IT</span>
+          {logoURL ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={logoURL} alt="" className="brand-logo" />
+          ) : (
+            <span className="brand-badge">{inisialMerek(branding?.judul)}</span>
+          )}
           <div>
-            <b>InvenTrack</b>
-            {/* Nama perusahaan dinamis dari /auth/me (SaaS) — bukan
-                lagi teks statis perusahaan contoh. */}
+            {/* Judul aplikasi dari branding efektif perusahaan;
+                nama perusahaan tetap tampil sebagai konteks. */}
+            <b>{branding?.judul ?? "InvenTrack"}</b>
             <small>{user?.perusahaan?.nama ?? "Perusahaan Anda"}</small>
           </div>
         </div>

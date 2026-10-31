@@ -51,7 +51,10 @@ type SaasService struct {
 	Logs  *repository.LogRepo
 	// Tiket (SaaS Fase 4, opsional): sumber hitungan tiket terbuka
 	// untuk ringkasan Master. Boleh kosong (hitungan 0).
-	Tiket     *repository.TicketRepo
+	Tiket *repository.TicketRepo
+	// Branding (2026-10-31, opsional): resolusi branding efektif
+	// untuk disematkan ke profil /auth/me & login. Boleh kosong.
+	Branding *BrandingService
 	JWTSecret string
 	JWTTTL    int
 }
@@ -116,18 +119,31 @@ func (s *SaasService) StatusLangganan(companyID int64) (*models.LanggananRingkas
 
 // PerkayaUser menempelkan jenis akun + perusahaan + langganan ke
 // profil pengguna untuk /auth/me & login. Untuk Master: hanya
-// jenis_akun "master" (tanpa perusahaan/langganan).
+// jenis_akun "master" (tanpa perusahaan/langganan). Branding
+// ditempelkan untuk KEDUA jenis akun: tenant memakai branding
+// perusahaannya (berlaku untuk semua akun perusahaan itu, bukan
+// hanya Owner), Master memakai branding global platform.
 func (s *SaasService) PerkayaUser(u *models.User) {
 	if u == nil {
 		return
 	}
 	if u.IsMaster {
 		u.JenisAkun = "master"
+		if s.Branding != nil {
+			if b, err := s.Branding.EfektifGlobal(); err == nil {
+				u.Branding = &b
+			}
+		}
 		return
 	}
 	u.JenisAkun = "tenant"
 	if u.CompanyID == nil {
 		return
+	}
+	if s.Branding != nil {
+		if b, err := s.Branding.Efektif(*u.CompanyID); err == nil {
+			u.Branding = &b
+		}
 	}
 	lang, comp, err := s.StatusLangganan(*u.CompanyID)
 	if err != nil || comp == nil {

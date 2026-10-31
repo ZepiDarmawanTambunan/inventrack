@@ -11,6 +11,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { apiMaster } from "@/lib/api";
+import { inisialMerek, useBrandingEfek } from "@/lib/branding";
 import { useAuthStore } from "@/store/auth";
 
 const MENU = [
@@ -30,6 +31,9 @@ export default function MasterShell({ children }: { children: ReactNode }) {
   const router = useRouter();
   const { user, token, logout, refreshMe, sesiSiap } = useAuthStore();
   const [tiketTerbuka, setTiketTerbuka] = useState(0);
+  // Panel Master memakai branding GLOBAL platform (dari /auth/me).
+  const branding = user?.branding;
+  const logoURL = useBrandingEfek(branding, token);
 
   // Lencana tiket terbuka untuk menu Tiket Pengaduan — dimuat dari
   // ringkasan Master dan disegarkan tiap pindah halaman panel.
@@ -82,9 +86,14 @@ export default function MasterShell({ children }: { children: ReactNode }) {
     <div className="shell">
       <aside className="sidebar">
         <div className="brand">
-          <span className="brand-badge">IT</span>
+          {logoURL ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={logoURL} alt="" className="brand-logo" />
+          ) : (
+            <span className="brand-badge">{inisialMerek(branding?.judul)}</span>
+          )}
           <div>
-            <b>InvenTrack</b>
+            <b>{branding?.judul ?? "InvenTrack"}</b>
             <small>Panel Master Platform</small>
           </div>
         </div>

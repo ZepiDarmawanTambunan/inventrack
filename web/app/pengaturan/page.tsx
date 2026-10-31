@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import AppShell from "@/components/AppShell";
 import { useHak } from "@/lib/hak";
+import BrandingCard from "@/components/BrandingCard";
 import RolesAdmin from "@/components/RolesAdmin";
 import { apiSettings, rp, type SettingItem } from "@/lib/api";
 import { useAuthStore } from "@/store/auth";
@@ -196,6 +197,8 @@ export default function PengaturanPage() {
           )}
           {error && <div className="error">{error}</div>}
           {notice && <div className="ok-note">{notice}</div>}
+
+          <BrandingCard />
 
           {kelompok.map(({ nama, items }) => (
             <div className="card" key={nama} style={{ marginBottom: 14 }}>

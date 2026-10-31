@@ -6,6 +6,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import BrandPublik from "@/components/BrandPublik";
 import TombolGoogle from "@/components/TombolGoogle";
 import { useAuthStore } from "@/store/auth";
 
@@ -27,13 +28,7 @@ export default function DaftarPage() {
   return (
     <div className="login-wrap">
       <form className="card login-card" onSubmit={onSubmit}>
-        <div className="brand" style={{ marginBottom: 14 }}>
-          <span className="brand-badge">IT</span>
-          <div>
-            <b>InvenTrack</b>
-            <small>Manajemen Inventaris</small>
-          </div>
-        </div>
+        <BrandPublik sub="Manajemen Inventaris" />
         <h1 style={{ fontSize: 20, margin: "0 0 4px" }}>Buat Akun Perusahaan</h1>
         <p className="hint" style={{ marginTop: 0 }}>
           Gratis <b>uji coba 30 hari</b>. Anda menjadi <b>Owner</b> — pemilik

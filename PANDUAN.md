@@ -256,6 +256,11 @@ menu **Pengaturan** di sidebar. Yang dapat diatur:
   halaman); placeholder yang tidak dikenal ditolak saat menyimpan.
 - **Garansi** — daftar ambang hari pengelompokan pengingat garansi
   (bawaan `90,30,7`).
+- **Branding Aplikasi** — judul aplikasi, warna primer & sekunder
+  UI, logo, dan favicon perusahaan Anda (kartu teratas halaman
+  Pengaturan, lengkap dengan pratinjau langsung). Berlaku untuk
+  SEMUA akun perusahaan begitu disimpan. Lihat §12.4 untuk aturan
+  warisannya dari branding global Master.
 
 Hak akses: halaman dapat DIBACA Super Admin, Admin Inventaris, dan
 Pimpinan; **mengubahnya hanya Super Admin** — peran lain melihat
@@ -407,3 +412,32 @@ platform (Anda):
 Data tidak pernah dihapus oleh kunci langganan; begitu langganan
 diperpanjang (oleh Owner lewat pembayaran, atau manual oleh
 Master), akses pulih persis seperti sebelumnya.
+
+### 12.4 Branding — tampilan per perusahaan & global Master
+
+Setiap perusahaan dapat membuat tampilan aplikasinya terasa milik
+sendiri: **judul aplikasi, warna primer & sekunder, logo, dan
+favicon**. Tampilan itu muncul untuk siapa pun yang masuk memakai
+akun perusahaan tersebut — bukan hanya Owner.
+
+- **Owner mengatur branding perusahaannya** di menu **Pengaturan →
+  kartu Branding Aplikasi**: isi judul (maks 60 karakter), pilih
+  warna lewat pemilih warna atau ketik hex `#RRGGBB`, unggah logo
+  (PNG/JPG/WebP/SVG, maks 1 MB) dan favicon (PNG/ICO, maks 256 KB).
+  Pratinjau langsung menunjukkan hasil sebelum disimpan. Mengubah
+  branding adalah hak pemegang izin ubah pengaturan (bawaan:
+  Owner); peran lain melihatnya saja.
+- **Master mengatur branding GLOBAL** di **Pengaturan Platform →
+  kartu Branding Global** — judul, dua warna, logo & favicon
+  bawaan platform, sekaligus tampilan halaman masuk & daftar.
+- **Aturan warisan (yang terpenting):** nilai perusahaan selalu
+  menang. Global Master hanya mengisi elemen yang BELUM diatur
+  perusahaan — perusahaan yang sudah punya warna/judul/logo sendiri
+  **tidak pernah tertimpa** oleh perubahan global. Bila perusahaan
+  mengosongkan nilainya (tombol "Kembalikan ke Bawaan Platform"),
+  ia kembali mewarisi global; bila global pun kosong, berlaku
+  bawaan InvenTrack (judul "InvenTrack", oranye `#ea580c`, ungu
+  `#7c3aed`).
+- Halaman **masuk & daftar** memakai branding global saja, karena
+  perusahaan pengguna memang belum diketahui sebelum ia masuk;
+  sesudah masuk, branding perusahaannya yang mengambil alih.
