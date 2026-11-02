@@ -19,7 +19,7 @@ aplikasi dipakai sungguhan** (lihat §5).
 
 | Email | Peran | Cakupan |
 |---|---|---|
-| `superadmin@inventrack.local` | Super Admin | Semua unit, semua aksi, kelola pengguna |
+| `superadmin@inventrack.local` | Owner (dulu Super Admin) | Semua unit, semua aksi, kelola pengguna |
 | `bagas@inventrack.local` | Admin Inventaris | Semua unit (petugas pencatat pusat) |
 | `dewi@inventrack.local` | Pimpinan / Kepala Unit | Persetujuan berjenjang |
 | `andi@inventrack.local` | Auditor | Semua unit, read-only (+ memimpin opname) |
@@ -52,14 +52,17 @@ FLUSH PRIVILEGES;
 
 ```bash
 cd backend
-go run ./cmd/migrate up   # terapkan migrasi skema berversi (saat ini v4)
+go run ./cmd/migrate up   # terapkan migrasi skema berversi (saat ini v11)
 go run ./cmd/seed         # isi data contoh (idempoten — aman diulang)
 go run ./cmd/server       # API di http://localhost:8080
 ```
 
 Konfigurasi backend lewat environment (lihat `.env.example`):
 `DB_DSN` (default `inventrack:inventrack@tcp(localhost:3306)/inventrack_db`),
-`JWT_SECRET` (**ganti di production**), `PORT`, `UPLOAD_DIR`, `CORS_ORIGIN`.
+`JWT_SECRET` (**ganti di production**), `PORT`, `UPLOAD_DIR`, `CORS_ORIGIN`,
+`PLATFORM_SECRET_KEY` (kunci enkripsi token platform SaaS — **ganti di
+production**), serta `APP_PUBLIC_URL` & `GOOGLE_REDIRECT_BASE` untuk
+Login Google (lihat §12.1).
 
 **Langkah 3 — frontend** (terminal 2):
 
@@ -108,10 +111,14 @@ ada di `.env.example`):
 | `JWT_TTL_HOURS` | masa berlaku token login (jam) | `12` |
 | `API_PUBLIC_URL` | alamat API yang dijangkau **browser**; tertanam ke web saat build | `http://localhost:8080/api/v1` |
 | `CORS_ORIGIN` | origin web yang diizinkan memanggil API | `http://localhost:3000` |
+| `PLATFORM_SECRET_KEY` | kunci enkripsi token platform (Midtrans/Google) yang diatur Master dari panel | **wajib diganti** (acak & panjang) |
+| `APP_PUBLIC_URL` | origin publik web; tujuan kembali seusai Login Google | `http://localhost:3000` |
+| `GOOGLE_REDIRECT_BASE` | basis URL callback Google bila API beda origin dari web | kosong = sama dengan `APP_PUBLIC_URL` |
 | `WEB_PORT` / `API_PORT` / `MYSQL_PORT` | port terbit di host | `3000` / `8080` / `3306` |
 
 **Wajib diganti sebelum production:** `JWT_SECRET`,
-`MYSQL_PASSWORD`, `MYSQL_ROOT_PASSWORD` — dan kata sandi bawaan
+`PLATFORM_SECRET_KEY`, `MYSQL_PASSWORD`, `MYSQL_ROOT_PASSWORD`
+— dan kata sandi bawaan
 semua akun contoh (`inventrack123`, lihat §5) segera setelah login
 pertama.
 
@@ -130,8 +137,8 @@ pertama; mengubahnya kemudian wajib diikuti
 `docker compose up -d --build web`.
 
 > Status pengujian: paket Compose ini **dijalankan ulang dan
-> dibuktikan dari kode terkini (skema v6, RBAC dinamis) pada
-> 2026-10-28** — di VM pengembangan lewat Podman + podman-compose
+> dibuktikan pada 2026-10-28 (ketika itu skema v6, RBAC dinamis)**
+> — di VM pengembangan lewat Podman + podman-compose
 > (daemon Docker murni tidak dapat berjalan di VM itu; di laptop/VPS
 > Anda Docker Compose biasa yang dipakai, tanpa penyesuaian apa pun).
 > Bukti dari volume kosong: MySQL siap → API bermigrasi ke skema 6
@@ -142,6 +149,8 @@ pertama; mengubahnya kemudian wajib diikuti
 > di-restart & `up` diulang: hitungan data **tetap** (16 aset,
 > 6 pengguna, 6 peran, 181 baris izin) — seed terbukti idempoten.
 > Rincian & batas jujur pengujian sandbox: PENJELASAN_KODE.md §21.
+> Skema kini sudah v11 — migrasi diterapkan otomatis saat API
+> start, sehingga urutan boot yang terbukti itu tetap berlaku.
 > Saat `up` pertama kali, pantau `docker compose logs -f api` untuk
 > memastikan urutan yang sama.
 
@@ -219,9 +228,10 @@ Skema dikelola berkas `.sql` berversi di `backend/migrations/`
 (gaya golang-migrate, versi tercatat di tabel `schema_migrations`):
 
 1. Buat pasangan berkas bernomor berikutnya, mis.
-   `000006_tambah_kolom_x.up.sql` dan `000006_tambah_kolom_x.down.sql`
-   (down = pembatalan persis dari up). Versi terakhir saat ini: 5
-   (`000005_dinamis_pengaturan` — tabel `settings`).
+   `000012_tambah_kolom_x.up.sql` dan `000012_tambah_kolom_x.down.sql`
+   (down = pembatalan persis dari up). Versi terakhir saat ini: 11
+   (`000011_nomor_dokumen_komposit` — indeks unik nomor dokumen
+   menjadi komposit per perusahaan).
 2. **Jangan pernah mengedit berkas migrasi yang sudah diterapkan** di
    database mana pun — buat migrasi baru.
 3. **Aturan berkas:** komentar di dalam berkas migrasi **tidak boleh
@@ -374,7 +384,12 @@ platform (Anda):
    verifikasi webhook yang dipakai semua checkout. Tanpa kunci
    ini tombol bayar Owner nonaktif dengan keterangan yang sopan
    — tidak ada error mentah. Token tersimpan **terenkripsi** di
-   database dan tidak pernah ditampilkan penuh.
+   database dan tidak pernah ditampilkan penuh. Saat production
+   memakai domain sendiri, daftarkan juga **URL webhook** yang
+   tampil di kartu yang sama (bentuknya
+   `<domain>/api/v1/webhooks/midtrans`) di dashboard Midtrans
+   (Settings → Configuration) — tanpa itu status pembayaran
+   tidak terkonfirmasi otomatis ke server.
 3. **Aktifkan Login Google** (opsional): buat OAuth Client di
    Google Cloud Console, daftarkan **URL callback yang tampil di
    kartu **Login Google** pada halaman `/platform/pengaturan`

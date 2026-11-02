@@ -51,6 +51,31 @@ terdokumentasi: pemisahan tugas per identitas, anti-terkunci Super
 Admin, dan cakupan unit yang tidak dapat dilampaui izin. Uraian
 lengkap + tabel screening: PENJELASAN_KODE.md bab 17.
 
+**SaaS Multi-Tenant (2026-10-30)**: satu instalasi melayani banyak
+perusahaan dengan isolasi data penuh per `company_id` (akses
+silang → 404). **Master** platform (akun tersendiri, panel
+`/platform`) mengelola paket & biaya, token Midtrans + mode
+sandbox/production dan kredensial Google (terenkripsi
+AES-256-GCM di `platform_settings`, kunci dari env
+`PLATFORM_SECRET_KEY`), monitoring perusahaan & akun,
+suspend/aktifkan, dan perpanjangan manual. **Owner** adalah akun
+pertama perusahaan — mendaftar di `/daftar` atau lewat Login
+Google — yang membuat akun turunan di perusahaannya. Paket
+bawaan: trial 30 hari, lalu 1/6/12 bulan Rp79.000/Rp399.000/
+Rp649.000; perpanjangan menumpuk dari tanggal berakhir berjalan.
+Pembayaran Midtrans Snap + webhook verifikasi signature sha512
+yang idempoten (`POST /webhooks/midtrans`). Langganan berakhir
+→ **402** untuk semua kecuali `/auth/me`, `/billing/*`,
+`/tiket/*`; suspend lebih keras (hanya `/auth/me` + `/tiket/*`).
+Tiket pengaduan Owner → Master memakai status berjenjang +
+persentase progres. Endpoint utama: `POST /auth/register`,
+`GET /auth/google/start` & `GET /auth/google/callback`,
+`GET /billing/paket`, `GET /billing/status`,
+`POST /billing/checkout`, grup `/master/*` (ringkasan,
+perusahaan, akun, paket, pembayaran, pengaturan, tiket —
+gerbang `RequireMaster`), dan grup `/tiket` untuk Owner.
+Uraian lengkap: PENJELASAN_KODE.md bab 22.
+
 **Branding per Perusahaan & Gaya UI Playful Bubble Flow
 (2026-10-31)**: setiap perusahaan dapat mengatur identitas
 tampilannya sendiri — judul aplikasi, warna primer & sekunder,
