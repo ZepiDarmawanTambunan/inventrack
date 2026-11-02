@@ -67,6 +67,9 @@ var RegistriPengaturan = []DefinisiKunci{
 	{Kunci: "approval.jenjang_penghapusan", Kelompok: "Persetujuan", Tipe: "jenjang", Bawaan: "2",
 		Keterangan: "Jumlah jenjang persetujuan penghapusan (1–3). Jenjang TERAKHIR penghapusan selalu Super Admin (persetujuan akhir), berapapun jumlahnya."},
 	// ---- Organisasi & kop dokumen ----
+	// Bawaan di bawah adalah nama perusahaan PERTAMA dan hanya
+	// berlaku untuk konteks tanpa tenant; resolusi per tenant
+	// mendahulukan nama perusahaan sendiri (lihat Nilai).
 	{Kunci: "org.nama", Kelompok: "Organisasi", Tipe: "teks", Bawaan: "PT Nusantara Karya", Batas: 120,
 		Keterangan: "Nama organisasi pada kop semua dokumen cetak (BAST, BA Mutasi, BA Penghapusan, BA Opname, KIB/DBR/Semesteran/Penyusutan)."},
 	{Kunci: "org.kop_teks", Kelompok: "Organisasi", Tipe: "teks", Bawaan: "", Batas: 200,
@@ -245,6 +248,22 @@ type SettingsService struct {
 	Repo      *repository.SettingRepo
 	Logs      *repository.LogRepo
 	CompanyID int64
+	// NamaPerusahaan (opsional, dipasang cmd/server) menyelesaikan
+	// nama perusahaan dari tabel companies untuk cadangan org.nama:
+	// kop dokumen & profil organisasi sebuah tenant TIDAK BOLEH
+	// pernah jatuh ke nama perusahaan lain (bawaan registri
+	// "PT Nusantara Karya" adalah nama perusahaan PERTAMA — hanya
+	// sah sebagai bawaan konteks tanpa tenant / CompanyID 0).
+	NamaPerusahaan func(companyID int64) string
+}
+
+// namaPerusahaanCadangan mengembalikan nama companies milik tenant
+// service ini ("" bila resolver tak terpasang / tak ditemukan).
+func (s *SettingsService) namaPerusahaanCadangan() string {
+	if s == nil || s.NamaPerusahaan == nil || s.CompanyID <= 0 {
+		return ""
+	}
+	return strings.TrimSpace(s.NamaPerusahaan(s.CompanyID))
 }
 
 // Untuk mengembalikan salinan service yang terikat ke satu tenant.
@@ -260,6 +279,13 @@ func (s *SettingsService) Untuk(companyID int64) *SettingsService {
 // Nilai mengembalikan nilai efektif satu kunci pada tenant service
 // ini: baris DB bila ada, selain itu bawaan registri. Kunci tak
 // dikenal → "".
+//
+// Pengecualian org.nama (audit statis 2026-11-02): bawaan registri
+// kunci ini adalah nama perusahaan pertama, jadi untuk tenant
+// berlaku urutan: baris DB bernilai → NAMA PERUSAHAAN SENDIRI
+// (tabel companies) → barulah bawaan registri. Tanpa ini, tenant
+// yang belum pernah menyimpan org.nama — atau yang mengosongkannya
+// — akan mencetak dokumen berkop perusahaan lain.
 func (s *SettingsService) Nilai(kunci string) string {
 	def := definisiMencari(kunci)
 	if def == nil {
@@ -267,7 +293,17 @@ func (s *SettingsService) Nilai(kunci string) string {
 	}
 	if s != nil && s.Repo != nil && s.CompanyID > 0 {
 		if row, err := s.Repo.Find(s.CompanyID, kunci); err == nil && row != nil {
+			if kunci == "org.nama" && strings.TrimSpace(row.Value) == "" {
+				if nama := s.namaPerusahaanCadangan(); nama != "" {
+					return nama
+				}
+			}
 			return row.Value
+		}
+	}
+	if kunci == "org.nama" {
+		if nama := s.namaPerusahaanCadangan(); nama != "" {
+			return nama
 		}
 	}
 	return def.Bawaan
@@ -308,6 +344,16 @@ func (s *SettingsService) Semua() ([]SettingView, error) {
 			v.Nilai = row.Value
 			v.DiubahOleh = row.UpdatedBy
 			v.DiubahPada = row.UpdatedAt
+		}
+		if def.Kunci == "org.nama" {
+			// Nilai efektif & "bawaan" yang ditampilkan ke tenant ini
+			// mengikuti resolusi Nilai(): cadangan nama perusahaan
+			// SENDIRI — jangan pernah menampilkan nama perusahaan
+			// pertama sebagai bawaan tenant lain.
+			v.Nilai = s.Nilai(def.Kunci)
+			if nama := s.namaPerusahaanCadangan(); nama != "" {
+				v.NilaiBawaan = nama
+			}
 		}
 		out = append(out, v)
 	}

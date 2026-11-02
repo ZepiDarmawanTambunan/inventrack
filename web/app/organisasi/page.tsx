@@ -1,8 +1,10 @@
 // Organisasi & Unit (M4) — hierarki unit kerja beserta ruangan &
 // pengguna di bawahnya, enam peran sistem dan cakupannya, serta
-// MANAJEMEN PENGGUNA khusus Owner: tambah/nonaktifkan akun,
+// MANAJEMEN PENGGUNA khusus Owner: tambah/ubah/nonaktifkan akun,
 // peran utama & peran tambahan (untuk unit kecil yang dirangkap),
-// dan ganti kata sandi. Akun Owner kedua menutup catatan M3:
+// dan reset kata sandi akun turunan (formulir Ubah Pengguna —
+// kata sandi baru opsional, kosong = tidak diganti; API-nya
+// PUT /users/:id). Akun Owner kedua menutup catatan M3:
 // usulan Owner kini bisa difinalkan Owner lain.
 "use client";
 
@@ -28,6 +30,10 @@ export default function OrganisasiPage() {
   const [master, setMaster] = useState<MasterData | null>(null);
   const [users, setUsers] = useState<UserAdmin[]>([]);
   const [form, setForm] = useState({ nama: "", email: "", kata_sandi: "", peran: "Pegawai", peran_tambahan: "", unit_id: 0 });
+  // Formulir ubah pengguna (termasuk reset kata sandi): dipilih dari
+  // tombol "Ubah" pada baris tabel. kata_sandi kosong = tidak diganti.
+  const [editId, setEditId] = useState<number | null>(null);
+  const [editForm, setEditForm] = useState({ nama: "", kata_sandi: "", peran: "Pegawai", peran_tambahan: "", unit_id: 0 });
   // Daftar peran untuk pilihan pengguna: sejak RBAC dinamis dibaca
   // dari database (peran buatan Owner ikut muncul); tanpa izin
   // roles.manage, enam peran bawaan menjadi cadangan tampilannya.
@@ -67,6 +73,43 @@ export default function OrganisasiPage() {
     }
   }
 
+  function mulaiUbah(u: UserAdmin) {
+    setEditId(u.id);
+    setEditForm({
+      nama: u.nama, kata_sandi: "", peran: u.peran,
+      peran_tambahan: u.peran_tambahan || "", unit_id: u.unit_id || 0,
+    });
+    setError(null); setNotice(null);
+  }
+
+  async function simpanUbah(e: React.FormEvent) {
+    e.preventDefault();
+    if (!token || editId === null) return;
+    if (editForm.nama.trim() === "") { setError("nama lengkap wajib diisi"); return; }
+    if (editForm.kata_sandi !== "" && editForm.kata_sandi.length < 8) {
+      setError("kata sandi baru minimal 8 karakter (kosongkan bila tidak ingin mengganti)");
+      return;
+    }
+    setError(null); setNotice(null);
+    try {
+      const payload: Record<string, unknown> = {
+        nama: editForm.nama, peran: editForm.peran,
+        peran_tambahan: editForm.peran_tambahan, unit_id: editForm.unit_id,
+      };
+      if (editForm.kata_sandi !== "") payload.kata_sandi = editForm.kata_sandi;
+      const u = await apiM4.updateUser(token, editId, payload);
+      setNotice(
+        editForm.kata_sandi !== ""
+          ? `Pengguna ${u.nama} diubah — kata sandi telah direset.`
+          : `Pengguna ${u.nama} diubah.`
+      );
+      setEditId(null);
+      load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Gagal mengubah pengguna");
+    }
+  }
+
   async function toggleAktif(u: UserAdmin) {
     if (!token) return;
     if (u.aktif && !confirm(`Nonaktifkan pengguna ${u.nama}? Ia tidak dapat masuk lagi sampai diaktifkan kembali.`)) return;
@@ -84,7 +127,7 @@ export default function OrganisasiPage() {
   return (
     <AppShell>
       <h1>Organisasi & Unit</h1>
-      <p className="page-sub">PT Nusantara Karya — struktur unit kerja, peran sistem, dan manajemen pengguna.</p>
+      <p className="page-sub">{user?.perusahaan?.nama ?? "Perusahaan Anda"} — struktur unit kerja, peran sistem, dan manajemen pengguna.</p>
       {error && <div className="error">{error}</div>}
       {notice && <div className="ok-note">{notice}</div>}
 
@@ -125,11 +168,43 @@ export default function OrganisasiPage() {
                   <td><b>{u.nama}</b></td><td>{u.email}</td><td>{u.peran}</td><td>{u.peran_tambahan || "—"}</td>
                   <td>{u.unit_kerja || "Semua unit"}</td>
                   <td><span className="badge">{u.aktif ? "Aktif" : "Nonaktif"}</span></td>
-                  <td><button className="btn ghost small" onClick={() => toggleAktif(u)}>{u.aktif ? "Nonaktifkan" : "Aktifkan"}</button></td>
+                  <td style={{ whiteSpace: "nowrap" }}>
+                    <button className="btn ghost small" onClick={() => mulaiUbah(u)}>Ubah</button>{" "}
+                    <button className="btn ghost small" onClick={() => toggleAktif(u)}>{u.aktif ? "Nonaktifkan" : "Aktifkan"}</button>
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table></div>
+
+          {editId !== null && (
+            <form onSubmit={simpanUbah} style={{ marginTop: 14 }} noValidate>
+              <h4 style={{ margin: "0 0 8px" }}>Ubah Pengguna</h4>
+              <div className="form-2col">
+                <div className="field"><label htmlFor="edt-nama">Nama lengkap</label>
+                  <input id="edt-nama" value={editForm.nama} onChange={(e) => setEditForm({ ...editForm, nama: e.target.value })} /></div>
+                <div className="field"><label htmlFor="edt-sandi">Kata sandi baru (opsional)</label>
+                  <input id="edt-sandi" type="password" value={editForm.kata_sandi} onChange={(e) => setEditForm({ ...editForm, kata_sandi: e.target.value })} />
+                  <p className="hint" style={{ margin: "6px 0 0" }}>Isi untuk mereset sandi pengguna ini (min. 8). Kosong = sandi tidak diganti.</p></div>
+                <div className="field"><label htmlFor="edt-peran">Peran utama</label>
+                  <select id="edt-peran" value={editForm.peran} onChange={(e) => setEditForm({ ...editForm, peran: e.target.value })}>
+                    {daftarPeran.map((p) => <option key={p} value={p}>{p}</option>)}
+                  </select></div>
+                <div className="field"><label htmlFor="edt-tambah">Peran tambahan (opsional)</label>
+                  <select id="edt-tambah" value={editForm.peran_tambahan} onChange={(e) => setEditForm({ ...editForm, peran_tambahan: e.target.value })}>
+                    <option value="">— tidak ada —</option>
+                    {daftarPeran.map((p) => <option key={p} value={p}>{p}</option>)}
+                  </select></div>
+                <div className="field"><label htmlFor="edt-unit">Unit kerja</label>
+                  <select id="edt-unit" value={editForm.unit_id} onChange={(e) => setEditForm({ ...editForm, unit_id: Number(e.target.value) })}>
+                    <option value={0}>— semua unit / tanpa unit —</option>
+                    {(master?.unit_kerja || []).map((u) => <option key={u.id} value={u.id}>{u.nama}</option>)}
+                  </select></div>
+              </div>
+              <button className="btn">Simpan Perubahan</button>{" "}
+              <button type="button" className="btn ghost" onClick={() => setEditId(null)}>Batal</button>
+            </form>
+          )}
 
           <form onSubmit={buatPengguna} style={{ marginTop: 14 }} noValidate>
             <h4 style={{ margin: "0 0 8px" }}>Tambah Pengguna</h4>

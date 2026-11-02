@@ -139,6 +139,10 @@ export default function AppShell({ children }: { children: ReactNode }) {
   // /langganan tidak dikecualikan agar layar kunci tetap tampil.
   const bolehSaatTerkunci =
     (pathname?.startsWith("/tiket") ?? false) ||
+    // Profil & keamanan = layanan mandiri akun (sejajar /auth/me di
+    // server): tetap terbuka saat terkunci agar pengguna dapat
+    // memulihkan akunnya (ganti sandi/nama) tanpa menunggu langganan.
+    pathname === "/profil" ||
     (user?.langganan?.status_efektif === "kedaluwarsa" &&
       pathname === "/langganan");
   const terkunci =
@@ -210,6 +214,9 @@ export default function AppShell({ children }: { children: ReactNode }) {
               {lencana.teks}
             </span>
           )}
+          <Link href="/profil" className="btn ghost small" style={{ textAlign: "center" }}>
+            Profil & Keamanan
+          </Link>
           <button
             className="btn ghost small"
             onClick={() => {

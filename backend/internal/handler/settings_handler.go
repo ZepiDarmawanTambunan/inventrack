@@ -62,15 +62,21 @@ func (h *Handler) UpdateSettings(c *gin.Context) {
 
 // kopHTML menyusun blok kop dokumen cetak dari PROFIL ORGANISASI di
 // pengaturan (org.*): nama besar, baris kop_teks, lalu alamat · telepon
-// · email (hanya bagian yang terisi). Bila service pengaturan tidak
-// tersedia, kembali ke nama bawaan — kop tidak pernah kosong.
+// · email (hanya bagian yang terisi). Nama organisasi efektif berasal
+// dari SettingsService (org.nama tenant → nama perusahaan sendiri →
+// bawaan) — TIDAK ADA nama perusahaan yang tertanam di sini: dulu
+// cadangan terakhirnya adalah nama perusahaan pertama, sehingga
+// tenant lain yang mengosongkan org.nama akan mencetak kop milik
+// perusahaan pertama (temuan audit statis 2026-11-02). Cadangan
+// terakhir kini nama produk, hanya tercapai bila baris perusahaan
+// itu sendiri hilang dari database.
 func (h *Handler) kopHTML(companyID int64) string {
-	p := service.ProfilOrganisasi{Nama: "PT Nusantara Karya"}
+	p := service.ProfilOrganisasi{}
 	if h.Settings != nil {
 		p = h.Settings.Untuk(companyID).ProfilOrganisasi()
 	}
 	if p.Nama == "" {
-		p.Nama = "PT Nusantara Karya"
+		p.Nama = "InvenTrack"
 	}
 	var b strings.Builder
 	b.WriteString(`<div style="text-align:center;border-bottom:3px double #222;padding-bottom:10px;margin-bottom:18px">`)

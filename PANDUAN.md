@@ -165,8 +165,8 @@ Aplikasi web responsif dan menu Scan QR memang dirancang untuk HP.
 
 1. Login sebagai Super Admin → menu **Organisasi & Unit** (manajemen
    pengguna hanya untuk Super Admin).
-2. Ganti kata sandi semua akun contoh (edit pengguna → isi kata sandi
-   baru), terutama Super Admin.
+2. Ganti kata sandi semua akun contoh (tombol **Ubah** pada baris
+   pengguna → isi kata sandi baru), terutama Super Admin.
 3. **Buat akun Super Admin kedua.** Ini penting secara desain: aturan
    pemisahan tugas melarang pengusul menyetujui usulannya sendiri —
    usulan milik satu-satunya Super Admin (mis. penghapusan jenjang
@@ -174,12 +174,32 @@ Aplikasi web responsif dan menu Scan QR memang dirancang untuk HP.
 4. Di Docker, ganti juga `JWT_SECRET` di `.env` lalu
    `docker compose up -d --build` — semua token lama otomatis gugur.
 
+**Reset & ganti sandi sehari-hari (sejak 2026-11-02):**
+
+- **Reset oleh Owner**: pengguna lupa sandi → Owner membukanya dari
+  Organisasi & Unit → tombol **Ubah** → isi "Kata sandi baru" →
+  Simpan. Sandi lama langsung tidak berlaku; sampaikan sandi baru
+  ke pengguna lewat jalur aman di luar aplikasi.
+- **Ganti sandi mandiri**: SETIAP pengguna dapat mengganti sandinya
+  sendiri lewat tautan **Profil & Keamanan** di kartu pengguna
+  sidebar (isi sandi saat ini + sandi baru ≥ 8 karakter; sesi tetap
+  aktif sesudahnya). Di halaman yang sama pengguna dapat mengubah
+  **nama tampilnya** sendiri — email, peran, dan unit tetap
+  wewenang Owner.
+- **Lupa sandi mandiri lewat email BELUM tersedia**: pengiriman
+  email/WA nyata belum tersambung (notifikasi masih outbox), jadi
+  tidak ada tautan "lupa kata sandi" yang dikirim sistem. Jalur
+  pemulihannya adalah reset oleh Owner di atas (atau Master
+  menonaktifkan akun bermasalah dari panel platform).
+
 ## 6. Menjalankan uji regresi gabungan (E2E)
 
-Satu skrip menjalankan 629 pemeriksaan atas seluruh alur M1–M5 +
+Satu skrip menjalankan 917 pemeriksaan atas seluruh alur M1–M5 +
 Paket Dinamis + RBAC dinamis + Ronde Review (S21) + Probe API (S22)
 + SaaS multi-tenant & billing (S23–S25) + Google & tiket (S26–S27)
-+ ganti sandi Master (S28) terhadap database
++ ganti sandi Master (S28) + ronde-ronde lanjutan (S29–S34)
++ audit akun & statis: kelola pengguna tuntas, reset sandi Owner,
+ganti sandi & nama mandiri, kop per tenant (S35) terhadap database
 **uji** (`inventrack_test`) — database utama tidak disentuh, dan DB
 uji dikembalikan ke seed murni sesudahnya:
 

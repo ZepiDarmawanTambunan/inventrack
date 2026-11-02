@@ -5,6 +5,8 @@ package service
 
 import (
 	"errors"
+	"log/slog"
+	"strings"
 
 	"golang.org/x/crypto/bcrypt"
 
@@ -78,6 +80,91 @@ func (s *AuthService) Login(email, password string) (*LoginResult, error) {
 		s.Saas.PerkayaUser(u)
 	}
 	return &LoginResult{Token: token, User: u}, nil
+}
+
+// GantiSandiSendiri mengubah kata sandi pengguna yang sedang masuk
+// (PUT /auth/sandi — ganti sandi MANDIRI pengguna tenant, meniru pola
+// ganti sandi Master di PlatformAdminService):
+//   - sandi saat ini diverifikasi bcrypt → keliru: ErrSandiSalah
+//     (401) berpesan "Kata sandi saat ini salah." — sesi pemanggil
+//     tetap sah, jadi frontend memakai fetch khusus agar 401 ini
+//     tidak memicu penangan sesi-berakhir.
+//   - sandi baru minimal 8 karakter, tidak hanya spasi, dan tidak
+//     boleh sama dengan sandi saat ini → ErrValidasi (422).
+//   - sukses: hash baru disimpan; token pemanggil TIDAK diakhiri
+//     (AuthChecked memuat akun per request, bukan sandinya).
+//   - perubahan dicatat di log aktivitas perusahaan pengguna TANPA
+//     nilai sandi apa pun.
+func (s *AuthService) GantiSandiSendiri(userID int64, sandiSaatIni, sandiBaru string) error {
+	u, err := s.Users.FindByID(userID)
+	if err != nil {
+		return err
+	}
+	if u == nil {
+		return ErrTidakKetemu{"pengguna tidak ditemukan"}
+	}
+	if bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(sandiSaatIni)) != nil {
+		return ErrSandiSalah{Msg: "Kata sandi saat ini salah."}
+	}
+	if len([]rune(sandiBaru)) < 8 {
+		return ErrValidasi{Msg: "Kata sandi baru minimal 8 karakter."}
+	}
+	if strings.TrimSpace(sandiBaru) == "" {
+		return ErrValidasi{Msg: "Kata sandi baru tidak boleh hanya berisi spasi."}
+	}
+	if sandiBaru == sandiSaatIni {
+		return ErrValidasi{Msg: "Kata sandi baru tidak boleh sama dengan kata sandi saat ini."}
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(sandiBaru), bcrypt.DefaultCost)
+	if err != nil {
+		return err
+	}
+	if err := s.Users.UpdatePasswordHash(u.ID, string(hash)); err != nil {
+		return err
+	}
+	if s.Logs != nil {
+		_ = s.Logs.Insert(models.ActivityLog{
+			CompanyID: u.CompanyIDValue(),
+			UserID:    &u.ID, UserName: u.Name, Action: "PASSWORD_CHANGE", Entity: "users",
+			EntityID: u.Email, Description: "Mengubah kata sandi akunnya sendiri",
+		})
+	}
+	slog.Info("kata sandi pengguna diubah sendiri dari halaman profil",
+		"user_id", u.ID, "email", u.Email)
+	return nil
+}
+
+// UbahNamaSendiri mengubah NAMA TAMPIL pengguna yang sedang masuk
+// (PUT /auth/profil). Hanya nama: email, peran, dan unit tetap
+// wewenang admin (Owner lewat UbahPengguna) — pengguna tidak dapat
+// mengubah identitas aksesnya sendiri.
+func (s *AuthService) UbahNamaSendiri(userID int64, nama string) (*models.User, error) {
+	nama = strings.TrimSpace(nama)
+	if nama == "" {
+		return nil, ErrValidasi{Msg: "Nama tidak boleh kosong."}
+	}
+	if len([]rune(nama)) > 120 {
+		return nil, ErrValidasi{Msg: "Nama terlalu panjang (maks 120 karakter)."}
+	}
+	u, err := s.Users.FindByID(userID)
+	if err != nil {
+		return nil, err
+	}
+	if u == nil {
+		return nil, ErrTidakKetemu{"pengguna tidak ditemukan"}
+	}
+	u.Name = nama
+	if err := s.Users.UpdateUser(u); err != nil {
+		return nil, err
+	}
+	if s.Logs != nil {
+		_ = s.Logs.Insert(models.ActivityLog{
+			CompanyID: u.CompanyIDValue(),
+			UserID:    &u.ID, UserName: u.Name, Action: "PROFILE_UPDATE", Entity: "users",
+			EntityID: u.Email, Description: "Mengubah nama tampilnya sendiri menjadi " + nama,
+		})
+	}
+	return s.Me(userID)
 }
 
 // Me mengembalikan profil mutakhir pengguna dari database

@@ -3551,3 +3551,142 @@ Zepi ("pastikan setelah perubahan gak ada bug atau error"):
   migrasi otomatis saat API start).
 - Keadaan akhir: DB utama seed bersih (branding perusahaan &
   global kosong/bawaan), stack production berjalan build final.
+
+## 31. Audit Akun & Sapuan Statis (2026-11-02)
+
+Perintah Zepi: "Apakah fitur kelola user, ubah password dan
+semisalnya sudah tersedia? Pastikan tidak ada fitur yang statis."
+Inventarisasi dibuktikan dengan pengujian, bukan ingatan:
+
+### 31.1 Fitur akun — status per item
+
+- **Kelola pengguna perusahaan (SUDAH ADA, kini terkunci tuntas).**
+  API `GET|POST /users`, `PUT /users/:id` (izin `users.manage`,
+  tersaring per perusahaan) sejak M4: buat (dengan/tanpa unit —
+  perbaikan S32), peran + peran tambahan, nonaktifkan/aktifkan,
+  anti-terkunci Owner terakhir. E2E lama (S7) baru mengunci buat +
+  nonaktifkan → login tertolak. Ronde ini menambah di S35: ubah
+  profil/peran/peran tambahan/unit, **token yang sudah terbit
+  langsung mati saat akun dinonaktifkan** (AuthChecked memuat akun
+  per request) dan pulih saat diaktifkan, serta isolasi ubah lintas
+  perusahaan → 404. **Hapus pengguna memang TIDAK ada — keputusan
+  desain, bukan kekurangan**: riwayat (log aktivitas, pengajuan,
+  BAST) menunjuk ke akun; penonaktifan adalah jalur pensiunnya.
+- **Reset sandi akun turunan oleh Owner (API sudah ada, UI DIBANGUN
+  ronde ini).** `UbahPengguna` sudah lama menerima `kata_sandi`
+  opsional (kosong = tidak diganti, ≥8, tercatat USER_UPDATE),
+  tetapi halaman Organisasi & Unit hanya punya formulir BUAT —
+  komentar berkasnya bahkan mengklaim "dan ganti kata sandi" yang
+  tidak ada wujudnya. Kini ada tombol **Ubah** per baris →
+  formulir ubah (nama, peran, peran tambahan, unit, kata sandi
+  baru opsional berlabel reset). Semantik PUT yang perlu dicatat:
+  ia adalah **formulir lengkap** — field yang tidak dikirim
+  diperlakukan sebagai nilai kosong (peran tambahan/unit ikut
+  ditulis ulang), jadi pemanggil API mentah wajib mengirim profil
+  lengkap; formulir UI selalu mengirim lengkap. S35 mengunci:
+  reset → sandi lama 401, sandi baru 200, reset <8 karakter 422.
+- **Ganti sandi MANDIRI pengguna tenant (DIBANGUN ronde ini).**
+  Sebelumnya hanya Master yang bisa (`PUT /master/sandi`, S28).
+  Kini `PUT /auth/sandi` (`AuthService.GantiSandiSendiri`) meniru
+  kontrak yang sama persis: verifikasi bcrypt sandi saat ini →
+  `ErrSandiSalah` 401 "Kata sandi saat ini salah."; sandi baru
+  ≥8, bukan hanya spasi, ≠ lama → 422; sukses 200 {pesan}, sesi
+  tetap hidup, tercatat `PASSWORD_CHANGE` di log aktivitas (tanpa
+  nilai sandi). Route ditaruh di grup `api` di samping `/auth/me`
+  — BUKAN grup tenant — agar tetap dapat dipakai saat langganan
+  kedaluwarsa/disuspend (memulihkan akun tidak boleh ikut
+  terkunci). UI: halaman **`/profil` (Profil & Keamanan)** yang
+  selalu terjangkau dari tautan di kartu pengguna sidebar (tidak
+  terikat menu RBAC — layanan mandiri, sejajar /auth/me; AppShell
+  mengecualikannya dari layar kunci seperti /auth/me di server),
+  memakai fetch KHUSUS di `api.gantiSandiSendiri` — 401 sandi-salah
+  tidak memanggil `sesiBerakhir` (jebakan yang sama yang dulu
+  ditangani untuk Master; terbukti di uji browser langkah A7:
+  pesan tampil, pengguna tetap di /profil).
+- **Ubah nama tampil mandiri (DIBANGUN ronde ini).** `PUT
+  /auth/profil {nama}` di halaman yang sama (kosong → 422, maks
+  120), tercatat `PROFILE_UPDATE`; email/peran/unit tetap wewenang
+  admin. Sesudah simpan, halaman memanggil `refreshMe()` agar
+  sidebar langsung memakai nama baru.
+- **Ganti sandi Master (SUDAH ADA)** — S28 dijalankan ulang dalam
+  regresi gabungan ronde ini, tetap hijau.
+- **Lupa sandi mandiri via email (BELUM ADA — batas jujur, tidak
+  dikarang).** Pengiriman email/WA nyata memang belum tersambung
+  (notifikasi model outbox), jadi tautan pemulihan email akan
+  menjadi alur palsu. Jalur pemulihan yang nyata: reset oleh
+  Owner (di atas) atau penonaktifan oleh Master. Tercatat juga di
+  PANDUAN §5 dan di halaman /profil itu sendiri.
+
+### 31.2 Sapuan "tidak ada yang statis"
+
+- **(b) DIPERBAIKI — subjudul Organisasi & Unit.** Dulu tertanam
+  "PT Nusantara Karya — struktur unit kerja, …" untuk SEMUA
+  tenant. Kini memakai `user.perusahaan.nama` dari /auth/me
+  (cadangan "Perusahaan Anda"). Dibuktikan uji browser A2 pada
+  perusahaan uji bernama lain.
+- **(b) DIPERBAIKI — resolusi `org.nama` (kop cetak & Pengaturan).**
+  Tiga lapis hardcode nama perusahaan pertama ditemukan:
+  (1) bawaan registri `org.nama` = "PT Nusantara Karya" menjadi
+  nilai efektif tenant mana pun yang belum menyimpan barisnya;
+  (2) `kopHTML` menjadikan nama itu cadangan terakhir saat profil
+  kosong; (3) pratinjau kop di halaman Pengaturan memakai fallback
+  yang sama di sisi klien. Pola seed memang menulis org.nama =
+  nama perusahaan saat pendaftaran, jadi paparan praktisnya:
+  tenant yang **mengosongkan** org.nama (nilai teks kosong sah)
+  akan mencetak kop perusahaan pertama, dan kolom "nilai bawaan"
+  Pengaturan menampilkan nama perusahaan pertama ke semua tenant.
+  Perbaikan satu sumber di `SettingsService`: field resolver
+  `NamaPerusahaan` (dipasang `cmd/server` dari
+  `SaasRepo.FindCompany`); `Nilai("org.nama")` kini berurutan
+  baris DB bernilai → **nama perusahaan sendiri** → bawaan
+  registri (yang hanya berlaku konteks tanpa tenant);
+  `Semua()` menampilkan resolusi yang sama sebagai nilai &
+  bawaannya; `kopHTML` membuang hardcode-nya (cadangan terakhir
+  kini nama produk); pratinjau kop klien memakai
+  `user.perusahaan.nama`. Dikunci S35 terhadap perusahaan baru:
+  /settings memuat namanya sendiri sebagai nilai & bawaan, cetak
+  KIB memuat namanya dan TIDAK memuat "PT Nusantara Karya" —
+  sebelum maupun sesudah org.nama dikosongkan — dan mengikuti
+  perubahan org.nama berikutnya. (Cetak yang dinamis untuk tenant
+  pertama memang sudah terkunci S18 sejak Paket Dinamis.)
+- **(a) Statis yang BENAR (bukan temuan):** label menu & teks
+  bantuan; enam peran bawaan + deskripsinya di halaman Organisasi
+  (daftar peran yang dapat dipilih tetap dibaca dari API RBAC);
+  nilai bawaan branding lapis ketiga ("InvenTrack", #ea580c,
+  #7c3aed); paket & akun seed; angka bawaan registri pengaturan
+  selain org.nama (ambang/jenjang/template memiliki makna produk,
+  dan nilai efektifnya tetap dapat diubah per tenant).
+- **(a) Terbukti dinamis tanpa perubahan:** statistik dashboard
+  (API /dashboard), angka panel Master (S23 membuktikan
+  total_perusahaan berubah 1→2 saat perusahaan baru mendaftar),
+  template notifikasi (dibaca dari pengaturan per tenant oleh
+  NotifService lewat `KunciTemplateNotif`/`RenderTemplate`),
+  ambang & jenjang persetujuan (Paket Dinamis, S18), kop dokumen
+  (S18 + perbaikan di atas). Penelusuran href mati / onClick
+  kosong / teks "segera hadir" di seluruh frontend: nihil.
+- **(c) Batas nyata:** notifikasi WA/email masih outbox (belum
+  ada kredensial pengiriman) — konsekuensinya lupa sandi mandiri
+  belum ada (31.1); pembayaran Midtrans & Login Google live
+  menunggu kredensial asli pemilik platform (bab 22/28).
+
+### 31.3 Verifikasi ronde ini
+
+- Baseline sebelum perubahan: 870/870. Sesudah: **regresi penuh
+  917/917 lulus, 0 gagal** (S35 = 47 pemeriksaan baru). `go build`,
+  `go vet`, `go test ./...`, `gofmt -l` bersih; `tsc --noEmit` &
+  `next build` bersih.
+- **Uji browser** (Chromium lokal + puppeteer-core, harness
+  `akun35.js`): 10/10 langkah — daftar perusahaan uji → subjudul
+  Organisasi memuat nama perusahaan itu → Owner membuat pengguna
+  lewat UI → Owner mereset sandinya lewat formulir Ubah → sandi
+  lama ditolak → masuk dengan sandi reset → sandi saat ini salah
+  di /profil tampil sebagai pesan TANPA menendang sesi → ganti
+  sandi mandiri berhasil → nama tampil berubah & sidebar mengikuti
+  → keluar & masuk dengan sandi mandiri baru. **0 error konsol
+  aplikasi**; 2 log resource 401 yang muncul adalah respons yang
+  memang disengaja diuji (login sandi lama & sandi saat ini
+  salah), dicatat terpisah oleh harness. Perusahaan uji dihapus
+  dari DB utama sesudahnya; DB kembali seed bersih (1 perusahaan,
+  7 pengguna, 16 barang, 3 paket, 0 pembayaran, 0 tiket).
+- PANDUAN §5 diperbarui (reset oleh Owner, ganti sandi & nama
+  mandiri, batas lupa sandi) dan §6 (angka regresi 917 + S35).

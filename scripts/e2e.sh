@@ -2739,6 +2739,137 @@ bersih_perusahaan "PT Uji Branding A"
 bersih_perusahaan "PT Uji Branding B"
 
 # =============================================================================
+section "S35 — Audit akun & statis (2026-11-02): kelola pengguna tuntas, reset oleh Owner, ganti sandi & nama mandiri, kop per tenant"
+# =============================================================================
+# Mengunci hasil audit perintah Zepi 2026-11-02:
+#  (A1) kelola pengguna ujung-ke-ujung: buat (dengan unit + peran
+#       tambahan, dan tanpa unit), UBAH profil/peran/unit, token akun
+#       yang dinonaktifkan langsung mati, aktifkan lagi pulih;
+#  (A2) reset kata sandi akun turunan oleh Owner lewat PUT
+#       /users/:id {kata_sandi} — sandi lama gagal, sandi baru bisa;
+#  (A3) ganti kata sandi MANDIRI pengguna tenant (PUT /auth/sandi,
+#       dibangun ronde ini — sebelumnya hanya Master yang punya);
+#  (A6) ubah nama tampil mandiri (PUT /auth/profil);
+#  (B)  org.nama per tenant: perusahaan baru melihat namanya SENDIRI
+#       sebagai nilai & bawaan org.nama, kop cetaknya tidak pernah
+#       memuat nama perusahaan pertama — termasuk sesudah org.nama
+#       dikosongkan (dulu jatuh ke hardcode "PT Nusantara Karya").
+SA="$(login superadmin@inventrack.local)"
+[ -n "$SA" ] && ok "S35 login Owner untuk S35" || fail "S35 login Owner untuk S35"
+
+# --- (A1) buat pengguna: dengan unit + peran tambahan, dan tanpa unit
+req POST /users "$SA" '{"nama":"Uji Kelola","email":"kelola35@inventrack.local","kata_sandi":"inventrack123","peran":"Pegawai","peran_tambahan":"Auditor","unit_id":5}'
+check_eq "S35 buat pengguna dengan unit + peran tambahan → 201" "201" "$CODE"
+KELOLA_ID="$(jqget '.data.id')"
+check_eq "S35 peran tambahan tersimpan" "Auditor" "$(jqget '.data.peran_tambahan')"
+req POST /users "$SA" '{"nama":"Uji Tanpa Unit","email":"tanpaunit35@inventrack.local","kata_sandi":"inventrack123","peran":"Pegawai"}'
+check_eq "S35 buat pengguna tanpa unit → 201" "201" "$CODE"
+
+# --- (A1) ubah profil/peran/peran tambahan/unit lewat PUT /users/:id
+req PUT "/users/$KELOLA_ID" "$SA" '{"nama":"Uji Kelola Berubah","peran":"Admin Unit","peran_tambahan":"","unit_id":4}'
+check_eq "S35 ubah pengguna → 200" "200" "$CODE"
+check_eq "S35 nama berubah" "Uji Kelola Berubah" "$(jqget '.data.nama')"
+check_eq "S35 peran berubah" "Admin Unit" "$(jqget '.data.peran')"
+req GET /users "$SA"
+check_contains "S35 daftar pengguna memuat hasil ubah" "$BODY" "Uji Kelola Berubah"
+
+# --- (A1) token mati saat dinonaktifkan; pulih saat diaktifkan lagi
+KELOLA_T="$(login kelola35@inventrack.local)"
+req GET /auth/me "$KELOLA_T"
+check_eq "S35 token pengguna aktif → 200" "200" "$CODE"
+req PUT "/users/$KELOLA_ID" "$SA" '{"aktif":false}'
+check_eq "S35 nonaktifkan pengguna → 200" "200" "$CODE"
+req GET /auth/me "$KELOLA_T"
+check_eq "S35 token pengguna yang dinonaktifkan langsung mati → 401" "401" "$CODE"
+req POST /auth/login "" '{"email":"kelola35@inventrack.local","kata_sandi":"inventrack123"}'
+check_eq "S35 login saat nonaktif → 401" "401" "$CODE"
+req PUT "/users/$KELOLA_ID" "$SA" '{"aktif":true}'
+check_eq "S35 aktifkan lagi → 200" "200" "$CODE"
+KELOLA_T="$(login kelola35@inventrack.local)"
+[ -n "$KELOLA_T" ] && ok "S35 login pulih sesudah diaktifkan lagi" || fail "S35 login pulih sesudah diaktifkan lagi"
+
+# --- (A2) reset kata sandi oleh Owner
+req PUT "/users/$KELOLA_ID" "$SA" '{"kata_sandi":"sandiReset35"}'
+check_eq "S35 Owner mereset sandi akun turunan → 200" "200" "$CODE"
+req POST /auth/login "" '{"email":"kelola35@inventrack.local","kata_sandi":"inventrack123"}'
+check_eq "S35 sandi lama sesudah direset → 401" "401" "$CODE"
+req POST /auth/login "" '{"email":"kelola35@inventrack.local","kata_sandi":"sandiReset35"}'
+check_eq "S35 sandi hasil reset → 200" "200" "$CODE"
+KELOLA_T="$(jqget '.data.token // empty')"
+req PUT "/users/$KELOLA_ID" "$SA" '{"kata_sandi":"pendek"}'
+check_eq "S35 reset sandi kurang dari 8 karakter → 422" "422" "$CODE"
+
+# --- Isolasi: Owner perusahaan lain tidak dapat menyentuh pengguna ini
+req POST /auth/register "" '{"nama_perusahaan":"PT Uji Tetangga","nama":"Tetangga Uji","email":"ownertetangga35@uji.local","kata_sandi":"inventrack123"}'
+check_eq "S35 register perusahaan tetangga → 201" "201" "$CODE"
+OT35="$(jqget '.data.token // empty')"
+req PUT "/users/$KELOLA_ID" "$OT35" '{"nama":"Dibajak Tetangga"}'
+check_eq "S35 Owner perusahaan lain ubah pengguna tenant ini → 404" "404" "$CODE"
+
+# --- (A3) ganti kata sandi MANDIRI (PUT /auth/sandi)
+req PUT /auth/sandi "" '{"sandi_saat_ini":"sandiReset35","sandi_baru":"sandiMandiri35"}'
+check_eq "S35 ganti sandi mandiri tanpa token → 401" "401" "$CODE"
+req PUT /auth/sandi "$KELOLA_T" '{"sandi_saat_ini":"bukan-sandi-saya","sandi_baru":"sandiMandiri35"}'
+check_eq "S35 sandi saat ini salah → 401" "401" "$CODE"
+check_contains "S35 pesan 401: kata sandi saat ini salah" "$BODY" "Kata sandi saat ini salah"
+req PUT /auth/sandi "$KELOLA_T" '{"sandi_saat_ini":"sandiReset35","sandi_baru":"pendek"}'
+check_eq "S35 sandi baru kurang dari 8 karakter → 422" "422" "$CODE"
+req PUT /auth/sandi "$KELOLA_T" '{"sandi_saat_ini":"sandiReset35","sandi_baru":"sandiReset35"}'
+check_eq "S35 sandi baru sama dengan sandi lama → 422" "422" "$CODE"
+req PUT /auth/sandi "$KELOLA_T" '{"sandi_saat_ini":"sandiReset35","sandi_baru":"        "}'
+check_eq "S35 sandi baru hanya spasi → 422" "422" "$CODE"
+req PUT /auth/sandi "$KELOLA_T" '{"sandi_saat_ini":"sandiReset35","sandi_baru":"sandiMandiri35"}'
+check_eq "S35 ganti sandi mandiri → 200" "200" "$CODE"
+check_eq "S35 pesan sukses ganti sandi mandiri" "Kata sandi berhasil diubah." "$(jqget '.data.pesan')"
+req GET /auth/me "$KELOLA_T"
+check_eq "S35 sesi tetap hidup sesudah ganti sandi → 200" "200" "$CODE"
+req POST /auth/login "" '{"email":"kelola35@inventrack.local","kata_sandi":"sandiReset35"}'
+check_eq "S35 login sandi lama sesudah ganti mandiri → 401" "401" "$CODE"
+req POST /auth/login "" '{"email":"kelola35@inventrack.local","kata_sandi":"sandiMandiri35"}'
+check_eq "S35 login sandi mandiri baru → 200" "200" "$CODE"
+KELOLA_T="$(jqget '.data.token // empty')"
+req PUT /auth/sandi "$KELOLA_T" '{"sandi_saat_ini":"sandiMandiri35","sandi_baru":"inventrack123"}'
+check_eq "S35 kembalikan sandi mandiri ke bawaan → 200" "200" "$CODE"
+
+# --- (A6) ubah nama tampil mandiri (PUT /auth/profil)
+KELOLA_T="$(login kelola35@inventrack.local)"
+req PUT /auth/profil "$KELOLA_T" '{"nama":""}'
+check_eq "S35 ubah nama kosong → 422" "422" "$CODE"
+req PUT /auth/profil "$KELOLA_T" '{"nama":"Nama Mandiri 35"}'
+check_eq "S35 ubah nama mandiri → 200" "200" "$CODE"
+check_eq "S35 nama pada respons berubah" "Nama Mandiri 35" "$(jqget '.data.nama')"
+req GET /auth/me "$KELOLA_T"
+check_eq "S35 /auth/me memuat nama mandiri baru" "Nama Mandiri 35" "$(jqget '.data.nama')"
+req PUT /auth/profil "$KELOLA_T" '{"nama":"Uji Kelola Berubah"}'
+check_eq "S35 kembalikan nama mandiri → 200" "200" "$CODE"
+
+# --- (B) org.nama & kop cetak per tenant
+req POST /auth/register "" '{"nama_perusahaan":"PT Kop Dinamis","nama":"Kop Uji","email":"ownerkop35@uji.local","kata_sandi":"inventrack123"}'
+check_eq "S35 register perusahaan kop → 201" "201" "$CODE"
+OKOP35="$(jqget '.data.token // empty')"
+req GET /settings "$OKOP35"
+check_eq "S35 org.nama perusahaan baru = namanya sendiri" "PT Kop Dinamis" "$(printf '%s' "$BODY" | jq -r '.data[] | select(.kunci=="org.nama") | .nilai')"
+check_eq "S35 nilai bawaan org.nama yang tampil = nama sendiri" "PT Kop Dinamis" "$(printf '%s' "$BODY" | jq -r '.data[] | select(.kunci=="org.nama") | .nilai_bawaan')"
+req GET /reports/kib/print "$OKOP35"
+check_contains "S35 kop KIB perusahaan baru memuat namanya sendiri" "$BODY" "PT Kop Dinamis"
+check_not_contains "S35 kop KIB perusahaan baru TIDAK memuat nama perusahaan pertama" "$BODY" "PT Nusantara Karya"
+req PUT /settings "$OKOP35" '{"org.nama":""}'
+check_eq "S35 kosongkan org.nama → 200" "200" "$CODE"
+req GET /reports/kib/print "$OKOP35"
+check_contains "S35 kop sesudah org.nama dikosongkan tetap nama sendiri" "$BODY" "PT Kop Dinamis"
+check_not_contains "S35 kop sesudah dikosongkan TIDAK jatuh ke perusahaan pertama" "$BODY" "PT Nusantara Karya"
+req PUT /settings "$OKOP35" '{"org.nama":"PT Kop Berubah"}'
+check_eq "S35 ubah org.nama perusahaan → 200" "200" "$CODE"
+req GET /reports/kib/print "$OKOP35"
+check_contains "S35 kop mengikuti org.nama yang diubah" "$BODY" "PT Kop Berubah"
+
+# Pembersihan S35: perusahaan uji dihapus; pengguna uji tenant 1
+# dinonaktifkan (penghapusan akun memang bukan fitur — lihat §31).
+req PUT "/users/$KELOLA_ID" "$SA" '{"aktif":false}' >/dev/null
+bersih_perusahaan "PT Uji Tetangga"
+bersih_perusahaan "PT Kop Dinamis"
+
+# =============================================================================
 echo
 echo "==================================================================="
 TOTAL=$((PASS+FAIL))

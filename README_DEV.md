@@ -79,6 +79,24 @@ branding, gelembung gradasi, hover mengambang) yang terpusat di
 dikecualikan dan tetap formal. Uraian lengkap: PENJELASAN_KODE.md
 bab 28 (branding) & 29 (restyle).
 
+**Layanan Mandiri Akun & Audit Statis (2026-11-02)**: setiap
+pengguna tenant kini dapat mengganti kata sandinya sendiri
+(`PUT /auth/sandi` — verifikasi sandi saat ini, sesi tetap hidup)
+dan nama tampilnya (`PUT /auth/profil`) dari halaman
+**Profil & Keamanan** (`/profil`, tautan di kartu pengguna
+sidebar, tidak terikat menu RBAC dan tetap terbuka saat langganan
+terkunci — kedua endpoint sejajar `/auth/me` di luar grup tenant).
+Owner mereset sandi akun turunan dari Organisasi & Unit → tombol
+**Ubah** (formulir ubah pengguna; API `PUT /users/:id` menerima
+`kata_sandi` opsional). Lupa sandi mandiri via email belum ada —
+pengiriman nyata masih outbox; jalur pemulihannya reset oleh
+Owner. Audit statis ronde ini juga mendinamiskan subjudul
+Organisasi (nama perusahaan dari sesi) dan resolusi `org.nama`:
+nilai efektif kop cetak per tenant kini berurutan baris tersimpan
+→ nama perusahaan sendiri → bawaan registri, sehingga kop tenant
+tidak pernah memuat nama perusahaan lain. Uraian lengkap:
+PENJELASAN_KODE.md bab 31.
+
 Penjelasan arsitektur & kode: baca **PENJELASAN_KODE.md** di folder ini.
 Panduan menjalankan untuk pengguna/pemilik: baca **PANDUAN.md**.
 
@@ -91,7 +109,7 @@ inventrack/
 │   └── migrations/  # berkas migrasi .sql berversi (satu-satunya sumber skema)
 ├── web/         # Next.js + zustand, port 3000
 ├── scripts/
-│   └── e2e.sh   # regresi gabungan M1–M5 + Paket Dinamis + RBAC + Review + SaaS + Branding (870 cek)
+│   └── e2e.sh   # regresi gabungan M1–M5 + Paket Dinamis + RBAC + Review + SaaS + Branding + Akun (917 cek)
 ├── docker-compose.yml
 ├── Makefile     # make migrate | seed | run-api | run-web | test
 ├── PANDUAN.md       # panduan menjalankan (lokal, Docker, HP, backup, migrasi baru)
@@ -204,9 +222,10 @@ go run ./cmd/migrate version  # versi skema saat ini (terakhir: 11)
 
 # Regresi gabungan penuh M1–M5 + Paket Dinamis + RBAC Dinamis
 # + SaaS multi-tenant/billing/Google/tiket + branding per
-# perusahaan (database uji inventrack_test, dikembalikan ke
-# seed murni sesudahnya — 870 pemeriksaan; audit penutup
-# 2026-10-31: 870/870 lulus + uji konsol browser 0 error):
+# perusahaan + audit akun & statis (database uji inventrack_test,
+# dikembalikan ke seed murni sesudahnya — 917 pemeriksaan; audit
+# akun 2026-11-02: 917/917 lulus + uji browser alur akun 10/10,
+# 0 error konsol aplikasi):
 bash scripts/e2e.sh
 ```
 

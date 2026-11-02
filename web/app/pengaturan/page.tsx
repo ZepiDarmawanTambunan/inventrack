@@ -147,7 +147,10 @@ export default function PengaturanPage() {
   }
 
   function pratinjauKop() {
-    const nama = nilaiDraft("org.nama") || "PT Nusantara Karya";
+    // Cadangan pratinjau kop = nama perusahaan SENDIRI dari sesi
+    // (bukan nama perusahaan pertama yang tertanam — audit statis
+    // 2026-11-02); selaras resolusi org.nama di server.
+    const nama = nilaiDraft("org.nama") || user?.perusahaan?.nama || "Perusahaan Anda";
     const kop = nilaiDraft("org.kop_teks");
     const kontak = [nilaiDraft("org.alamat"), nilaiDraft("org.telepon"), nilaiDraft("org.email")]
       .filter((x) => x.trim() !== "")

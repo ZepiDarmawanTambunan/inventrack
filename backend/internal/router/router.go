@@ -101,6 +101,13 @@ func New(cfg config.Config, h *handler.Handler) *gin.Engine {
 		// Profil: boleh untuk tenant (termasuk yang terkunci — layar
 		// kunci membutuhkannya) maupun Master.
 		api.GET("/auth/me", h.Me)
+		// Layanan mandiri akun (2026-11-02): ganti kata sandi sendiri
+		// & ubah nama tampil. Sengaja di grup api (BUKAN grup tenant):
+		// sama seperti /auth/me, keduanya tetap dapat dipakai saat
+		// langganan kedaluwarsa/disuspend — memulihkan akun tidak
+		// boleh ikut terkunci oleh status langganan.
+		api.PUT("/auth/sandi", h.GantiSandiSendiri)
+		api.PUT("/auth/profil", h.UbahProfilSendiri)
 
 		// ---------- Area Master platform ----------
 		masterGrp := api.Group("/master", middleware.RequireMaster())

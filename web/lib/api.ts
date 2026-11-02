@@ -557,6 +557,37 @@ export const api = {
       body: JSON.stringify({ nama_perusahaan, nama, email, kata_sandi }),
     }),
   me: (token: string) => request<User>("/auth/me", token),
+  // Layanan mandiri akun (2026-11-02): ubah nama tampil sendiri.
+  // Email/peran/unit tetap wewenang admin (PUT /users/:id).
+  ubahProfil: (token: string, nama: string) =>
+    request<User>("/auth/profil", token, {
+      method: "PUT",
+      body: JSON.stringify({ nama }),
+    }),
+  // Ganti kata sandi sendiri (PUT /auth/sandi). Fetch khusus, BUKAN
+  // request() — sama seperti gantiSandi Master: 401 dari endpoint
+  // ini berarti "kata sandi saat ini salah", sesi pemanggil tetap
+  // sah, jadi penangan sesi-berakhir umum TIDAK boleh dipanggil
+  // (kalau dipanggil, pengguna terlempar ke /login hanya karena
+  // salah mengetik sandi lamanya).
+  gantiSandiSendiri: async (
+    token: string,
+    b: { sandi_saat_ini: string; sandi_baru: string }
+  ): Promise<{ pesan: string }> => {
+    const res = await fetch(`${API_URL}/api/v1/auth/sandi`, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(b),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(body.error || `Gagal mengubah kata sandi (${res.status})`);
+    }
+    return body.data as { pesan: string };
+  },
   // SaaS Fase 1: paket langganan aktif (halaman Langganan).
   plans: (token: string) => request<PaketLangganan[]>("/billing/paket", token),
   // SaaS Fase 2: konfigurasi publik (client key Snap & mode) untuk

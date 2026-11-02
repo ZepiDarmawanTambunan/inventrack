@@ -105,6 +105,16 @@ func main() {
 	// persetujuan, notifikasi, pengingat garansi, dan kop cetak).
 	settingRepo := &repository.SettingRepo{DB: gdb}
 	settingsSvc := &service.SettingsService{Repo: settingRepo, Logs: logRepo}
+	// Cadangan org.nama per tenant = nama perusahaan SENDIRI dari
+	// tabel companies (audit statis 2026-11-02): kop dokumen tenant
+	// tidak boleh jatuh ke nama perusahaan pertama.
+	settingsSvc.NamaPerusahaan = func(companyID int64) string {
+		c, err := saasRepo.FindCompany(companyID)
+		if err != nil || c == nil {
+			return ""
+		}
+		return c.Nama
+	}
 
 	itemSvc := &service.ItemService{Items: itemRepo, Users: userRepo, Logs: logRepo}
 	engine := &service.ApprovalEngine{Approvals: approvalRepo, Logs: logRepo, Settings: settingsSvc}

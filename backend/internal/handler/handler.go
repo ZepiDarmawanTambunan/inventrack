@@ -94,6 +94,48 @@ func (h *Handler) Me(c *gin.Context) {
 	util.OK(c.Writer, http.StatusOK, u)
 }
 
+// GantiSandiSendiri: PUT /api/v1/auth/sandi {sandi_saat_ini,
+// sandi_baru} — ganti kata sandi MANDIRI pengguna yang sedang masuk
+// (semua peran tenant; meniru kontrak ganti sandi Master): sandi
+// saat ini salah → 401 (sesi tetap sah — frontend memakai fetch
+// khusus agar 401 ini tidak memicu sesi-berakhir); aturan sandi
+// baru dilanggar → 422; sukses → 200 {pesan}, sesi tetap hidup.
+func (h *Handler) GantiSandiSendiri(c *gin.Context) {
+	var in struct {
+		SandiSaatIni string `json:"sandi_saat_ini"`
+		SandiBaru    string `json:"sandi_baru"`
+	}
+	if err := c.ShouldBindJSON(&in); err != nil {
+		util.Fail(c.Writer, http.StatusBadRequest, "body JSON tidak valid")
+		return
+	}
+	if err := h.Auth.GantiSandiSendiri(middleware.User(c).UserID, in.SandiSaatIni, in.SandiBaru); err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	util.OK(c.Writer, http.StatusOK, map[string]string{"pesan": "Kata sandi berhasil diubah."})
+}
+
+// UbahProfilSendiri: PUT /api/v1/auth/profil {nama} — pengguna
+// mengubah nama tampilnya sendiri. Email/peran/unit BUKAN di sini
+// (wewenang admin lewat PUT /users/:id). Membalas profil mutakhir
+// (bentuk yang sama dengan GET /auth/me).
+func (h *Handler) UbahProfilSendiri(c *gin.Context) {
+	var in struct {
+		Nama string `json:"nama"`
+	}
+	if err := c.ShouldBindJSON(&in); err != nil {
+		util.Fail(c.Writer, http.StatusBadRequest, "body JSON tidak valid")
+		return
+	}
+	u, err := h.Auth.UbahNamaSendiri(middleware.User(c).UserID, in.Nama)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	util.OK(c.Writer, http.StatusOK, u)
+}
+
 // ListItems: GET /api/v1/items?kategori=&status=&lokasi=&unit_id=&q=
 func (h *Handler) ListItems(c *gin.Context) {
 	cl := middleware.User(c)
