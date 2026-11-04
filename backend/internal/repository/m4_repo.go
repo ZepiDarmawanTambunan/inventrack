@@ -81,14 +81,30 @@ func (r *OpnameRepo) FindByID(companyID, id int64) (*models.OpnameSession, error
 
 // List mengembalikan sesi milik tenant (terbaru lebih dulu),
 // dapat disaring status.
-func (r *OpnameRepo) List(companyID int64, status string) ([]models.OpnameSession, error) {
+func (r *OpnameRepo) queryList(companyID int64, status string) *gorm.DB {
 	q := r.DB.Model(&models.OpnameSession{}).Where("company_id = ?", companyID)
 	if status != "" {
 		q = q.Where("status = ?", status)
 	}
+	return q
+}
+
+func (r *OpnameRepo) List(companyID int64, status string) ([]models.OpnameSession, error) {
 	out := []models.OpnameSession{}
-	err := q.Order("id DESC").Find(&out).Error
+	err := r.queryList(companyID, status).Order("id DESC").Find(&out).Error
 	return out, err
+}
+
+// ListHalaman: varian terpaginasi List (S36) — COUNT memakai
+// filter status yang sama + LIMIT/OFFSET, urutan sama (id DESC).
+func (r *OpnameRepo) ListHalaman(companyID int64, status string, limit, offset int) ([]models.OpnameSession, int64, error) {
+	var total int64
+	if err := r.queryList(companyID, status).Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	out := []models.OpnameSession{}
+	err := r.queryList(companyID, status).Order("id DESC").Limit(limit).Offset(offset).Find(&out).Error
+	return out, total, err
 }
 
 // Items mengambil daftar periksa satu sesi (berurutan per kode barang).
@@ -466,8 +482,31 @@ func (r *MasterRepo) CountStocksAtWarehouse(companyID int64, code string) (int64
 // manajemen pengguna oleh Owner) — kata sandi hash tidak pernah
 // disertakan oleh service.
 func (r *UserRepo) ListUsers(companyID int64) ([]models.User, error) {
+	return r.listUsers(companyID, 0, 0)
+}
+
+// ListUsersHalaman adalah varian terpaginasi dari ListUsers
+// (S36): total dihitung dari tabel users ter-scope perusahaan
+// (join unit pada userQuery bersifat LEFT 1:1 sehingga hitungan
+// tidak berlipat), lalu hanya irisan halaman yang dibaca.
+func (r *UserRepo) ListUsersHalaman(companyID int64, limit, offset int) ([]models.User, int64, error) {
+	var total int64
+	if err := r.DB.Table("users").Where("company_id = ?", companyID).Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	out, err := r.listUsers(companyID, limit, offset)
+	return out, total, err
+}
+
+// listUsers adalah inti bersama ListUsers/ListUsersHalaman;
+// limit <= 0 berarti tanpa batas (perilaku lama).
+func (r *UserRepo) listUsers(companyID int64, limit, offset int) ([]models.User, error) {
 	out := []models.User{}
-	rows, err := r.userQuery().Where("users.company_id = ?", companyID).Order("users.name").Rows()
+	q := r.userQuery().Where("users.company_id = ?", companyID).Order("users.name")
+	if limit > 0 {
+		q = q.Limit(limit).Offset(offset)
+	}
+	rows, err := q.Rows()
 	if err != nil {
 		return nil, err
 	}

@@ -33,8 +33,18 @@ export default function BrandingCard() {
   const logoRef = useRef<HTMLInputElement>(null);
   const faviconRef = useRef<HTMLInputElement>(null);
 
-  const terapkanView = useCallback((v: BrandingView) => {
+  // sinkronForm=false untuk aksi berkas (unggah/hapus logo &
+  // favicon): respons membawa nilai teks TERSIMPAN, dan menimpa
+  // formulir dengannya akan membuang ketikan judul/warna yang
+  // belum disimpan TANPA peringatan (celah nyata yang ditemukan
+  // uji browser ronde UX 2026-11-04, §32.1 — pengguna mengetik
+  // judul baru lalu mengunggah logo, judulnya hilang). Aksi berkas
+  // kini hanya menyegarkan `view` (keberadaan berkas & pratinjau);
+  // sinkronisasi formulir hanya pada muat awal, simpan &
+  // pengosongan eksplisit.
+  const terapkanView = useCallback((v: BrandingView, sinkronForm = true) => {
     setView(v);
+    if (!sinkronForm) return;
     setJudul(v.perusahaan.judul);
     setPrimer(v.perusahaan.warna_primer);
     setSekunder(v.perusahaan.warna_sekunder);
@@ -81,13 +91,13 @@ export default function BrandingCard() {
     return `Sedang mewarisi bawaan platform (${bawaan}). Isi untuk menimpa.`;
   }
 
-  async function jalankan(fn: () => Promise<BrandingView>, pesan: string) {
+  async function jalankan(fn: () => Promise<BrandingView>, pesan: string, sinkronForm = true) {
     setSibuk(true);
     setError(null);
     setNotice(null);
     try {
       const v = await fn();
-      terapkanView(v);
+      terapkanView(v, sinkronForm);
       await refreshMe();
       setNotice(pesan);
     } catch (e) {
@@ -123,7 +133,8 @@ export default function BrandingCard() {
         jenis === "logo"
           ? apiBranding.unggahLogo(token, file)
           : apiBranding.unggahFavicon(token, file),
-      jenis === "logo" ? "Logo perusahaan terpasang." : "Favicon perusahaan terpasang."
+      jenis === "logo" ? "Logo perusahaan terpasang." : "Favicon perusahaan terpasang.",
+      false
     );
   }
 
@@ -133,7 +144,8 @@ export default function BrandingCard() {
       () => (jenis === "logo" ? apiBranding.hapusLogo(token) : apiBranding.hapusFavicon(token)),
       jenis === "logo"
         ? "Logo perusahaan dibuang — kembali ke warisan platform."
-        : "Favicon perusahaan dibuang — kembali ke warisan platform."
+        : "Favicon perusahaan dibuang — kembali ke warisan platform.",
+      false
     );
   }
 

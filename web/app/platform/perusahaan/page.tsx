@@ -6,6 +6,7 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { apiMaster, type PerusahaanMaster } from "@/lib/api";
+import { useDebounce } from "@/lib/useDebounce";
 import {
   LABEL_STATUS_LANGGANAN,
   gayaLencana,
@@ -34,12 +35,14 @@ export default function PlatformPerusahaanPage() {
   const [gagal, setGagal] = useState<string | null>(null);
   const [memuat, setMemuat] = useState(true);
 
+  // Pencarian ditunda 300 ms — sebelumnya satu request per ketikan.
+  const qStabil = useDebounce(q);
   const muat = useCallback(() => {
     if (!token) return;
     setMemuat(true);
     apiMaster
       .daftarPerusahaan(token, {
-        q: q || undefined,
+        q: qStabil || undefined,
         status: status || undefined,
         halaman,
       })
@@ -52,7 +55,7 @@ export default function PlatformPerusahaanPage() {
         setGagal(e instanceof Error ? e.message : "Gagal memuat perusahaan")
       )
       .finally(() => setMemuat(false));
-  }, [token, q, status, halaman]);
+  }, [token, qStabil, status, halaman]);
 
   useEffect(() => {
     muat();

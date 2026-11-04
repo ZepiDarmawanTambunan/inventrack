@@ -8,13 +8,16 @@
 import { useCallback, useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
 import { useHak } from "@/lib/hak";
-import { apiM3, rp, type Approval } from "@/lib/api";
+import { BarisMemuat, Pager } from "@/components/Pager";
+import { apiM3, rp, type Approval, type Halaman } from "@/lib/api";
 import { useAuthStore } from "@/store/auth";
 
 
 export default function PersetujuanPage() {
   const { token, user } = useAuthStore();
-  const [list, setList] = useState<Approval[]>([]);
+  const [data, setData] = useState<Halaman<Approval> | null>(null);
+  const [halaman, setHalaman] = useState(1);
+  const [memuat, setMemuat] = useState(true);
   const [detail, setDetail] = useState<Approval | null>(null);
   const [catatan, setCatatan] = useState<Record<number, string>>({});
   const [error, setError] = useState<string | null>(null);
@@ -25,8 +28,9 @@ export default function PersetujuanPage() {
 
   const load = useCallback(() => {
     if (!token) return;
-    apiM3.approvals(token).then(setList).catch((e: Error) => setError(e.message));
-  }, [token]);
+    setMemuat(true);
+    apiM3.approvalsHalaman(token, {}, halaman).then(setData).catch((e: Error) => setError(e.message)).finally(() => setMemuat(false));
+  }, [token, halaman]);
   useEffect(load, [load]);
 
   async function putus(a: Approval, setuju: boolean) {
@@ -67,7 +71,8 @@ export default function PersetujuanPage() {
               <tr><th className="kol-kode">No</th><th>Jenis</th><th>Judul</th><th>Pemohon</th><th>Nilai</th><th>Jenjang</th><th>Status</th><th>Keputusan</th></tr>
             </thead>
             <tbody>
-              {list.map((a) => {
+              {memuat && <BarisMemuat colSpan={8} />}
+              {!memuat && (data?.daftar ?? []).map((a) => {
                 const milikSendiri = user && a.pemohon === user.nama;
                 return (
                   <tr key={a.id}>
@@ -107,12 +112,15 @@ export default function PersetujuanPage() {
                   </tr>
                 );
               })}
-              {list.length === 0 && (
+              {!memuat && (data?.total ?? 0) === 0 && (
                 <tr><td colSpan={8} className="hint">Belum ada pengajuan.</td></tr>
               )}
             </tbody>
           </table>
         </div>
+        {data && (
+          <Pager halaman={halaman} perHalaman={data.per_halaman} total={data.total} satuan="pengajuan" onUbah={setHalaman} />
+        )}
       </div>
 
       {detail && (

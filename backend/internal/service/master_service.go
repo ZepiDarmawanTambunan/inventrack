@@ -883,3 +883,9 @@ func (s *MasterService) UbahPengguna(actor *util.Claims, id int64, in UpdateUser
 func (s *MasterService) DaftarPengguna(actor *util.Claims) ([]models.User, error) {
 	return s.Users.ListUsers(actor.CompanyID)
 }
+
+// DaftarPenggunaHalaman adalah varian terpaginasi dari
+// DaftarPengguna (S36), ter-scope perusahaan pemanggil.
+func (s *MasterService) DaftarPenggunaHalaman(actor *util.Claims, limit, offset int) ([]models.User, int64, error) {
+	return s.Users.ListUsersHalaman(actor.CompanyID, limit, offset)
+}

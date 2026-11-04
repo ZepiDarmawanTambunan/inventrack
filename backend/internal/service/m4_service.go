@@ -197,6 +197,24 @@ func (s *M4Service) DaftarSesi(companyID int64, status string) ([]models.OpnameS
 	if err != nil {
 		return nil, err
 	}
+	s.kayaSesi(companyID, list)
+	return list, nil
+}
+
+// DaftarSesiHalaman adalah varian terpaginasi dari DaftarSesi
+// (S36): statistik sesi (yang membaca ulang detail per sesi)
+// hanya disusun untuk irisan halaman yang tampil — pada jalur
+// lama seluruh sesi dihitung ulang setiap halaman dibuka.
+func (s *M4Service) DaftarSesiHalaman(companyID int64, status string, limit, offset int) ([]models.OpnameSession, int64, error) {
+	list, total, err := s.Opname.ListHalaman(companyID, status, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	s.kayaSesi(companyID, list)
+	return list, total, nil
+}
+
+func (s *M4Service) kayaSesi(companyID int64, list []models.OpnameSession) {
 	for i := range list {
 		full, err := s.DetailSesi(companyID, list[i].ID)
 		if err == nil && full != nil {
@@ -205,7 +223,6 @@ func (s *M4Service) DaftarSesi(companyID int64, status string) ([]models.OpnameS
 			list[i].Items = nil
 		}
 	}
-	return list, nil
 }
 
 // MarkOpnameInput adalah hasil pemeriksaan satu barang opname.

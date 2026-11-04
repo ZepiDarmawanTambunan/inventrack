@@ -313,12 +313,27 @@ func (s *M3Service) DaftarMutasi(companyID int64) ([]models.Mutation, error) {
 	if err != nil {
 		return nil, err
 	}
+	s.kayaMutasi(companyID, list)
+	return list, nil
+}
+
+// DaftarMutasiHalaman adalah varian terpaginasi dari DaftarMutasi
+// (S36): nama lokasi tujuan hanya dicari untuk irisan halaman.
+func (s *M3Service) DaftarMutasiHalaman(companyID int64, limit, offset int) ([]models.Mutation, int64, error) {
+	list, total, err := s.Mutations.ListHalaman(companyID, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	s.kayaMutasi(companyID, list)
+	return list, total, nil
+}
+
+func (s *M3Service) kayaMutasi(companyID int64, list []models.Mutation) {
 	for i := range list {
 		if loc, err := s.Items.LocationByCode(companyID, list[i].ToLocation); err == nil && loc != nil {
 			list[i].ToLocName = loc.Name
 		}
 	}
-	return list, nil
 }
 
 // EksekusiMutasi memindahkan semua barang batch ke lokasi tujuan.
@@ -515,6 +530,20 @@ func (s *M3Service) DaftarPenghapusan(companyID int64) ([]models.Disposal, error
 	return list, nil
 }
 
+// DaftarPenghapusanHalaman adalah varian terpaginasi dari
+// DaftarPenghapusan (S36): detail hanya disusun untuk irisan
+// halaman yang tampil.
+func (s *M3Service) DaftarPenghapusanHalaman(companyID int64, limit, offset int) ([]models.Disposal, int64, error) {
+	list, total, err := s.Disposals.ListHalaman(companyID, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	for i := range list {
+		_, _ = s.detailDisposal(&list[i])
+	}
+	return list, total, nil
+}
+
 // ---------------- Perawatan / Servis ----------------
 
 // CreateTicketInput adalah data pembukaan tiket perawatan.
@@ -676,12 +705,27 @@ func (s *M3Service) DaftarTiket(companyID int64, status string) ([]models.Mainte
 	if err != nil {
 		return nil, err
 	}
+	s.kayaTiket(companyID, list)
+	return list, nil
+}
+
+// DaftarTiketHalaman adalah varian terpaginasi dari DaftarTiket
+// (S36): nama barang hanya dicari untuk irisan halaman.
+func (s *M3Service) DaftarTiketHalaman(companyID int64, status string, limit, offset int) ([]models.MaintenanceTicket, int64, error) {
+	list, total, err := s.Maintenance.ListHalaman(companyID, status, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	s.kayaTiket(companyID, list)
+	return list, total, nil
+}
+
+func (s *M3Service) kayaTiket(companyID int64, list []models.MaintenanceTicket) {
 	for i := range list {
 		if it, err := s.Items.FindByID(companyID, list[i].ItemID); err == nil && it != nil {
 			list[i].ItemName = it.Name
 		}
 	}
-	return list, nil
 }
 
 // PengingatGaransi menyusun daftar aset yang garansinya sudah habis atau

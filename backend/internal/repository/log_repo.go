@@ -25,3 +25,15 @@ func (r *LogRepo) List(companyID int64, limit int) ([]models.ActivityLog, error)
 	err := r.DB.Where("company_id = ?", companyID).Order("id DESC").Limit(limit).Find(&out).Error
 	return out, err
 }
+
+// ListHalaman adalah varian terpaginasi dari List (S36): COUNT
+// ter-scope perusahaan + LIMIT/OFFSET, urutan sama (id DESC).
+func (r *LogRepo) ListHalaman(companyID int64, limit, offset int) ([]models.ActivityLog, int64, error) {
+	var total int64
+	if err := r.DB.Model(&models.ActivityLog{}).Where("company_id = ?", companyID).Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	out := []models.ActivityLog{}
+	err := r.DB.Where("company_id = ?", companyID).Order("id DESC").Limit(limit).Offset(offset).Find(&out).Error
+	return out, total, err
+}

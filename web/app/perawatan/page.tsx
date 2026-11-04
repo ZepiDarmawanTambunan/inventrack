@@ -8,8 +8,9 @@ import { useCallback, useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
 import { useHak } from "@/lib/hak";
 import EvidenceUpload from "@/components/EvidenceUpload";
+import { BarisMemuat, Pager } from "@/components/Pager";
 import {
-  api, apiM3, rp, type Item, type MaintenanceCost, type MaintenanceTicket,
+  api, apiM3, rp, type Halaman, type Item, type MaintenanceCost, type MaintenanceTicket,
   type Vendor, type WarrantyAlert,
 } from "@/lib/api";
 import { useAuthStore } from "@/store/auth";
@@ -22,7 +23,9 @@ const JENIS: Record<string, string> = {
 
 export default function PerawatanPage() {
   const { token, user } = useAuthStore();
-  const [tickets, setTickets] = useState<MaintenanceTicket[]>([]);
+  const [data, setData] = useState<Halaman<MaintenanceTicket> | null>(null);
+  const [halaman, setHalaman] = useState(1);
+  const [memuat, setMemuat] = useState(true);
   const [garansi, setGaransi] = useState<WarrantyAlert[]>([]);
   const [biaya, setBiaya] = useState<MaintenanceCost[]>([]);
   const [items, setItems] = useState<Item[]>([]);
@@ -36,11 +39,12 @@ export default function PerawatanPage() {
 
   const load = useCallback(() => {
     if (!token) return;
-    apiM3.tickets(token).then(setTickets).catch((e: Error) => setError(e.message));
+    setMemuat(true);
+    apiM3.ticketsHalaman(token, halaman).then(setData).catch((e: Error) => setError(e.message)).finally(() => setMemuat(false));
     apiM3.warranty(token).then(setGaransi).catch((e: Error) => setError(e.message));
     apiM3.maintenanceCosts(token).then(setBiaya).catch((e: Error) => setError(e.message));
     api.items(token).then(setItems).catch((e: Error) => setError(e.message));
-  }, [token]);
+  }, [token, halaman]);
   useEffect(load, [load]);
 
   async function tutup(t: MaintenanceTicket) {
@@ -56,7 +60,7 @@ export default function PerawatanPage() {
     }
   }
 
-  const tiketTutup = tickets.find((t) => t.id === tutupId);
+  const tiketTutup = (data?.daftar ?? []).find((t) => t.id === tutupId);
 
   return (
     <AppShell>
@@ -88,7 +92,8 @@ export default function PerawatanPage() {
           <table>
             <thead><tr><th className="kol-kode">No Tiket</th><th>Barang</th><th>Jenis</th><th>Vendor</th><th>Jadwal</th><th>Status</th><th>Biaya</th><th>Aksi</th></tr></thead>
             <tbody>
-              {tickets.map((t) => (
+              {memuat && <BarisMemuat colSpan={8} />}
+              {!memuat && (data?.daftar ?? []).map((t) => (
                 <tr key={t.id}>
                   <td className="kol-kode">{t.no_tiket}</td>
                   <td>{t.kode_barang}<br /><span className="hint">{t.nama_barang}</span></td>
@@ -106,10 +111,13 @@ export default function PerawatanPage() {
                   </td>
                 </tr>
               ))}
-              {tickets.length === 0 && <tr><td colSpan={8} className="hint">Belum ada tiket perawatan.</td></tr>}
+              {!memuat && (data?.total ?? 0) === 0 && <tr><td colSpan={8} className="hint">Belum ada tiket perawatan.</td></tr>}
             </tbody>
           </table>
         </div>
+        {data && (
+          <Pager halaman={halaman} perHalaman={data.per_halaman} total={data.total} satuan="tiket perawatan" onUbah={setHalaman} />
+        )}
       </div>
 
       {tiketTutup && token && (

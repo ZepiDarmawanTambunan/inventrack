@@ -116,7 +116,17 @@ func (h *Handler) CreateReceipt(c *gin.Context) {
 
 // ListReceipts: GET /api/v1/goods-receipts
 func (h *Handler) ListReceipts(c *gin.Context) {
-	list, err := h.Cycle.GRs.List(middleware.User(c).CompanyID)
+	companyID := middleware.User(c).CompanyID
+	if halaman, perHalaman, aktif := modeHalaman(c); aktif {
+		list, total, err := h.Cycle.GRs.ListHalaman(companyID, perHalaman, offsetHalaman(halaman, perHalaman))
+		if err != nil {
+			util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca penerimaan")
+			return
+		}
+		util.OK(c.Writer, http.StatusOK, bungkusHalaman(list, total, halaman, perHalaman))
+		return
+	}
+	list, err := h.Cycle.GRs.List(companyID)
 	if err != nil {
 		util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca penerimaan")
 		return
@@ -246,7 +256,17 @@ func (h *Handler) CreateBast(c *gin.Context) {
 
 // ListBasts: GET /api/v1/basts
 func (h *Handler) ListBasts(c *gin.Context) {
-	list, err := h.Cycle.Basts.List(middleware.User(c).CompanyID)
+	companyID := middleware.User(c).CompanyID
+	if halaman, perHalaman, aktif := modeHalaman(c); aktif {
+		list, total, err := h.Cycle.Basts.ListHalaman(companyID, perHalaman, offsetHalaman(halaman, perHalaman))
+		if err != nil {
+			util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca BAST")
+			return
+		}
+		util.OK(c.Writer, http.StatusOK, bungkusHalaman(list, total, halaman, perHalaman))
+		return
+	}
+	list, err := h.Cycle.Basts.List(companyID)
 	if err != nil {
 		util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca BAST")
 		return
@@ -314,7 +334,17 @@ func (h *Handler) CreateLoan(c *gin.Context) {
 
 // ListLoans: GET /api/v1/loans
 func (h *Handler) ListLoans(c *gin.Context) {
-	list, err := h.Cycle.Loans.List(middleware.User(c).CompanyID)
+	companyID := middleware.User(c).CompanyID
+	if halaman, perHalaman, aktif := modeHalaman(c); aktif {
+		list, total, err := h.Cycle.Loans.ListHalaman(companyID, perHalaman, offsetHalaman(halaman, perHalaman))
+		if err != nil {
+			util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca peminjaman")
+			return
+		}
+		util.OK(c.Writer, http.StatusOK, bungkusHalaman(list, total, halaman, perHalaman))
+		return
+	}
+	list, err := h.Cycle.Loans.List(companyID)
 	if err != nil {
 		util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca peminjaman")
 		return

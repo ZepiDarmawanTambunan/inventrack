@@ -51,10 +51,20 @@ func formatRp(n int64) string {
 // ListApprovals: GET /api/v1/approvals?status=&jenis= — antrean pengajuan.
 func (h *Handler) ListApprovals(c *gin.Context) {
 	cl := middleware.User(c)
-	list, err := h.Approvals.List(repository.ApprovalFilter{
+	f := repository.ApprovalFilter{
 		CompanyID: cl.CompanyID,
 		Status:    c.Query("status"), Kind: c.Query("jenis"),
-	})
+	}
+	if halaman, perHalaman, aktif := modeHalaman(c); aktif {
+		list, total, err := h.Approvals.ListHalaman(f, perHalaman, offsetHalaman(halaman, perHalaman))
+		if err != nil {
+			util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca pengajuan")
+			return
+		}
+		util.OK(c.Writer, http.StatusOK, bungkusHalaman(list, total, halaman, perHalaman))
+		return
+	}
+	list, err := h.Approvals.List(f)
 	if err != nil {
 		util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca pengajuan")
 		return
@@ -134,7 +144,17 @@ func (h *Handler) CreateMutation(c *gin.Context) {
 
 // ListMutations: GET /api/v1/mutations
 func (h *Handler) ListMutations(c *gin.Context) {
-	list, err := h.M3.DaftarMutasi(middleware.User(c).CompanyID)
+	companyID := middleware.User(c).CompanyID
+	if halaman, perHalaman, aktif := modeHalaman(c); aktif {
+		list, total, err := h.M3.DaftarMutasiHalaman(companyID, perHalaman, offsetHalaman(halaman, perHalaman))
+		if err != nil {
+			util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca mutasi")
+			return
+		}
+		util.OK(c.Writer, http.StatusOK, bungkusHalaman(list, total, halaman, perHalaman))
+		return
+	}
+	list, err := h.M3.DaftarMutasi(companyID)
 	if err != nil {
 		util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca mutasi")
 		return
@@ -232,7 +252,17 @@ func (h *Handler) CreateDisposal(c *gin.Context) {
 
 // ListDisposals: GET /api/v1/disposals
 func (h *Handler) ListDisposals(c *gin.Context) {
-	list, err := h.M3.DaftarPenghapusan(middleware.User(c).CompanyID)
+	companyID := middleware.User(c).CompanyID
+	if halaman, perHalaman, aktif := modeHalaman(c); aktif {
+		list, total, err := h.M3.DaftarPenghapusanHalaman(companyID, perHalaman, offsetHalaman(halaman, perHalaman))
+		if err != nil {
+			util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca penghapusan")
+			return
+		}
+		util.OK(c.Writer, http.StatusOK, bungkusHalaman(list, total, halaman, perHalaman))
+		return
+	}
+	list, err := h.M3.DaftarPenghapusan(companyID)
 	if err != nil {
 		util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca penghapusan")
 		return
@@ -312,7 +342,17 @@ func (h *Handler) CreateTicket(c *gin.Context) {
 
 // ListTickets: GET /api/v1/maintenance?status=
 func (h *Handler) ListTickets(c *gin.Context) {
-	list, err := h.M3.DaftarTiket(middleware.User(c).CompanyID, c.Query("status"))
+	companyID := middleware.User(c).CompanyID
+	if halaman, perHalaman, aktif := modeHalaman(c); aktif {
+		list, total, err := h.M3.DaftarTiketHalaman(companyID, c.Query("status"), perHalaman, offsetHalaman(halaman, perHalaman))
+		if err != nil {
+			util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca tiket perawatan")
+			return
+		}
+		util.OK(c.Writer, http.StatusOK, bungkusHalaman(list, total, halaman, perHalaman))
+		return
+	}
+	list, err := h.M3.DaftarTiket(companyID, c.Query("status"))
 	if err != nil {
 		util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca tiket perawatan")
 		return

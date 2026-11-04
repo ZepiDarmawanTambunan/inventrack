@@ -13,6 +13,11 @@ import { useEffect, useState } from "react";
 import { ambilBlobURL, type BrandingInfo } from "@/lib/api";
 
 let faviconObjURL = "";
+// href favicon bawaan dokumen (dari app/favicon.ico & icon.svg
+// yang dirender Next) — ditangkap saat pertama kali diganti agar
+// bisa DIPULIHKAN ketika branding efektif tidak lagi punya favicon
+// (perusahaan mengosongkan faviconnya & global pun tidak punya).
+let faviconBawaan = "";
 
 /** Inisial lencana merek cadangan (tanpa logo): "InvenTrack" →
  *  "IT", "Toko Saya" → "TS". */
@@ -33,14 +38,30 @@ export function terapkanWarnaDanJudul(b: BrandingInfo): void {
 
 /** Ganti favicon dokumen dari berkas branding efektif. */
 export async function terapkanFavicon(b: BrandingInfo, token: string | null): Promise<void> {
-  if (!b.favicon_url) return;
+  let link = document.querySelector<HTMLLinkElement>("link[rel='icon']");
+  if (!b.favicon_url) {
+    // Celah yang diperbaiki (ronde UX 2026-11-04): versi lama
+    // berhenti di sini — favicon kustom yang telanjur terpasang
+    // sebagai blob TETAP tampil di tab walau perusahaan sudah
+    // mengosongkannya (atau pengguna pindah ke konteks global
+    // tanpa favicon), sampai tab dimuat ulang penuh. Kini favicon
+    // bawaan dipulihkan dan blob lama dibebaskan.
+    if (link && faviconObjURL && link.href === faviconObjURL) {
+      if (faviconBawaan) link.href = faviconBawaan;
+      URL.revokeObjectURL(faviconObjURL);
+      faviconObjURL = "";
+    }
+    return;
+  }
   const url = await ambilBlobURL(token, b.favicon_url);
   if (!url) return;
-  let link = document.querySelector<HTMLLinkElement>("link[rel='icon']");
   if (!link) {
     link = document.createElement("link");
     link.rel = "icon";
     document.head.appendChild(link);
+  }
+  if (!faviconBawaan && link.href && !link.href.startsWith("blob:")) {
+    faviconBawaan = link.href;
   }
   if (faviconObjURL) URL.revokeObjectURL(faviconObjURL);
   faviconObjURL = url;

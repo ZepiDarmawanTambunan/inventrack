@@ -9,14 +9,17 @@ import { useCallback, useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
 import { useHak } from "@/lib/hak";
 import EvidenceUpload from "@/components/EvidenceUpload";
-import { api, type GoodsReceipt, type Stock } from "@/lib/api";
+import { BarisMemuat, Pager } from "@/components/Pager";
+import { api, type GoodsReceipt, type Halaman, type Stock } from "@/lib/api";
 import { useAuthStore } from "@/store/auth";
 
 
 export default function GudangPage() {
   const { token, user } = useAuthStore();
   const [stocks, setStocks] = useState<Stock[]>([]);
-  const [receipts, setReceipts] = useState<GoodsReceipt[]>([]);
+  const [dataGR, setDataGR] = useState<Halaman<GoodsReceipt> | null>(null);
+  const [halamanGR, setHalamanGR] = useState(1);
+  const [memuatGR, setMemuatGR] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
@@ -26,8 +29,9 @@ export default function GudangPage() {
   const load = useCallback(() => {
     if (!token) return;
     api.stocks(token).then(setStocks).catch((e: Error) => setError(e.message));
-    api.receipts(token).then(setReceipts).catch((e: Error) => setError(e.message));
-  }, [token]);
+    setMemuatGR(true);
+    api.receiptsHalaman(token, halamanGR).then(setDataGR).catch((e: Error) => setError(e.message)).finally(() => setMemuatGR(false));
+  }, [token, halamanGR]);
   useEffect(load, [load]);
 
   return (
@@ -67,7 +71,8 @@ export default function GudangPage() {
           <table>
             <thead><tr><th className="kol-kode">No. GR</th><th>PO / Pengirim</th><th>Barang</th><th>Jenis</th><th>Dipesan</th><th>Diterima</th><th>Ditolak</th><th>Status PO</th><th>Aksi</th></tr></thead>
             <tbody>
-              {receipts.map((g) => (
+              {memuatGR && <BarisMemuat colSpan={9} />}
+              {!memuatGR && (dataGR?.daftar ?? []).map((g) => (
                 <tr key={g.id}>
                   <td className="kol-kode">{g.no_gr}</td>
                   <td>{g.no_po}<br /><span className="hint">{g.pengirim}</span></td>
@@ -83,10 +88,13 @@ export default function GudangPage() {
                   </td>
                 </tr>
               ))}
-              {receipts.length === 0 && <tr><td colSpan={9} className="hint">Belum ada penerimaan tercatat.</td></tr>}
+              {!memuatGR && (dataGR?.total ?? 0) === 0 && <tr><td colSpan={9} className="hint">Belum ada penerimaan tercatat.</td></tr>}
             </tbody>
           </table>
         </div>
+        {dataGR && (
+          <Pager halaman={halamanGR} perHalaman={dataGR.per_halaman} total={dataGR.total} satuan="penerimaan" onUbah={setHalamanGR} />
+        )}
       </div>
 
       {showForm && token && (

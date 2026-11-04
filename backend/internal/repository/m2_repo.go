@@ -201,6 +201,18 @@ func (r *GRRepo) List(companyID int64) ([]models.GoodsReceipt, error) {
 	return out, err
 }
 
+// ListHalaman: varian terpaginasi List (S36) — COUNT ter-scope
+// perusahaan + LIMIT/OFFSET, urutan sama (id DESC).
+func (r *GRRepo) ListHalaman(companyID int64, limit, offset int) ([]models.GoodsReceipt, int64, error) {
+	var total int64
+	if err := r.DB.Model(&models.GoodsReceipt{}).Where("company_id = ?", companyID).Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	out := []models.GoodsReceipt{}
+	err := r.DB.Where("company_id = ?", companyID).Order("id DESC").Limit(limit).Offset(offset).Find(&out).Error
+	return out, total, err
+}
+
 // MarkRegistered mencatat bahwa satu aset sudah didaftarkan dari GR ini.
 func (r *GRRepo) MarkRegistered(companyID, id int64, itemID int64, count int) error {
 	return r.DB.Model(&models.GoodsReceipt{}).Where("id = ? AND company_id = ?", id, companyID).
@@ -308,6 +320,18 @@ func (r *BastRepo) List(companyID int64) ([]models.Bast, error) {
 	return out, err
 }
 
+// ListHalaman: varian terpaginasi List (S36) — COUNT ter-scope
+// perusahaan + LIMIT/OFFSET, urutan sama (id DESC).
+func (r *BastRepo) ListHalaman(companyID int64, limit, offset int) ([]models.Bast, int64, error) {
+	var total int64
+	if err := r.DB.Model(&models.Bast{}).Where("company_id = ?", companyID).Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	out := []models.Bast{}
+	err := r.DB.Where("company_id = ?", companyID).Order("id DESC").Limit(limit).Offset(offset).Find(&out).Error
+	return out, total, err
+}
+
 // ---------- Peminjaman ----------
 
 // LoanRepo mengakses tabel loans.
@@ -404,6 +428,18 @@ func (r *LoanRepo) List(companyID int64) ([]models.Loan, error) {
 	out := []models.Loan{}
 	err := r.DB.Where("company_id = ?", companyID).Order("id DESC").Find(&out).Error
 	return out, err
+}
+
+// ListHalaman: varian terpaginasi List (S36) — COUNT ter-scope
+// perusahaan + LIMIT/OFFSET, urutan sama (id DESC).
+func (r *LoanRepo) ListHalaman(companyID int64, limit, offset int) ([]models.Loan, int64, error) {
+	var total int64
+	if err := r.DB.Model(&models.Loan{}).Where("company_id = ?", companyID).Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	out := []models.Loan{}
+	err := r.DB.Where("company_id = ?", companyID).Order("id DESC").Limit(limit).Offset(offset).Find(&out).Error
+	return out, total, err
 }
 
 // Update menyimpan perubahan alur satu peminjaman (persetujuan → keluar → kembali).

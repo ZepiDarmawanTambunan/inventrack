@@ -38,9 +38,10 @@ func fillCategory(it *models.Item) {
 	}
 }
 
-// List mengembalikan daftar barang sesuai filter + perusahaan +
-// cakupan unit.
-func (r *ItemRepo) List(f ItemFilter) ([]models.Item, error) {
+// queryList menyusun rantai query daftar barang (filter +
+// perusahaan + cakupan unit) TANPA urutan/limit — dipakai bersama
+// oleh List (utuh) dan ListHalaman (COUNT + LIMIT/OFFSET).
+func (r *ItemRepo) queryList(f ItemFilter) *gorm.DB {
 	q := r.DB.Model(&models.Item{}).Preload("CategoryRel").
 		Where("items.company_id = ?", f.CompanyID)
 	if f.Category != "" {
@@ -69,14 +70,39 @@ func (r *ItemRepo) List(f ItemFilter) ([]models.Item, error) {
 		q = q.Where("items.name LIKE ? OR items.code LIKE ? OR items.brand LIKE ? OR items.custodian LIKE ?",
 			like, like, like, like)
 	}
+	return q
+}
+
+// List mengembalikan daftar barang sesuai filter + perusahaan +
+// cakupan unit.
+func (r *ItemRepo) List(f ItemFilter) ([]models.Item, error) {
 	out := []models.Item{}
-	if err := q.Order("items.code").Find(&out).Error; err != nil {
+	if err := r.queryList(f).Order("items.code").Find(&out).Error; err != nil {
 		return nil, err
 	}
 	for i := range out {
 		fillCategory(&out[i])
 	}
 	return out, nil
+}
+
+// ListHalaman adalah varian terpaginasi dari List (S36): total
+// dihitung dengan filter & cakupan yang SAMA persis, lalu hanya
+// irisan halaman yang diambil dari SQL (LIMIT/OFFSET). Urutan
+// identik dengan List (items.code) agar halaman stabil.
+func (r *ItemRepo) ListHalaman(f ItemFilter, limit, offset int) ([]models.Item, int64, error) {
+	var total int64
+	if err := r.queryList(f).Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	out := []models.Item{}
+	if err := r.queryList(f).Order("items.code").Limit(limit).Offset(offset).Find(&out).Error; err != nil {
+		return nil, 0, err
+	}
+	for i := range out {
+		fillCategory(&out[i])
+	}
+	return out, total, nil
 }
 
 // FindByID mengambil satu barang milik tenant (tanpa cakupan unit —

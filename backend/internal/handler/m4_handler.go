@@ -50,7 +50,17 @@ func (h *Handler) CreateOpname(c *gin.Context) {
 
 // ListOpname: GET /api/v1/opname?status=
 func (h *Handler) ListOpname(c *gin.Context) {
-	list, err := h.M4.DaftarSesi(middleware.User(c).CompanyID, c.Query("status"))
+	companyID := middleware.User(c).CompanyID
+	if halaman, perHalaman, aktif := modeHalaman(c); aktif {
+		list, total, err := h.M4.DaftarSesiHalaman(companyID, c.Query("status"), perHalaman, offsetHalaman(halaman, perHalaman))
+		if err != nil {
+			util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca sesi opname")
+			return
+		}
+		util.OK(c.Writer, http.StatusOK, bungkusHalaman(list, total, halaman, perHalaman))
+		return
+	}
+	list, err := h.M4.DaftarSesi(companyID, c.Query("status"))
 	if err != nil {
 		util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca sesi opname")
 		return
@@ -800,7 +810,18 @@ func (h *Handler) DeleteZone(c *gin.Context) {
 // ---- Manajemen pengguna (Super Admin) ----
 
 // ListUsers: GET /api/v1/users — seluruh pengguna (Super Admin).
+// Dengan parameter halaman/per_halaman (S36) → amplop pagination
+// ter-scope perusahaan pemanggil; tanpa parameter, array penuh.
 func (h *Handler) ListUsers(c *gin.Context) {
+	if halaman, perHalaman, aktif := modeHalaman(c); aktif {
+		list, total, err := h.Master.DaftarPenggunaHalaman(middleware.User(c), perHalaman, offsetHalaman(halaman, perHalaman))
+		if err != nil {
+			util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca pengguna")
+			return
+		}
+		util.OK(c.Writer, http.StatusOK, bungkusHalaman(list, total, halaman, perHalaman))
+		return
+	}
 	list, err := h.Master.DaftarPengguna(middleware.User(c))
 	if err != nil {
 		util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca pengguna")

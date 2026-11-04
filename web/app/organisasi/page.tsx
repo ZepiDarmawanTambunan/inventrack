@@ -11,7 +11,8 @@
 import { useCallback, useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
 import { useHak } from "@/lib/hak";
-import { apiM4, apiRoles, type MasterData, type UserAdmin } from "@/lib/api";
+import { BarisMemuat, Pager } from "@/components/Pager";
+import { apiM4, apiRoles, type Halaman, type MasterData, type UserAdmin } from "@/lib/api";
 import { useAuthStore } from "@/store/auth";
 
 const PERAN = ["Owner", "Admin Inventaris", "Pimpinan / Kepala Unit", "Admin Unit", "Auditor", "Pegawai"];
@@ -28,7 +29,14 @@ const DESKRIPSI_PERAN: [string, string][] = [
 export default function OrganisasiPage() {
   const { token, user } = useAuthStore();
   const [master, setMaster] = useState<MasterData | null>(null);
-  const [users, setUsers] = useState<UserAdmin[]>([]);
+  const [dataUsers, setDataUsers] = useState<Halaman<UserAdmin> | null>(null);
+  const [halamanUsers, setHalamanUsers] = useState(1);
+  const [memuatUsers, setMemuatUsers] = useState(true);
+  // Daftar utuh tetap dimuat KHUSUS untuk kartu Hierarki Unit
+  // (nama pengguna per unit) — tabel Manajemen Pengguna di bawah
+  // yang terpaginasi di server; hierarki adalah ringkasan lintas
+  // unit yang memang membutuhkan semua nama.
+  const [usersSemua, setUsersSemua] = useState<UserAdmin[]>([]);
   const [form, setForm] = useState({ nama: "", email: "", kata_sandi: "", peran: "Pegawai", peran_tambahan: "", unit_id: 0 });
   // Formulir ubah pengguna (termasuk reset kata sandi): dipilih dari
   // tombol "Ubah" pada baris tabel. kata_sandi kosong = tidak diganti.
@@ -47,12 +55,14 @@ export default function OrganisasiPage() {
     if (!token) return;
     apiM4.master(token).then(setMaster).catch((e: Error) => setError(e.message));
     if (boleh("users.manage")) {
-      apiM4.users(token).then(setUsers).catch((e: Error) => setError(e.message));
+      setMemuatUsers(true);
+      apiM4.usersHalaman(token, halamanUsers).then(setDataUsers).catch((e: Error) => setError(e.message)).finally(() => setMemuatUsers(false));
+      apiM4.users(token).then(setUsersSemua).catch((e: Error) => setError(e.message));
     }
     if (boleh("roles.manage")) {
       apiRoles.list(token).then((r) => setDaftarPeran(r.peran.map((x) => x.nama))).catch((e: Error) => setError(e.message));
     }
-  }, [token, user]);
+  }, [token, user, halamanUsers]);
   useEffect(load, [load]);
 
   async function buatPengguna(e: React.FormEvent) {
@@ -138,7 +148,7 @@ export default function OrganisasiPage() {
             <b>{u.nama}</b>
             <div className="hint">
               Ruangan: {(master?.ruangan || []).filter((r) => r.unit_id === u.id).map((r) => r.nama).join(", ") || "—"}
-              {isSA && <> · Pengguna: {users.filter((x) => x.unit_id === u.id).map((x) => x.nama).join(", ") || "—"}</>}
+              {isSA && <> · Pengguna: {usersSemua.filter((x) => x.unit_id === u.id).map((x) => x.nama).join(", ") || "—"}</>}
             </div>
           </div>
         ))}
@@ -163,7 +173,8 @@ export default function OrganisasiPage() {
           <div className="table-wrap"><table>
             <thead><tr><th>Nama</th><th>Email</th><th>Peran</th><th>Peran Tambahan</th><th>Unit</th><th>Status</th><th>Aksi</th></tr></thead>
             <tbody>
-              {users.map((u) => (
+              {memuatUsers && <BarisMemuat colSpan={7} />}
+              {!memuatUsers && (dataUsers?.daftar ?? []).map((u) => (
                 <tr key={u.id}>
                   <td><b>{u.nama}</b></td><td>{u.email}</td><td>{u.peran}</td><td>{u.peran_tambahan || "—"}</td>
                   <td>{u.unit_kerja || "Semua unit"}</td>
@@ -174,8 +185,14 @@ export default function OrganisasiPage() {
                   </td>
                 </tr>
               ))}
+              {!memuatUsers && (dataUsers?.total ?? 0) === 0 && (
+                <tr><td colSpan={7} className="hint">Belum ada pengguna.</td></tr>
+              )}
             </tbody>
           </table></div>
+          {dataUsers && (
+            <Pager halaman={halamanUsers} perHalaman={dataUsers.per_halaman} total={dataUsers.total} satuan="pengguna" onUbah={setHalamanUsers} />
+          )}
 
           {editId !== null && (
             <form onSubmit={simpanUbah} style={{ marginTop: 14 }} noValidate>

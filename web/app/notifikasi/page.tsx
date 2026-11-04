@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
 import { useHak } from "@/lib/hak";
+import { BarisMemuat } from "@/components/Pager";
 import { apiM4, type Notif, type NotifSetting } from "@/lib/api";
 import { useAuthStore } from "@/store/auth";
 
@@ -17,6 +18,7 @@ const KANAL = ["internal", "whatsapp", "email"];
 export default function NotifikasiPage() {
   const { token, user } = useAuthStore();
   const [list, setList] = useState<Notif[]>([]);
+  const [memuat, setMemuat] = useState(true);
   const [settings, setSettings] = useState<NotifSetting[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -25,7 +27,8 @@ export default function NotifikasiPage() {
 
   const load = useCallback(() => {
     if (!token) return;
-    apiM4.notifications(token).then(setList).catch((e: Error) => setError(e.message));
+    setMemuat(true);
+    apiM4.notifications(token).then(setList).catch((e: Error) => setError(e.message)).finally(() => setMemuat(false));
     apiM4.notifSettings(token).then(setSettings).catch((e: Error) => setError(e.message));
   }, [token]);
   useEffect(load, [load]);
@@ -73,7 +76,8 @@ export default function NotifikasiPage() {
         <div className="table-wrap"><table>
           <thead><tr><th>Peristiwa</th><th>Judul & Isi</th><th>Penerima</th><th>Kanal</th><th>Status</th><th>Waktu</th><th>Aksi</th></tr></thead>
           <tbody>
-            {list.map((n) => (
+            {memuat && <BarisMemuat colSpan={7} />}
+            {!memuat && list.map((n) => (
               <tr key={n.id}>
                 <td><span className="badge">{n.jenis_peristiwa}</span></td>
                 <td><b>{n.judul}</b><br /><span className="hint">{n.isi}</span></td>
@@ -84,7 +88,7 @@ export default function NotifikasiPage() {
                 <td>{n.status !== "Dibaca" && <button className="btn ghost small" onClick={() => tandaiDibaca(n)}>Tandai Dibaca</button>}</td>
               </tr>
             ))}
-            {list.length === 0 && <tr><td colSpan={7} className="hint">Belum ada notifikasi untuk peran Anda.</td></tr>}
+            {!memuat && list.length === 0 && <tr><td colSpan={7} className="hint">Belum ada notifikasi untuk peran Anda.</td></tr>}
           </tbody>
         </table></div>
       </div>

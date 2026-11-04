@@ -6,16 +6,20 @@
 
 import { useCallback, useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
-import { api, rp, type Evidence, type Item, type LocationOption } from "@/lib/api";
+import { BarisMemuat, Pager } from "@/components/Pager";
+import { api, rp, type Evidence, type Halaman, type Item, type LocationOption } from "@/lib/api";
 import { useAuthStore } from "@/store/auth";
 import { useHak } from "@/lib/hak";
+import { useDebounce } from "@/lib/useDebounce";
 
 const STATUS = ["Digunakan", "Tersedia", "Dipinjam", "Perbaikan", "Disimpan", "Menunggu Pelabelan"];
 
 export default function InventarisPage() {
   const { token, user } = useAuthStore();
   const { boleh } = useHak();
-  const [items, setItems] = useState<Item[]>([]);
+  const [data, setData] = useState<Halaman<Item> | null>(null);
+  const [halaman, setHalaman] = useState(1);
+  const [memuat, setMemuat] = useState(true);
   const [q, setQ] = useState("");
   const [kategori, setKategori] = useState("");
   const [status, setStatus] = useState("");
@@ -34,13 +38,19 @@ export default function InventarisPage() {
     if (l) setLokasi(l);
   }, []);
 
+  // Pencarian ditunda 300 ms (useDebounce): sebelumnya SETIAP
+  // ketikan memicu satu request — terukur 18 request untuk 9
+  // huruf. Daftar kini terpaginasi di server (25/halaman).
+  const qStabil = useDebounce(q);
   const load = useCallback(() => {
     if (!token) return;
+    setMemuat(true);
     api
-      .items(token, { q, kategori, status, lokasi })
-      .then(setItems)
-      .catch((e: Error) => setError(e.message));
-  }, [token, q, kategori, status, lokasi]);
+      .itemsHalaman(token, { q: qStabil, kategori, status, lokasi }, halaman)
+      .then(setData)
+      .catch((e: Error) => setError(e.message))
+      .finally(() => setMemuat(false));
+  }, [token, qStabil, kategori, status, lokasi, halaman]);
 
   useEffect(load, [load]);
 
@@ -69,25 +79,25 @@ export default function InventarisPage() {
         <div className="toolbar">
           <div className="field">
             <label htmlFor="q">Pencarian</label>
-            <input id="q" placeholder="Nama, kode, merk, penanggung jawab…" value={q} onChange={(e) => setQ(e.target.value)} />
+            <input id="q" placeholder="Nama, kode, merk, penanggung jawab…" value={q} onChange={(e) => { setQ(e.target.value); setHalaman(1); }} />
           </div>
           <div className="field">
             <label htmlFor="fkat">Kategori</label>
-            <select id="fkat" value={kategori} onChange={(e) => setKategori(e.target.value)}>
+            <select id="fkat" value={kategori} onChange={(e) => { setKategori(e.target.value); setHalaman(1); }}>
               <option value="">Semua kategori</option>
               {categories.map((c) => <option key={c.id} value={c.nama}>{c.nama}</option>)}
             </select>
           </div>
           <div className="field">
             <label htmlFor="fstatus">Status</label>
-            <select id="fstatus" value={status} onChange={(e) => setStatus(e.target.value)}>
+            <select id="fstatus" value={status} onChange={(e) => { setStatus(e.target.value); setHalaman(1); }}>
               <option value="">Semua status</option>
               {STATUS.map((s) => <option key={s} value={s}>{s}</option>)}
             </select>
           </div>
           <div className="field">
             <label htmlFor="flokasi">Lokasi</label>
-            <select id="flokasi" value={lokasi} onChange={(e) => setLokasi(e.target.value)}>
+            <select id="flokasi" value={lokasi} onChange={(e) => { setLokasi(e.target.value); setHalaman(1); }}>
               <option value="">Semua lokasi</option>
               {locations.map((l) => <option key={l.kode} value={l.kode}>{l.nama}</option>)}
             </select>
@@ -99,7 +109,8 @@ export default function InventarisPage() {
               <tr><th className="kol-kode">Kode</th><th>Barang</th><th>Kategori</th><th>Lokasi / Unit</th><th>Penanggung Jawab</th><th>Kondisi</th><th>Status</th><th>Nilai Buku</th><th></th></tr>
             </thead>
             <tbody>
-              {items.map((i) => (
+              {memuat && <BarisMemuat colSpan={9} />}
+              {!memuat && (data?.daftar ?? []).map((i) => (
                 <tr key={i.id}>
                   <td className="kol-kode">{i.kode}</td>
                   <td><b>{i.nama}</b><br /><span className="hint">{i.merk}</span></td>
@@ -112,13 +123,16 @@ export default function InventarisPage() {
                   <td><button className="btn ghost small" onClick={() => { setDetail(i); if (token) api.evidenceByAsset(token, i.kode).then(setGallery).catch(() => setGallery([])); }}>Detail</button></td>
                 </tr>
               ))}
-              {items.length === 0 && (
+              {!memuat && (data?.total ?? 0) === 0 && (
                 <tr><td colSpan={9} className="hint">Tidak ada barang yang cocok dengan filter.</td></tr>
               )}
             </tbody>
           </table>
         </div>
-        <p className="hint">Menampilkan {items.length} barang{user && (user.peran === "Admin Unit" || user.peran === "Pegawai") ? " dalam cakupan unit Anda" : ""}.</p>
+        <p className="hint">Menampilkan {(data?.daftar ?? []).length} dari {data?.total ?? 0} barang{user && (user.peran === "Admin Unit" || user.peran === "Pegawai") ? " dalam cakupan unit Anda" : ""}.</p>
+        {data && (
+          <Pager halaman={halaman} perHalaman={data.per_halaman} total={data.total} satuan="barang" onUbah={setHalaman} />
+        )}
       </div>
 
       {detail && (

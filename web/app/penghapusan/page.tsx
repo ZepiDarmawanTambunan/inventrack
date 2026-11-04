@@ -8,14 +8,17 @@ import { useCallback, useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
 import { useHak } from "@/lib/hak";
 import EvidenceUpload from "@/components/EvidenceUpload";
-import { api, apiM3, rp, bukaCetak, type Disposal, type Item } from "@/lib/api";
+import { BarisMemuat, Pager } from "@/components/Pager";
+import { api, apiM3, rp, bukaCetak, type Disposal, type Halaman, type Item } from "@/lib/api";
 import { useAuthStore } from "@/store/auth";
 
 const ALASAN = ["Rusak Berat", "Hilang", "Usang", "Tidak Ekonomis Diperbaiki", "Dijual / Lelang"];
 
 export default function PenghapusanPage() {
   const { token, user } = useAuthStore();
-  const [list, setList] = useState<Disposal[]>([]);
+  const [data, setData] = useState<Halaman<Disposal> | null>(null);
+  const [halaman, setHalaman] = useState(1);
+  const [memuat, setMemuat] = useState(true);
   const [showForm, setShowForm] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -24,8 +27,9 @@ export default function PenghapusanPage() {
 
   const load = useCallback(() => {
     if (!token) return;
-    apiM3.disposals(token).then(setList).catch((e: Error) => setError(e.message));
-  }, [token]);
+    setMemuat(true);
+    apiM3.disposalsHalaman(token, halaman).then(setData).catch((e: Error) => setError(e.message)).finally(() => setMemuat(false));
+  }, [token, halaman]);
   useEffect(load, [load]);
 
   return (
@@ -45,7 +49,8 @@ export default function PenghapusanPage() {
           <table>
             <thead><tr><th className="kol-kode">No Usulan</th><th>Barang</th><th>Alasan</th><th>Nilai Buku</th><th>Status</th><th>BA Penghapusan</th><th>Aksi</th></tr></thead>
             <tbody>
-              {list.map((d) => (
+              {memuat && <BarisMemuat colSpan={7} />}
+              {!memuat && (data?.daftar ?? []).map((d) => (
                 <tr key={d.id}>
                   <td className="kol-kode">{d.no_usulan}</td>
                   <td>{d.kode_barang}<br /><span className="hint">{d.nama_barang}</span></td>
@@ -77,10 +82,13 @@ export default function PenghapusanPage() {
                   </td>
                 </tr>
               ))}
-              {list.length === 0 && <tr><td colSpan={7} className="hint">Belum ada usulan penghapusan.</td></tr>}
+              {!memuat && (data?.total ?? 0) === 0 && <tr><td colSpan={7} className="hint">Belum ada usulan penghapusan.</td></tr>}
             </tbody>
           </table>
         </div>
+        {data && (
+          <Pager halaman={halaman} perHalaman={data.per_halaman} total={data.total} satuan="usulan" onUbah={setHalaman} />
+        )}
       </div>
 
       {showForm && token && (

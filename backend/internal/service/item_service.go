@@ -72,6 +72,19 @@ func (s *ItemService) List(f repository.ItemFilter) ([]models.Item, error) {
 	return items, nil
 }
 
+// ListHalaman adalah varian terpaginasi dari List (S36):
+// pengayaan hanya menyentuh irisan halaman yang tampil.
+func (s *ItemService) ListHalaman(f repository.ItemFilter, limit, offset int) ([]models.Item, int64, error) {
+	items, total, err := s.Items.ListHalaman(f, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	for i := range items {
+		s.Enrich(&items[i])
+	}
+	return items, total, nil
+}
+
 // Get mengambil satu barang milik tenant; mengembalikan
 // ErrDiLuarCakupan bila barang berada di luar cakupan unit pengguna.
 // Barang perusahaan lain = tidak ada (nil).

@@ -34,6 +34,7 @@ export default function DashboardPage() {
           <div className="grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))" }}>
             <div className="card">
               <h3 style={{ marginTop: 0 }}>Aset per Kategori</h3>
+              <div className="table-wrap">
               <table>
                 <thead><tr><th>Kategori</th><th>Jumlah</th><th>Nilai Buku</th></tr></thead>
                 <tbody>
@@ -42,6 +43,7 @@ export default function DashboardPage() {
                   ))}
                 </tbody>
               </table>
+              </div>
               <p className="hint">Akumulasi penyusutan: {rp(data.akumulasi_penyusutan)}</p>
             </div>
             <div className="card">

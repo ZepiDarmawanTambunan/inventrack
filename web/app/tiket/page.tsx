@@ -203,6 +203,10 @@ export default function TiketPage() {
       </div>
 
       <div className="card" style={{ padding: 0, overflow: "hidden" }}>
+        {/* Bungkus geser horizontal (ronde UX 2026-11-04): tanpa
+            .table-wrap, tabel 6 kolom ini TERPOTONG oleh
+            overflow:hidden kartu di layar HP — kini bisa digeser. */}
+        <div className="table-wrap">
         <table className="table">
           <thead>
             <tr>
@@ -257,6 +261,7 @@ export default function TiketPage() {
             )}
           </tbody>
         </table>
+        </div>
       </div>
 
       {data && data.total > data.per_halaman && (

@@ -8,14 +8,17 @@ import { useCallback, useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
 import { useHak } from "@/lib/hak";
 import EvidenceUpload from "@/components/EvidenceUpload";
-import { api, apiM4, bukaCetak, type LocationOption, type OpnameSession } from "@/lib/api";
+import { BarisMemuat, Pager } from "@/components/Pager";
+import { api, apiM4, bukaCetak, type Halaman, type LocationOption, type OpnameSession } from "@/lib/api";
 import { useAuthStore } from "@/store/auth";
 
 const HASIL = ["Ditemukan", "Tidak Ditemukan", "Selisih Kondisi"];
 
 export default function OpnamePage() {
   const { token, user } = useAuthStore();
-  const [sessions, setSessions] = useState<OpnameSession[]>([]);
+  const [data, setData] = useState<Halaman<OpnameSession> | null>(null);
+  const [halaman, setHalaman] = useState(1);
+  const [memuat, setMemuat] = useState(true);
   const [detail, setDetail] = useState<OpnameSession | null>(null);
   const [locations, setLocations] = useState<LocationOption[]>([]);
   const [units, setUnits] = useState<{ id: number; nama: string }[]>([]);
@@ -30,8 +33,9 @@ export default function OpnamePage() {
 
   const load = useCallback(() => {
     if (!token) return;
-    apiM4.opnameSessions(token).then(setSessions).catch((e: Error) => setError(e.message));
-  }, [token]);
+    setMemuat(true);
+    apiM4.opnameSessionsHalaman(token, "", halaman).then(setData).catch((e: Error) => setError(e.message)).finally(() => setMemuat(false));
+  }, [token, halaman]);
   useEffect(load, [load]);
 
   useEffect(() => {
@@ -163,7 +167,8 @@ export default function OpnamePage() {
         <div className="table-wrap"><table>
           <thead><tr><th className="kol-kode">No Sesi</th><th>Judul</th><th>Tanggal</th><th>Pemimpin</th><th>Status</th><th>Progress</th><th>Selisih</th><th>Aksi</th></tr></thead>
           <tbody>
-            {sessions.map((s) => (
+            {memuat && <BarisMemuat colSpan={8} />}
+            {!memuat && (data?.daftar ?? []).map((s) => (
               <tr key={s.id}>
                 <td className="kol-kode">{s.no_opname}</td>
                 <td>{s.judul}</td>
@@ -180,9 +185,12 @@ export default function OpnamePage() {
                 </td>
               </tr>
             ))}
-            {sessions.length === 0 && <tr><td colSpan={8} className="hint">Belum ada sesi opname.</td></tr>}
+            {!memuat && (data?.total ?? 0) === 0 && <tr><td colSpan={8} className="hint">Belum ada sesi opname.</td></tr>}
           </tbody>
         </table></div>
+        {data && (
+          <Pager halaman={halaman} perHalaman={data.per_halaman} total={data.total} satuan="sesi" onUbah={setHalaman} />
+        )}
       </div>
 
       {detail && token && (

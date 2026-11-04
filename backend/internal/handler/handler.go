@@ -159,6 +159,18 @@ func (h *Handler) ListItems(c *gin.Context) {
 		}
 		f.UnitID = &id
 	}
+	// Pagination preventif (S36): hanya bila pemanggil meminta
+	// halaman secara eksplisit; tanpa parameter, array penuh
+	// seperti semula (dropdown formulir membaca daftar utuh).
+	if halaman, perHalaman, aktif := modeHalaman(c); aktif {
+		items, total, err := h.Items.ListHalaman(f, perHalaman, offsetHalaman(halaman, perHalaman))
+		if err != nil {
+			util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca inventaris")
+			return
+		}
+		util.OK(c.Writer, http.StatusOK, bungkusHalaman(items, total, halaman, perHalaman))
+		return
+	}
 	items, err := h.Items.List(f)
 	if err != nil {
 		util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca inventaris")
@@ -291,8 +303,19 @@ func (h *Handler) Dashboard(c *gin.Context) {
 }
 
 // ListLogs: GET /api/v1/logs?limit=100 — fondasi audit trail (hanya baca).
+// Dengan parameter halaman/per_halaman (S36) → amplop pagination;
+// tanpa parameter, perilaku limit lama tidak berubah.
 func (h *Handler) ListLogs(c *gin.Context) {
 	cl := middleware.User(c)
+	if halaman, perHalaman, aktif := modeHalaman(c); aktif {
+		logs, total, err := h.Logs.ListHalaman(cl.CompanyID, perHalaman, offsetHalaman(halaman, perHalaman))
+		if err != nil {
+			util.Fail(c.Writer, http.StatusInternalServerError, "gagal membaca log")
+			return
+		}
+		util.OK(c.Writer, http.StatusOK, bungkusHalaman(logs, total, halaman, perHalaman))
+		return
+	}
 	limit := 100
 	if v := c.Query("limit"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {

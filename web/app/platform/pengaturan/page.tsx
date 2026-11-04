@@ -19,7 +19,7 @@ import {
 import { useAuthStore } from "@/store/auth";
 
 export default function PlatformPengaturanPage() {
-  const { token } = useAuthStore();
+  const { token, refreshMe } = useAuthStore();
   const [cfg, setCfg] = useState<PengaturanPlatform | null>(null);
   const [mode, setMode] = useState("sandbox");
   const [serverKey, setServerKey] = useState("");
@@ -114,6 +114,13 @@ export default function PlatformPengaturanPage() {
       setClientKey("");
       setGoogleSecret("");
       setHapus({ server: false, client: false, gid: false, gsecret: false });
+      // Segarkan sesi agar branding global baru (judul dari
+      // /auth/me) langsung tampil di shell Master sendiri —
+      // sebelumnya shell Master menampilkan judul lama sampai
+      // masuk ulang (celah ditemukan uji browser ronde UX
+      // 2026-11-04, §32.1; sisi tenant sudah menyegarkan lewat
+      // BrandingCard.jalankan → refreshMe).
+      await refreshMe();
       setPesan("Pengaturan platform tersimpan.");
     } catch (e) {
       setGagal(e instanceof Error ? e.message : "Gagal menyimpan pengaturan");
@@ -188,6 +195,9 @@ export default function PlatformPengaturanPage() {
             : await apiMaster.hapusFaviconGlobal(token);
       }
       setCfg(v);
+      // Sama seperti simpanPengaturan: logo/favicon global baru
+      // harus langsung tampil di shell Master (refreshMe di atas).
+      await refreshMe();
       setPesan(
         aksi === "unggah"
           ? `Berkas ${jenis} global terpasang.`

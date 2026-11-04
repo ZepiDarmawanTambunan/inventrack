@@ -3690,3 +3690,140 @@ Inventarisasi dibuktikan dengan pengujian, bukan ingatan:
   7 pengguna, 16 barang, 3 paket, 0 pembayaran, 0 tiket).
 - PANDUAN §5 diperbarui (reset oleh Owner, ganti sandi & nama
   mandiri, batas lupa sandi) dan §6 (angka regresi 917 + S35).
+## 32. Ronde UX — Responsif HP/Tablet/PC, Pagination Preventif, Loading Konsisten & Bukti Branding (2026-11-04)
+
+Perintah Zepi (chat utama, 2026-11-04): (1) UI/UX responsif di HP,
+tablet, dan PC; (2) semua proses secara UX lebih cepat; (3) Master/
+Owner bisa mengatur logo, title, dan favicon per perusahaan. Ronde
+ini menutup dua butir polish yang lama terparkir: header mobile
+ringkas (butir 7) dan pagination preventif (butir 8); standardisasi
+keadaan loading yang tercantum di §18.3 kini tercakup oleh perintah
+(2) — tiga butir §18.3 lain tidak disentuh.
+
+### 32.1 Bagian 3 — branding dibuktikan, satu celah diperbaiki
+
+Sistem branding §28 diverifikasi ulang end-to-end di browser
+(bukan dibangun ulang): Owner perusahaan uji mengganti judul, logo,
+favicon → sidebar, judul tab, dan favicon tab berganti; perusahaan
+baru yang mendaftar TIDAK mewarisi branding tenant lain; Master
+menetapkan branding global; Owner mengosongkan brandingnya →
+fallback global berlaku. Satu celah nyata ditemukan & diperbaiki
+di `web/lib/branding.ts`: `terapkanFavicon` sebelumnya berhenti
+dini bila `favicon_url` efektif kosong, sehingga favicon blob
+perusahaan yang dihapus tetap menempel di tab sampai reload penuh.
+Kini href ikon bawaan dokumen ditangkap sekali (`faviconBawaan`)
+saat pertama kali diganti, dan dipulihkan (blob di-revoke) saat
+branding efektif tak lagi punya favicon. Langkah & hasil uji
+browser: 15/15 pemeriksaan lulus, 0 error konsol (naskah uji branding-e2e.mjs di stack isolasi)
+
+Dua celah nyata lain ditemukan oleh uji yang sama dan diperbaiki
+di tempat:
+
+- **Formulir BrandingCard membuang ketikan yang belum disimpan.**
+  Semua aksi kartu (simpan/unggah/hapus) lewat `jalankan()` →
+  `terapkanView()` yang menimpa state formulir dari respons.
+  Akibatnya: ketik judul baru → unggah logo → judul yang belum
+  disimpan diam-diam kembali ke nilai lama. Kini `terapkanView`
+  menerima `sinkronForm`: aksi berkas (unggah/hapus logo &
+  favicon) hanya menyegarkan `view`, tidak menyentuh formulir;
+  sinkronisasi formulir hanya pada muat awal, simpan, dan
+  pengosongan eksplisit. (Formulir Branding Global Master tidak
+  punya celah ini — unggah berkasnya memang tidak menyentuh
+  state teks.)
+- **Shell Master tidak menyegarkan brandingnya sendiri.**
+  Branding kedua shell dibaca dari `user.branding` (/auth/me).
+  Sisi tenant menyegarkan lewat `refreshMe()` di BrandingCard,
+  tetapi halaman Pengaturan Platform tidak memanggilnya:
+  sesudah Master menyimpan judul global, shell Master tetap
+  menampilkan judul lama sampai masuk ulang (nilai tersimpan
+  terbukti benar — halaman masuk & fallback tenant langsung
+  memakainya). Kini `simpanPengaturan` dan unggah/hapus berkas
+  branding global memanggil `await refreshMe()` sesudah sukses..
+
+### 32.2 Bagian 2a — pagination server opt-in (S36)
+
+Pola mengikuti pagination yang sudah ada untuk daftar Master &
+tiket (envelope `Halaman<T>`), diterapkan sebagai OPT-IN agar
+konsumen lama tidak berubah:
+
+- `backend/internal/handler/paginasi_halaman.go`: `modeHalaman`
+  (aktif hanya bila parameter `halaman`/`per_halaman` hadir),
+  `offsetHalaman`, `hasilHalaman[T]`, `bungkusHalaman`.
+- Bila parameter hadir → SQL COUNT + LIMIT/OFFSET yang selalu
+  tersaring `company_id`; respons `{daftar, total, halaman,
+  per_halaman}` dengan `daftar: []` (bukan null) di luar jangkauan.
+  Bila absen → array utuh persis seperti sebelumnya (dropdown &
+  pemilih yang mengonsumsi /items, /users, /maintenance, /opname,
+  /approvals tidak berubah perilakunya).
+- Endpoint: /items, /logs, /goods-receipts, /basts, /loans,
+  /approvals, /mutations, /disposals, /maintenance, /opname,
+  /users. Pengayaan (nama petugas, ringkasan sesi, dst.) hanya
+  berjalan atas irisan halaman, bukan seluruh daftar — di situlah
+  penghematan servernya. /logs lawas tetap dibatasi bawaan 100
+  baris (parameter `limit`, dibatasi repo maksimum 500); mode
+  halaman menghitung total sebenarnya.
+- Frontend: komponen bersama `web/components/Pager.tsx` (`Pager`
+  + `BarisMemuat`) & klien `*Halaman` di `web/lib/api.ts`. Halaman
+  yang berpindah: inventaris, peminjaman, bast, gudang (tabel
+  penerimaan), migrasi, penghapusan, perawatan, opname,
+  persetujuan, organisasi (tabel pengguna), @25 baris/halaman.
+  Dokumen memakai Pager yang sama secara SISI KLIEN (daftarnya
+  agregat lintas tabel yang disusun server per permintaan —
+  yang dicegah adalah render DOM utuh). Organisasi tetap memuat
+  daftar utuh KHUSUS untuk kartu hierarki (nama pengguna per
+  unit); tabel manajemennya yang terpaginasi.
+- Kontrak dikunci S36 di scripts/e2e.sh: untuk 11 endpoint —
+  total envelope == jumlah array utuh, ukuran halaman benar,
+  halaman 2 mulai dari baris berbeda, halaman 999 → `[]`, filter
+  tetap menyempitkan total, dan perusahaan baru mulai dari
+  total 0 (isolasi tenant pada angka total).
+
+### 32.3 Bagian 2b — loading konsisten & langkah yang dikurangi
+
+- Semua daftar yang berpindah kini menampilkan pola yang sama:
+  baris `Memuat…` di badan tabel selama memuat, lalu data atau
+  baris kosong yang sebenarnya — tidak ada lagi halaman yang
+  menampilkan "Belum ada X" sesaat padahal data sedang diambil.
+  Notifikasi & dokumen memakai pola baris yang sama.
+- Pencarian inventaris sebelumnya menembakkan 2 request per
+  ketikan (React strict-mode effect ganda atas 1 request per
+  ketikan): terukur 18 request untuk 9 huruf. Kini ada debounce
+  300 ms (`web/lib/useDebounce.ts`) — terukur 2
+  request untuk ketikan yang sama. Debounce yang sama diterapkan
+  ke pencarian daftar Master (perusahaan, akun, tiket).
+- Pengukuran kasar di stack isolasi (316 barang, 150 peminjaman;
+  Chromium lokal, angka apa adanya): inventaris sebelum
+  963 ms/316 baris → sesudah 461 ms/25 baris; peminjaman sebelum
+  198 ms/150 baris → sesudah 108 ms/25 baris. Tujuan ronde ini
+  bukan angka render mentah per halaman — DOM yang dirender
+  turun 316→25 baris — melainkan beban yang tidak lagi tumbuh
+  bersama jumlah data.
+
+### 32.4 Bagian 1 — responsif & header mobile ringkas
+
+- Header mobile (globals.css ≤860px): blok sidebar sebelum ronde
+  316px di lebar 390px; kini padding/jarak dipadatkan dan kartu
+  pengguna menjadi baris mengalir (nama • peran • lencana •
+  tombol sebaris/membungkus) → terukur 195px.
+  Tidak ada informasi yang dibuang.
+- Tabel tiket tenant sebelumnya di dalam kartu `overflow:hidden`
+  TANPA `.table-wrap` — di HP kolomnya terpotong tanpa bisa
+  digeser; kini terbungkus `.table-wrap`. Tabel dashboard (aset
+  per kategori) juga kini terbungkus.
+- Audit browser: 84 pemeriksaan halaman×lebar
+  (HP 390, tablet 820, PC 1366; tenant 20 halaman, Master 6
+  halaman, publik 2 halaman), overflow horizontal halaman,
+  tabel liar di luar .table-wrap, dan error konsol: 83 bersih; 1 temuan nyata (tabel /platform/tiket di 390px belum terbungkus .table-wrap — diperbaiki & diverifikasi ulang: tabel liar 0, bungkus bisa digeser) dan 0 error konsol di semua halaman.
+
+### 32.5 Verifikasi ronde ini
+
+- Baseline sebelum perubahan: 917/917. Sesudah: **regresi penuh
+  987/987 lulus, 0 gagal** (S36 = 70 pemeriksaan
+  baru). `go build`, `go vet`, `go test ./...`, `tsc --noEmit`,
+  dan `next build` bersih. Tanpa perubahan skema DB (terakhir
+  tetap 000011) dan tanpa perubahan alur bisnis.
+- **(Batas nyata):** /logs tidak punya konsumen frontend (hanya
+  disebut sebagai teks di Pengaturan) — pagination backend-nya
+  ditambahkan demi konsistensi kontrak, belum ada UI halamannya.
+  Angka waktu muat adalah pengukuran kasar satu mesin lokal,
+  bukan patokan produksi.

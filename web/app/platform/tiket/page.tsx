@@ -16,6 +16,7 @@ import {
   waktuTiket,
 } from "@/components/tiket-ui";
 import { apiMaster, type DaftarTiket } from "@/lib/api";
+import { useDebounce } from "@/lib/useDebounce";
 import { useAuthStore } from "@/store/auth";
 
 export default function PlatformTiketPage() {
@@ -27,11 +28,13 @@ export default function PlatformTiketPage() {
   const [halaman, setHalaman] = useState(1);
   const [gagal, setGagal] = useState<string | null>(null);
 
+  // Pencarian ditunda 300 ms — sebelumnya satu request per ketikan.
+  const qStabil = useDebounce(q);
   const muat = useCallback(() => {
     if (!token) return;
     apiMaster
       .daftarTiket(token, {
-        q: q || undefined,
+        q: qStabil || undefined,
         status: status || undefined,
         prioritas: prioritas || undefined,
         halaman,
@@ -40,7 +43,7 @@ export default function PlatformTiketPage() {
       .catch((e) =>
         setGagal(e instanceof Error ? e.message : "Gagal memuat tiket")
       );
-  }, [token, q, status, prioritas, halaman]);
+  }, [token, qStabil, status, prioritas, halaman]);
 
   useEffect(() => {
     muat();
@@ -127,6 +130,11 @@ export default function PlatformTiketPage() {
       </div>
 
       <div className="card" style={{ padding: 0, overflow: "hidden" }}>
+        {/* Bungkus .table-wrap (ronde UX 2026-11-04): tabel 7 kolom
+            ini sebelumnya terpotong overflow:hidden kartu di HP —
+            audit responsif menemukannya sebagai satu-satunya
+            tabel liar di 390px. Kini bisa digeser horizontal. */}
+        <div className="table-wrap">
         <table className="table">
           <thead>
             <tr>
@@ -181,6 +189,7 @@ export default function PlatformTiketPage() {
             )}
           </tbody>
         </table>
+        </div>
       </div>
 
       {data && data.total > data.per_halaman && (

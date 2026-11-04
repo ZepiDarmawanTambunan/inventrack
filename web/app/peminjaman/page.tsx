@@ -8,13 +8,16 @@ import { useCallback, useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
 import { useHak } from "@/lib/hak";
 import EvidenceUpload from "@/components/EvidenceUpload";
-import { api, type Evidence, type Item, type Loan } from "@/lib/api";
+import { BarisMemuat, Pager } from "@/components/Pager";
+import { api, type Evidence, type Halaman, type Item, type Loan } from "@/lib/api";
 import { useAuthStore } from "@/store/auth";
 
 
 export default function PeminjamanPage() {
   const { token, user } = useAuthStore();
-  const [loans, setLoans] = useState<Loan[]>([]);
+  const [data, setData] = useState<Halaman<Loan> | null>(null);
+  const [halaman, setHalaman] = useState(1);
+  const [memuat, setMemuat] = useState(true);
   const [items, setItems] = useState<Item[]>([]);
   const [detail, setDetail] = useState<{ peminjaman: Loan; foto_keluar?: Evidence; foto_masuk?: Evidence } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -27,9 +30,10 @@ export default function PeminjamanPage() {
 
   const load = useCallback(() => {
     if (!token) return;
-    api.loans(token).then(setLoans).catch((e: Error) => setError(e.message));
+    setMemuat(true);
+    api.loansHalaman(token, halaman).then(setData).catch((e: Error) => setError(e.message)).finally(() => setMemuat(false));
     api.items(token).then(setItems).catch((e: Error) => setError(e.message));
-  }, [token]);
+  }, [token, halaman]);
   useEffect(load, [load]);
 
   const [sibuk, setSibuk] = useState(false); // satu aksi jalan pada satu waktu (cegah klik ganda checkout/return)
@@ -61,7 +65,8 @@ export default function PeminjamanPage() {
           <table>
             <thead><tr><th className="kol-kode">No</th><th>Barang</th><th>Peminjam</th><th>Kembali</th><th>Status</th><th>BAST</th><th>Aksi</th></tr></thead>
             <tbody>
-              {loans.map((l) => {
+              {memuat && <BarisMemuat colSpan={7} />}
+              {!memuat && (data?.daftar ?? []).map((l) => {
                 const item = items.find((i) => i.id === l.item_id);
                 return (
                   <tr key={l.id}>
@@ -103,10 +108,13 @@ export default function PeminjamanPage() {
                   </tr>
                 );
               })}
-              {loans.length === 0 && <tr><td colSpan={7} className="hint">Belum ada peminjaman.</td></tr>}
+              {!memuat && (data?.total ?? 0) === 0 && <tr><td colSpan={7} className="hint">Belum ada peminjaman.</td></tr>}
             </tbody>
           </table>
         </div>
+        {data && (
+          <Pager halaman={halaman} perHalaman={data.per_halaman} total={data.total} satuan="peminjaman" onUbah={setHalaman} />
+        )}
       </div>
 
       {detail && (

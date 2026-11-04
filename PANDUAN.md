@@ -203,14 +203,15 @@ Aplikasi web responsif dan menu Scan QR memang dirancang untuk HP.
 
 ## 6. Menjalankan uji regresi gabungan (E2E)
 
-Satu skrip menjalankan 917 pemeriksaan atas seluruh alur M1–M5 +
+Satu skrip menjalankan 987 pemeriksaan atas seluruh alur M1–M5 +
 Paket Dinamis + RBAC dinamis + Ronde Review (S21) + Probe API (S22)
 + SaaS multi-tenant & billing (S23–S25) + Google & tiket (S26–S27)
 + ganti sandi Master (S28) + ronde-ronde lanjutan (S29–S34)
 + audit akun & statis: kelola pengguna tuntas, reset sandi Owner,
-ganti sandi & nama mandiri, kop per tenant (S35) terhadap database
-**uji** (`inventrack_test`) — database utama tidak disentuh, dan DB
-uji dikembalikan ke seed murni sesudahnya:
+ganti sandi & nama mandiri, kop per tenant (S35) + kontrak
+pagination server opt-in untuk 11 endpoint daftar (S36) terhadap
+database **uji** (`inventrack_test`) — database utama tidak
+disentuh, dan DB uji dikembalikan ke seed murni sesudahnya:
 
 ```bash
 bash scripts/e2e.sh
@@ -476,3 +477,35 @@ akun perusahaan tersebut — bukan hanya Owner.
 - Halaman **masuk & daftar** memakai branding global saja, karena
   perusahaan pengguna memang belum diketahui sebelum ia masuk;
   sesudah masuk, branding perusahaannya yang mengambil alih.
+
+## 13. Ronde UX — daftar terpaginasi, keadaan memuat & tampilan mobile
+
+Sejak ronde UX (2026-11-04, PENJELASAN_KODE §32):
+
+- **Daftar panjang terpaginasi 25 baris per halaman** dengan
+  pemindah halaman "← Sebelumnya / Berikutnya →" dan keterangan
+  "Halaman X dari Y • N data": inventaris, peminjaman, BAST,
+  penerimaan gudang, migrasi, penghapusan, perawatan, opname,
+  persetujuan, dan tabel pengguna di Organisasi. Daftar Dokumen
+  memakai pemindah yang sama (disusun per halaman di perangkat).
+  Di API, pagination bersifat *opt-in*: permintaan tanpa parameter
+  `halaman`/`per_halaman` tetap menerima daftar utuh seperti
+  sebelumnya (dipakai daftar pilihan/dropdown), permintaan dengan
+  parameter menerima `{daftar, total, halaman, per_halaman}`.
+- **Keadaan memuat seragam**: semua daftar menampilkan baris
+  "Memuat…" selama data diambil — teks "Belum ada…" hanya muncul
+  bila daftar memang kosong.
+- **Pencarian tidak lagi menembak server per ketikan** (tunda
+  300 ms) di inventaris dan daftar-daftar panel Master.
+- **Tampilan HP lebih ringkas**: blok merek + menu + pengguna di
+  atas halaman kini ±195px di lebar 390px (sebelumnya 316px);
+  semua tabel dapat digeser horizontal di dalam kartunya
+  (termasuk tabel tiket tenant & Master yang sebelumnya terpotong
+  di HP).
+- **Branding (terverifikasi ulang + 3 perbaikan)**: favicon
+  perusahaan yang dihapus kini langsung kembali ke ikon bawaan
+  tanpa muat ulang; ketikan judul/warna yang belum disimpan di
+  kartu Branding Aplikasi tidak lagi terhapus saat mengunggah/
+  menghapus logo atau favicon; judul global baru langsung tampil
+  di shell Master sesudah disimpan (sebelumnya baru sesudah
+  masuk ulang).

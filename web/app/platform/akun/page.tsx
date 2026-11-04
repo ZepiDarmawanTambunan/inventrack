@@ -14,6 +14,7 @@ import {
   type PerusahaanMaster,
 } from "@/lib/api";
 import { useAuthStore } from "@/store/auth";
+import { useDebounce } from "@/lib/useDebounce";
 
 const PER_HALAMAN = 20;
 
@@ -30,11 +31,13 @@ export default function PlatformAkunPage() {
   const [pesan, setPesan] = useState<string | null>(null);
   const [sibukId, setSibukId] = useState<number | null>(null);
 
+  // Pencarian ditunda 300 ms — sebelumnya satu request per ketikan.
+  const qStabil = useDebounce(q);
   const muat = useCallback(() => {
     if (!token) return;
     apiMaster
       .daftarAkun(token, {
-        q: q || undefined,
+        q: qStabil || undefined,
         perusahaan_id: perusahaanId || undefined,
         aktif: aktif === "" ? undefined : aktif === "true",
         halaman,
@@ -47,7 +50,7 @@ export default function PlatformAkunPage() {
       .catch((e) =>
         setGagal(e instanceof Error ? e.message : "Gagal memuat daftar akun")
       );
-  }, [token, q, perusahaanId, aktif, halaman]);
+  }, [token, qStabil, perusahaanId, aktif, halaman]);
 
   useEffect(() => {
     muat();

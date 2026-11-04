@@ -99,7 +99,7 @@ type ApprovalFilter struct {
 }
 
 // List mengembalikan pengajuan (terbaru lebih dulu), dapat disaring.
-func (r *ApprovalRepo) List(f ApprovalFilter) ([]models.Approval, error) {
+func (r *ApprovalRepo) queryList(f ApprovalFilter) *gorm.DB {
 	q := r.DB.Model(&models.Approval{}).Where("company_id = ?", f.CompanyID)
 	if f.Status != "" {
 		q = q.Where("status = ?", f.Status)
@@ -107,9 +107,25 @@ func (r *ApprovalRepo) List(f ApprovalFilter) ([]models.Approval, error) {
 	if f.Kind != "" {
 		q = q.Where("kind = ?", f.Kind)
 	}
+	return q
+}
+
+func (r *ApprovalRepo) List(f ApprovalFilter) ([]models.Approval, error) {
 	out := []models.Approval{}
-	err := q.Order("id DESC").Find(&out).Error
+	err := r.queryList(f).Order("id DESC").Find(&out).Error
 	return out, err
+}
+
+// ListHalaman: varian terpaginasi List (S36) — COUNT memakai
+// filter yang sama + LIMIT/OFFSET, urutan sama (id DESC).
+func (r *ApprovalRepo) ListHalaman(f ApprovalFilter, limit, offset int) ([]models.Approval, int64, error) {
+	var total int64
+	if err := r.queryList(f).Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	out := []models.Approval{}
+	err := r.queryList(f).Order("id DESC").Limit(limit).Offset(offset).Find(&out).Error
+	return out, total, err
 }
 
 // Update menyimpan keadaan mesin jenjang satu pengajuan.
@@ -230,6 +246,18 @@ func (r *MutationRepo) List(companyID int64) ([]models.Mutation, error) {
 	return out, err
 }
 
+// ListHalaman: varian terpaginasi List (S36) — COUNT ter-scope
+// perusahaan + LIMIT/OFFSET, urutan sama (id DESC).
+func (r *MutationRepo) ListHalaman(companyID int64, limit, offset int) ([]models.Mutation, int64, error) {
+	var total int64
+	if err := r.DB.Model(&models.Mutation{}).Where("company_id = ?", companyID).Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	out := []models.Mutation{}
+	err := r.DB.Where("company_id = ?", companyID).Order("id DESC").Limit(limit).Offset(offset).Find(&out).Error
+	return out, total, err
+}
+
 // Update menyimpan perubahan keadaan satu batch.
 func (r *MutationRepo) Update(m *models.Mutation) error {
 	return r.DB.Model(&models.Mutation{}).Where("id = ? AND company_id = ?", m.ID, m.CompanyID).Updates(map[string]any{
@@ -306,6 +334,18 @@ func (r *DisposalRepo) List(companyID int64) ([]models.Disposal, error) {
 	return out, err
 }
 
+// ListHalaman: varian terpaginasi List (S36) — COUNT ter-scope
+// perusahaan + LIMIT/OFFSET, urutan sama (id DESC).
+func (r *DisposalRepo) ListHalaman(companyID int64, limit, offset int) ([]models.Disposal, int64, error) {
+	var total int64
+	if err := r.DB.Model(&models.Disposal{}).Where("company_id = ?", companyID).Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	out := []models.Disposal{}
+	err := r.DB.Where("company_id = ?", companyID).Order("id DESC").Limit(limit).Offset(offset).Find(&out).Error
+	return out, total, err
+}
+
 // Update menyimpan perubahan keadaan satu usulan.
 func (r *DisposalRepo) Update(d *models.Disposal) error {
 	return r.DB.Model(&models.Disposal{}).Where("id = ? AND company_id = ?", d.ID, d.CompanyID).Updates(map[string]any{
@@ -353,14 +393,30 @@ func (r *MaintenanceRepo) FindByID(companyID, id int64) (*models.MaintenanceTick
 }
 
 // List mengembalikan tiket perawatan, dapat disaring status.
-func (r *MaintenanceRepo) List(companyID int64, status string) ([]models.MaintenanceTicket, error) {
+func (r *MaintenanceRepo) queryList(companyID int64, status string) *gorm.DB {
 	q := r.DB.Model(&models.MaintenanceTicket{}).Where("company_id = ?", companyID)
 	if status != "" {
 		q = q.Where("status = ?", status)
 	}
+	return q
+}
+
+func (r *MaintenanceRepo) List(companyID int64, status string) ([]models.MaintenanceTicket, error) {
 	out := []models.MaintenanceTicket{}
-	err := q.Order("id DESC").Find(&out).Error
+	err := r.queryList(companyID, status).Order("id DESC").Find(&out).Error
 	return out, err
+}
+
+// ListHalaman: varian terpaginasi List (S36) — COUNT memakai
+// filter status yang sama + LIMIT/OFFSET, urutan sama (id DESC).
+func (r *MaintenanceRepo) ListHalaman(companyID int64, status string, limit, offset int) ([]models.MaintenanceTicket, int64, error) {
+	var total int64
+	if err := r.queryList(companyID, status).Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	out := []models.MaintenanceTicket{}
+	err := r.queryList(companyID, status).Order("id DESC").Limit(limit).Offset(offset).Find(&out).Error
+	return out, total, err
 }
 
 // FindActiveByItem mencari tiket yang masih berjalan untuk satu barang.

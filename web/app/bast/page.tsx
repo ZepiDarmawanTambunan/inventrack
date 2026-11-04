@@ -8,13 +8,16 @@ import { useCallback, useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
 import { useHak } from "@/lib/hak";
 import EvidenceUpload from "@/components/EvidenceUpload";
-import { api, bukaCetak, type Bast, type Item, type LocationOption } from "@/lib/api";
+import { BarisMemuat, Pager } from "@/components/Pager";
+import { api, bukaCetak, type Bast, type Halaman, type Item, type LocationOption } from "@/lib/api";
 import { useAuthStore } from "@/store/auth";
 
 
 export default function BastPage() {
   const { token, user } = useAuthStore();
-  const [basts, setBasts] = useState<Bast[]>([]);
+  const [data, setData] = useState<Halaman<Bast> | null>(null);
+  const [halaman, setHalaman] = useState(1);
+  const [memuat, setMemuat] = useState(true);
   const [items, setItems] = useState<Item[]>([]);
   const [locations, setLocations] = useState<LocationOption[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -25,10 +28,11 @@ export default function BastPage() {
 
   const load = useCallback(() => {
     if (!token) return;
-    api.basts(token).then(setBasts).catch((e: Error) => setError(e.message));
+    setMemuat(true);
+    api.bastsHalaman(token, halaman).then(setData).catch((e: Error) => setError(e.message)).finally(() => setMemuat(false));
     api.items(token).then(setItems).catch((e: Error) => setError(e.message));
     api.locations(token).then(setLocations).catch((e: Error) => setError(e.message));
-  }, [token]);
+  }, [token, halaman]);
   useEffect(load, [load]);
 
   return (
@@ -47,7 +51,8 @@ export default function BastPage() {
           <table>
             <thead><tr><th className="kol-kode">No. BAST</th><th>Barang</th><th>Jenis</th><th>Dari → Kepada</th><th>Tanggal</th><th>Status</th><th></th></tr></thead>
             <tbody>
-              {basts.map((b) => (
+              {memuat && <BarisMemuat colSpan={7} />}
+              {!memuat && (data?.daftar ?? []).map((b) => (
                 <tr key={b.id}>
                   <td className="kol-kode">{b.no_bast}</td>
                   <td>{b.kode_barang}</td><td>{b.jenis}</td>
@@ -56,10 +61,13 @@ export default function BastPage() {
                   <td><button className="btn ghost small" onClick={() => token && bukaCetak(token, `/basts/${b.id}/print`).catch((e: Error) => setError(e.message))}>Cetak</button></td>
                 </tr>
               ))}
-              {basts.length === 0 && <tr><td colSpan={7} className="hint">Belum ada BAST terbit.</td></tr>}
+              {!memuat && (data?.total ?? 0) === 0 && <tr><td colSpan={7} className="hint">Belum ada BAST terbit.</td></tr>}
             </tbody>
           </table>
         </div>
+        {data && (
+          <Pager halaman={halaman} perHalaman={data.per_halaman} total={data.total} satuan="BAST" onUbah={setHalaman} />
+        )}
       </div>
 
       {showForm && token && (

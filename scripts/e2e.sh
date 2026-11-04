@@ -2870,6 +2870,82 @@ bersih_perusahaan "PT Uji Tetangga"
 bersih_perusahaan "PT Kop Dinamis"
 
 # =============================================================================
+section "S36 PAGINATION SERVER OPT-IN (ronde UX 2026-11-04, §32)"
+# Kontrak pagination preventif: TANPA parameter halaman → array utuh
+# seperti sebelumnya (konsumen lama & dropdown tidak berubah); DENGAN
+# ?halaman&per_halaman → envelope {daftar,total,halaman,per_halaman}
+# dengan total == jumlah array utuh, halaman di luar jangkauan →
+# daftar [] (bukan null), filter tetap berlaku, dan total tenant
+# lain tidak bocor (perusahaan baru mulai dari 0).
+# =============================================================================
+SA="$(login superadmin@inventrack.local)"
+
+cek_paginasi() { # $1=path $2=label [$3=path legacy bila berbeda]
+  req GET "${3:-$1}" "$SA"
+  local legacy_n total uk1 exp baris1 baris2
+  legacy_n="$(printf '%s' "$BODY" | jq -r '.data | length')"
+  req GET "$1?halaman=1&per_halaman=2" "$SA"
+  check_eq "S36 $2 mode halaman → 200" "200" "$CODE"
+  total="$(jqget '.data.total')"
+  check_eq "S36 $2 total envelope == jumlah array utuh" "$legacy_n" "$total"
+  check_eq "S36 $2 per_halaman tercatat" "2" "$(jqget '.data.per_halaman')"
+  exp=2; [ "$legacy_n" -lt 2 ] && exp="$legacy_n"
+  uk1="$(printf '%s' "$BODY" | jq -r '.data.daftar | length')"
+  check_eq "S36 $2 ukuran halaman 1" "$exp" "$uk1"
+  baris1="$(printf '%s' "$BODY" | jq -c '.data.daftar[0]')"
+  if [ "$legacy_n" -gt 2 ]; then
+    req GET "$1?halaman=2&per_halaman=2" "$SA"
+    baris2="$(printf '%s' "$BODY" | jq -c '.data.daftar[0]')"
+    if [ "$baris1" != "$baris2" ] && [ "$baris2" != "null" ]; then
+      ok "S36 $2 halaman 2 mulai dari baris berbeda"
+    else
+      fail "S36 $2 halaman 2 mulai dari baris berbeda — baris sama/null"
+    fi
+  fi
+  req GET "$1?halaman=999&per_halaman=2" "$SA"
+  check_eq "S36 $2 halaman di luar jangkauan → daftar []" "[]" "$(printf '%s' "$BODY" | jq -c '.data.daftar')"
+}
+
+cek_paginasi "/items" "items"
+cek_paginasi "/loans" "loans"
+cek_paginasi "/goods-receipts" "receipts"
+cek_paginasi "/basts" "basts"
+cek_paginasi "/approvals" "approvals"
+cek_paginasi "/mutations" "mutations"
+cek_paginasi "/disposals" "disposals"
+cek_paginasi "/maintenance" "maintenance"
+cek_paginasi "/opname" "opname"
+cek_paginasi "/users" "users"
+# /logs legacy dibatasi bawaan 100 baris; repo membatasi parameter
+# limit pada maksimum 500 (>500 jatuh ke 100) — pembanding utuhnya
+# meminta 500 agar setara dengan total envelope.
+cek_paginasi "/logs" "logs" "/logs?limit=500"
+
+# Filter tetap berlaku di mode halaman (total menyempit, bukan total utuh).
+req GET "/items" "$SA"
+ITEM_SEMUA="$(printf '%s' "$BODY" | jq -r '.data | length')"
+KAT_S36="$(printf '%s' "$BODY" | jq -r '[.data[].kategori | select(test(" ") | not)][0] // .data[0].kategori')"
+req GET "/items?kategori=$KAT_S36" "$SA"
+ITEM_KAT="$(printf '%s' "$BODY" | jq -r '.data | length')"
+req GET "/items?kategori=$KAT_S36&halaman=1&per_halaman=2" "$SA"
+check_eq "S36 items filter kategori di mode halaman: total == array terfilter" "$ITEM_KAT" "$(jqget '.data.total')"
+if [ "$ITEM_KAT" -lt "$ITEM_SEMUA" ]; then
+  ok "S36 items filter kategori memang menyempitkan total"
+else
+  fail "S36 items filter kategori memang menyempitkan total — $ITEM_KAT !< $ITEM_SEMUA"
+fi
+
+# Isolasi tenant pada total: perusahaan yang baru terdaftar mulai 0.
+req POST /auth/register "" '{"nama_perusahaan":"PT Uji Halaman 36","nama":"Halaman Uji","email":"ownerhal36@uji.local","kata_sandi":"inventrack123"}'
+check_eq "S36 register perusahaan uji halaman → 201" "201" "$CODE"
+OHAL36="$(jqget '.data.token // empty')"
+req GET "/items?halaman=1&per_halaman=2" "$OHAL36"
+check_eq "S36 total items perusahaan baru = 0 (tidak bocor dari tenant 1)" "0" "$(jqget '.data.total')"
+req GET "/users?halaman=1&per_halaman=2" "$OHAL36"
+check_eq "S36 total users perusahaan baru = 1 (owner-nya sendiri)" "1" "$(jqget '.data.total')"
+bersih_perusahaan "PT Uji Halaman 36"
+
+# =============================================================================
 echo
 echo "==================================================================="
 TOTAL=$((PASS+FAIL))

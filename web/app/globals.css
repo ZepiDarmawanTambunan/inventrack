@@ -233,6 +233,25 @@ th { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spa
   .side-user { margin-top: 0; }
   .content { padding: 16px; }
   .form-2col { grid-template-columns: 1fr; }
+
+  /* Header mobile RINGKAS (butir polish 7, ronde UX 2026-11-04):
+     blok sidebar di HP sebelumnya 316px sebelum konten mulai —
+     merek + strip menu + kartu pengguna bertumpuk penuh. Kini
+     padding & jarak dipadatkan dan kartu pengguna menjadi BARIS
+     mengalir (nama • peran • lencana • tombol sebaris, membungkus
+     rapi bila sempit) — tidak ada informasi yang dibuang, hanya
+     tidak lagi ditumpuk vertikal. Terukur sesudah: lihat
+     PENJELASAN_KODE §32. */
+  .sidebar { padding: 10px 12px; gap: 8px; }
+  .sidebar .brand-logo { height: 32px; }
+  .sidebar .brand-badge { width: 32px; height: 32px; border-radius: 12px; }
+  .side-user {
+    display: flex; flex-wrap: wrap; align-items: center;
+    gap: 4px 10px; padding-top: 8px;
+  }
+  .side-user small { order: 2; }
+  .side-user .btn { margin-left: auto; }
+  .side-user .btn + .btn { margin-left: 0; }
 }
 
 /* Target sentuh ≥40px (butir 4) — HANYA layar sentuh / kecil; desktop

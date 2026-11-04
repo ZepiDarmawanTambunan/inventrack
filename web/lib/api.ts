@@ -234,11 +234,26 @@ export interface PengaturanPlatformInput {
   hapus_google_client_secret?: boolean;
 }
 
-interface Halaman<T> {
+export interface Halaman<T> {
   daftar: T[];
   total: number;
   halaman: number;
   per_halaman: number;
+}
+
+/** Satu baris Log Aktivitas (GET /logs) — kini juga tersedia
+ *  sebagai klien terpaginasi (S36) untuk konsumen daftar log. */
+export interface LogAktivitas {
+  id: number;
+  user_id?: number;
+  pengguna: string;
+  aksi: string;
+  entitas: string;
+  entitas_id: string;
+  keterangan: string;
+  alasan?: string;
+  perubahan?: string;
+  waktu: string;
 }
 
 // ---- Tiket pengaduan (SaaS Fase 4) ----
@@ -617,6 +632,18 @@ export const api = {
     ).toString();
     return request<Item[]>(`/items${qs ? `?${qs}` : ""}`, token);
   },
+  // Varian terpaginasi (S36): server menjawab amplop Halaman<T>
+  // hanya bila parameter halaman/per_halaman dikirim.
+  itemsHalaman: (token: string, params: Record<string, string>, halaman: number, perHalaman = 25) => {
+    const qs = new URLSearchParams(
+      Object.entries(params).filter(([, v]) => v !== "")
+    );
+    qs.set("halaman", String(halaman));
+    qs.set("per_halaman", String(perHalaman));
+    return request<Halaman<Item>>(`/items?${qs.toString()}`, token);
+  },
+  logsHalaman: (token: string, halaman: number, perHalaman = 25) =>
+    request<Halaman<LogAktivitas>>(`/logs?halaman=${halaman}&per_halaman=${perHalaman}`, token),
   locations: (token: string) => request<LocationOption[]>("/locations", token),
   categories: (token: string) =>
     request<{ id: number; nama: string }[]>("/categories", token),
@@ -652,6 +679,8 @@ export const api = {
     request<Evidence[]>(`/evidence?kode_aset=${encodeURIComponent(kode)}`, token),
   stocks: (token: string) => request<Stock[]>("/stocks", token),
   receipts: (token: string) => request<GoodsReceipt[]>("/goods-receipts", token),
+  receiptsHalaman: (token: string, halaman: number, perHalaman = 25) =>
+    request<Halaman<GoodsReceipt>>(`/goods-receipts?halaman=${halaman}&per_halaman=${perHalaman}`, token),
   createReceipt: (token: string, payload: Record<string, unknown>) =>
     request<GoodsReceipt>("/goods-receipts", token, { method: "POST", body: JSON.stringify(payload) }),
   registerReceipt: (token: string, id: number, payload: Record<string, unknown>) =>
@@ -664,9 +693,13 @@ export const api = {
   tempLabel: (token: string, id: number, catatan: string) =>
     request<Item>(`/items/${id}/label/temp`, token, { method: "POST", body: JSON.stringify({ catatan }) }),
   basts: (token: string) => request<Bast[]>("/basts", token),
+  bastsHalaman: (token: string, halaman: number, perHalaman = 25) =>
+    request<Halaman<Bast>>(`/basts?halaman=${halaman}&per_halaman=${perHalaman}`, token),
   createBast: (token: string, payload: Record<string, unknown>) =>
     request<Bast>("/basts", token, { method: "POST", body: JSON.stringify(payload) }),
   loans: (token: string) => request<Loan[]>("/loans", token),
+  loansHalaman: (token: string, halaman: number, perHalaman = 25) =>
+    request<Halaman<Loan>>(`/loans?halaman=${halaman}&per_halaman=${perHalaman}`, token),
   loanDetail: (token: string, id: number) =>
     request<{ peminjaman: Loan; foto_keluar?: Evidence; foto_masuk?: Evidence }>(`/loans/${id}`, token),
   createLoan: (token: string, payload: Record<string, unknown>) =>
@@ -1030,6 +1063,14 @@ export const apiM3 = {
     ).toString();
     return request<Approval[]>(`/approvals${qs ? `?${qs}` : ""}`, token);
   },
+  approvalsHalaman: (token: string, params: Record<string, string>, halaman: number, perHalaman = 25) => {
+    const qs = new URLSearchParams(
+      Object.entries(params).filter(([, v]) => v !== "")
+    );
+    qs.set("halaman", String(halaman));
+    qs.set("per_halaman", String(perHalaman));
+    return request<Halaman<Approval>>(`/approvals?${qs.toString()}`, token);
+  },
   approval: (token: string, id: number) => request<Approval>(`/approvals/${id}`, token),
   decideApproval: (token: string, id: number, setuju: boolean, catatan: string) =>
     request<Approval>(`/approvals/${id}/decide`, token, {
@@ -1037,16 +1078,22 @@ export const apiM3 = {
       body: JSON.stringify({ setuju, catatan }),
     }),
   mutations: (token: string) => request<Mutation[]>("/mutations", token),
+  mutationsHalaman: (token: string, halaman: number, perHalaman = 25) =>
+    request<Halaman<Mutation>>(`/mutations?halaman=${halaman}&per_halaman=${perHalaman}`, token),
   mutation: (token: string, id: number) => request<Mutation>(`/mutations/${id}`, token),
   createMutation: (token: string, payload: Record<string, unknown>) =>
     request<Mutation>("/mutations", token, { method: "POST", body: JSON.stringify(payload) }),
   executeMutation: (token: string, id: number) =>
     request<Mutation>(`/mutations/${id}/execute`, token, { method: "POST", body: "{}" }),
   disposals: (token: string) => request<Disposal[]>("/disposals", token),
+  disposalsHalaman: (token: string, halaman: number, perHalaman = 25) =>
+    request<Halaman<Disposal>>(`/disposals?halaman=${halaman}&per_halaman=${perHalaman}`, token),
   createDisposal: (token: string, payload: Record<string, unknown>) =>
     request<Disposal>("/disposals", token, { method: "POST", body: JSON.stringify(payload) }),
   vendors: (token: string) => request<Vendor[]>("/vendors", token),
   tickets: (token: string) => request<MaintenanceTicket[]>("/maintenance", token),
+  ticketsHalaman: (token: string, halaman: number, perHalaman = 25) =>
+    request<Halaman<MaintenanceTicket>>(`/maintenance?halaman=${halaman}&per_halaman=${perHalaman}`, token),
   createTicket: (token: string, payload: Record<string, unknown>) =>
     request<MaintenanceTicket>("/maintenance", token, { method: "POST", body: JSON.stringify(payload) }),
   closeTicket: (token: string, id: number, biaya: number) =>
@@ -1216,6 +1263,13 @@ export const apiM4 = {
   // Opname
   opnameSessions: (token: string, status = "") =>
     request<OpnameSession[]>(`/opname${status ? `?status=${status}` : ""}`, token),
+  opnameSessionsHalaman: (token: string, status: string, halaman: number, perHalaman = 25) => {
+    const qs = new URLSearchParams();
+    if (status) qs.set("status", status);
+    qs.set("halaman", String(halaman));
+    qs.set("per_halaman", String(perHalaman));
+    return request<Halaman<OpnameSession>>(`/opname?${qs.toString()}`, token);
+  },
   opname: (token: string, id: number) => request<OpnameSession>(`/opname/${id}`, token),
   createOpname: (token: string, payload: Record<string, unknown>) =>
     request<OpnameSession>("/opname", token, { method: "POST", body: JSON.stringify(payload) }),
@@ -1265,6 +1319,8 @@ export const apiM4 = {
   deleteMaster: (token: string, entitas: string, id: number) =>
     request<{ status: string }>(`/master/${entitas}/${id}`, token, { method: "DELETE" }),
   users: (token: string) => request<UserAdmin[]>("/users", token),
+  usersHalaman: (token: string, halaman: number, perHalaman = 25) =>
+    request<Halaman<UserAdmin>>(`/users?halaman=${halaman}&per_halaman=${perHalaman}`, token),
   createUser: (token: string, payload: Record<string, unknown>) =>
     request<UserAdmin>("/users", token, { method: "POST", body: JSON.stringify(payload) }),
   updateUser: (token: string, id: number, payload: Record<string, unknown>) =>

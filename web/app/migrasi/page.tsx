@@ -7,13 +7,16 @@ import { useCallback, useEffect, useState } from "react";
 import AppShell from "@/components/AppShell";
 import { useHak } from "@/lib/hak";
 import EvidenceUpload from "@/components/EvidenceUpload";
-import { api, apiM3, rp, bukaCetak, type Item, type LocationOption, type Mutation } from "@/lib/api";
+import { BarisMemuat, Pager } from "@/components/Pager";
+import { api, apiM3, rp, bukaCetak, type Halaman, type Item, type LocationOption, type Mutation } from "@/lib/api";
 import { useAuthStore } from "@/store/auth";
 
 
 export default function MigrasiPage() {
   const { token, user } = useAuthStore();
-  const [list, setList] = useState<Mutation[]>([]);
+  const [data, setData] = useState<Halaman<Mutation> | null>(null);
+  const [halaman, setHalaman] = useState(1);
+  const [memuat, setMemuat] = useState(true);
   const [detail, setDetail] = useState<Mutation | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -24,8 +27,9 @@ export default function MigrasiPage() {
 
   const load = useCallback(() => {
     if (!token) return;
-    apiM3.mutations(token).then(setList).catch((e: Error) => setError(e.message));
-  }, [token]);
+    setMemuat(true);
+    apiM3.mutationsHalaman(token, halaman).then(setData).catch((e: Error) => setError(e.message)).finally(() => setMemuat(false));
+  }, [token, halaman]);
   useEffect(load, [load]);
 
   const [sibukEksekusi, setSibukEksekusi] = useState<number | null>(null);
@@ -63,7 +67,8 @@ export default function MigrasiPage() {
           <table>
             <thead><tr><th className="kol-kode">No</th><th>Judul</th><th>Tujuan</th><th>Jadwal</th><th>Nilai Buku</th><th>Status</th><th>BA</th><th>Aksi</th></tr></thead>
             <tbody>
-              {list.map((m) => (
+              {memuat && <BarisMemuat colSpan={8} />}
+              {!memuat && (data?.daftar ?? []).map((m) => (
                 <tr key={m.id}>
                   <td className="kol-kode">{m.no_mutasi}</td>
                   <td>{m.judul}</td>
@@ -87,10 +92,13 @@ export default function MigrasiPage() {
                   </td>
                 </tr>
               ))}
-              {list.length === 0 && <tr><td colSpan={8} className="hint">Belum ada batch mutasi.</td></tr>}
+              {!memuat && (data?.total ?? 0) === 0 && <tr><td colSpan={8} className="hint">Belum ada batch mutasi.</td></tr>}
             </tbody>
           </table>
         </div>
+        {data && (
+          <Pager halaman={halaman} perHalaman={data.per_halaman} total={data.total} satuan="mutasi" onUbah={setHalaman} />
+        )}
       </div>
 
       {detail && token && (
